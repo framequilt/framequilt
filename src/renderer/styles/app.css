@@ -685,17 +685,42 @@ select {
       'left inspector';
   }
 
+  /* A fixed height, so selecting a layer never resizes the canvas and refits the slide; what does not fit scrolls. */
   .inspector {
     flex-direction: row;
     align-items: flex-start;
-    max-height: 40vh;
+    height: 168px;
     border-inline-start: 0;
     border-block-start: 1px solid var(--border);
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   }
 
+  .inspector:focus-visible {
+    outline-offset: -2px;
+  }
+
   .inspector .section-label {
     flex: 0 0 120px;
+  }
+
+  /* The sheet is wide and short, so the fields run in rows: name, rotation and opacity, then the four box fields. */
+  .inspector .inspector-fields {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
+    align-items: end;
+    gap: var(--space-1) 12px;
+    min-width: 0;
+  }
+
+  .inspector .inspector-subject {
+    grid-column: 1 / -1;
+  }
+
+  .inspector .field-grid {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
