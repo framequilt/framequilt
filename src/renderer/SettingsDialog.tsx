@@ -26,7 +26,7 @@ export const SettingsDialog = ({ open, settings, error, onChange, onClose }: Pro
   }, [open]);
 
   return (
-    <dialog ref={dialog} className="settings-dialog" aria-labelledby="settings-title" onClose={onClose}>
+    <dialog ref={dialog} className="settings-dialog" aria-labelledby="settings-title" onCancel={onClose} onClose={onClose}>
       <header className="dialog-header">
         <h2 id="settings-title">{t('settings.title')}</h2>
         <button type="button" className="icon-button" aria-label={t('settings.close')} onClick={onClose}>

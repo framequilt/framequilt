@@ -1,7 +1,8 @@
 import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
+import { _electron as electron, type ElectronApplication, type JSHandle, type Page } from '@playwright/test';
+import type { EditorStore } from '../../src/renderer/state/store';
 import type { FramequiltApi } from '../../src/shared/ipc';
 
 export const root = join(import.meta.dirname, '../..');
@@ -28,4 +29,19 @@ export const launch = async (extraArgs: string[] = [], userData?: string, option
   });
   const page = await app.firstWindow();
   return { app, page, userData: dir };
+};
+
+/** Test-only: the editor store is the value React holds for the provider above the app; this reads it through React's internal fiber. */
+export const editorStore = async (page: Page): Promise<JSHandle<EditorStore>> => {
+  await page.locator('#root > *').first().waitFor();
+  return page.evaluateHandle(() => {
+    const node = document.getElementById('root')?.firstElementChild as (Element & Record<string, unknown>) | null;
+    const key = Object.keys(node ?? {}).find((name) => name.startsWith('__reactFiber$')) ?? '';
+    type Fiber = { memoizedProps?: { store?: EditorStore }; return: Fiber | null };
+    let fiber = (node?.[key] ?? null) as Fiber | null;
+    while (fiber && !fiber.memoizedProps?.store) fiber = fiber.return;
+    const store = fiber?.memoizedProps?.store;
+    if (!store) throw new Error('no store');
+    return store;
+  });
 };

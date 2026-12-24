@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { Layer } from '../shared/model/types';
 import { useEditorState, useEditorStore } from './editor';
 import { EmptyState } from './EmptyState';
+import { LayersPanel } from './LayersPanel';
 import { newShapeLayer, newTextLayer } from './layers';
 
 const sections = [
@@ -127,6 +128,8 @@ export const SectionPanel = () => {
         <h2 className="section-label">{t(`section.${active}.label`)}</h2>
         {active === 'text' || active === 'elements' ? (
           <AddContent section={active} />
+        ) : active === 'layers' ? (
+          <LayersPanel />
         ) : (
           <EmptyState icon={current.icon} title={t(`section.${active}.emptyTitle`)} body={t(`section.${active}.emptyBody`)} />
         )}

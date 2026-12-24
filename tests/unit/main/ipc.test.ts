@@ -17,6 +17,7 @@ describe('createHandler', () => {
     ['an empty label', { enabled: [], labels: { 'edit.undo': '' } }],
     ['a label that is too long', { enabled: [], labels: { 'edit.undo': 'x'.repeat(201) } }],
     ['a label that is not text', { enabled: [], labels: { 'edit.redo': 3 } }],
+    ['a text focus flag that is not a boolean', { enabled: [], textFocus: 'yes' }],
   ])('returns invalid-payload for %s without calling the handler', async (_name, payload) => {
     let called = false;
     const run = createHandler('menu:setState', () => {
@@ -31,6 +32,11 @@ describe('createHandler', () => {
   it('accepts undo and redo labels in the menu state', async () => {
     const run = createHandler('menu:setState', () => null);
     expect(await run({ enabled: ['edit.undo'], labels: { 'edit.undo': 'Undo Move', 'edit.redo': 'Redo' } })).toEqual({ ok: true, value: null });
+  });
+
+  it('accepts the text focus flag in the menu state', async () => {
+    const run = createHandler('menu:setState', () => null);
+    expect(await run({ enabled: ['edit.copy'], textFocus: true })).toEqual({ ok: true, value: null });
   });
 
   it('accepts no payload only on channels that take none', async () => {

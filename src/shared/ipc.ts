@@ -11,8 +11,8 @@ export type SettingsPatch = Partial<Settings>;
 
 export type MenuLabels = Partial<Record<(typeof labelledMenuActions)[number], string>>;
 
-/** An action without a label in `labels` shows its default label. */
-export type MenuState = { enabled: MenuActionId[]; labels?: MenuLabels };
+/** An action without a label in `labels` shows its default label; `textFocus` is true while a text field in the page has focus. */
+export type MenuState = { enabled: MenuActionId[]; labels?: MenuLabels; textFocus?: boolean };
 
 export type IpcErrorCode = 'invalid-payload' | 'internal';
 
@@ -68,6 +68,7 @@ export const payloadSchemas = {
         additionalProperties: false,
         properties: Object.fromEntries(labelledMenuActions.map((id) => [id, { type: 'string', minLength: 1, maxLength: 200 }])),
       },
+      textFocus: { type: 'boolean' },
     },
   },
 } as const satisfies Record<InvokeChannel, SchemaObject>;

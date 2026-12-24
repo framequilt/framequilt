@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 
-export type MenuItem = { id: string; label: string; disabled?: boolean; separatorBefore?: boolean };
+/** `checked` makes the item one of a set of radio choices. */
+export type MenuItem = { id: string; label: string; disabled?: boolean; separatorBefore?: boolean; checked?: boolean };
 
 type Props = {
   label: string;
@@ -25,7 +26,10 @@ export const ContextMenu = ({ label, at, items, onSelect, onClose }: Props) => {
       x: Math.max(edgeGap, Math.min(at.x, window.innerWidth - width - edgeGap)),
       y: Math.max(edgeGap, Math.min(at.y, window.innerHeight - height - edgeGap)),
     });
-    node.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')?.focus();
+    const first =
+      node.querySelector<HTMLElement>('[aria-checked="true"]:not([aria-disabled="true"])') ??
+      node.querySelector<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])');
+    first?.focus();
   }, [at]);
 
   useLayoutEffect(() => {
@@ -44,7 +48,7 @@ export const ContextMenu = ({ label, at, items, onSelect, onClose }: Props) => {
   }, [onClose]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    const entries = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const entries = [...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
     const index = entries.indexOf(document.activeElement as HTMLElement);
     const focus = (next: number): void => {
       entries[(next + entries.length) % entries.length]?.focus();
@@ -80,10 +84,11 @@ export const ContextMenu = ({ label, at, items, onSelect, onClose }: Props) => {
         <div key={item.id} role="none" className={item.separatorBefore ? 'menu-group-start' : undefined}>
           <button
             type="button"
-            role="menuitem"
+            role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
             tabIndex={-1}
             className="menu-item"
             aria-disabled={item.disabled === true}
+            aria-checked={item.checked}
             onClick={() => {
               if (item.disabled) return;
               onSelect(item.id);

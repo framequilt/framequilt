@@ -1,22 +1,58 @@
-import { MousePointer2, PanelRightClose, PanelRightOpen, Settings as SettingsIcon } from 'lucide-react';
+import { Keyboard, PanelRightClose, PanelRightOpen, Settings as SettingsIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { IpcErrorCode, Result, Settings, SettingsPatch } from '../shared/ipc';
-import { pageShortcut, type MenuActionId, type PageShortcut } from '../shared/menu';
+import type { Layer } from '../shared/model/types';
+import { pageShortcut, type MenuActionId } from '../shared/menu';
+import { LiveRegion } from './announce';
+import { canAct, type LayerAction } from './canvas/actions';
 import { Canvas, type CanvasHandle } from './canvas/Canvas';
 import { textDirection } from './direction';
 import { useEditorState, useEditorStore } from './editor';
-import { EmptyState } from './EmptyState';
+import { clipOf, pasteCommand } from './clipboard';
 import { HistoryControls } from './HistoryControls';
+import { InspectorPanel } from './InspectorPanel';
 import { useHistoryNames } from './history-names';
 import { ProjectTitle } from './ProjectTitle';
 import { SectionPanel } from './SectionPanel';
 import { SettingsDialog } from './SettingsDialog';
+import { ShortcutsDialog } from './ShortcutsDialog';
+import { SizeGroupSwitcher } from './SizeGroupSwitcher';
+import { isTextField, ownsArrows } from './text-field';
 
 // Only actions whose feature exists are enabled; main forgets this on reload, so it is sent on every load.
-const supportedActions: MenuActionId[] = ['settings.open', 'view.zoomIn', 'view.zoomOut', 'view.zoomFit', 'view.toggleGuides', 'view.toggleSnap', 'edit.selectAll'];
+const supportedActions: MenuActionId[] = ['settings.open', 'view.zoomIn', 'view.zoomOut', 'view.zoomFit', 'view.toggleGuides', 'view.toggleSnap', 'edit.selectAll', 'help.shortcuts'];
 
-const isTextField = (element: Element | null): boolean => element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
+const layerActions: Partial<Record<MenuActionId, LayerAction>> = {
+  'edit.duplicate': 'duplicate',
+  'edit.delete': 'delete',
+  'edit.group': 'group',
+  'edit.ungroup': 'ungroup',
+  'layer.forward': 'forward',
+  'layer.backward': 'backward',
+  'layer.front': 'front',
+  'layer.back': 'back',
+  'layer.toggleHidden': 'hide',
+  'layer.toggleLocked': 'lock',
+};
+
+const nudges = { 'nudge.left': 'left', 'nudge.right': 'right', 'nudge.up': 'up', 'nudge.down': 'down' } as const;
+
+// Every action whose feature exists; the menu enables these when they apply, and the shortcuts dialog marks the rest.
+const availableActions: ReadonlySet<MenuActionId> = new Set<MenuActionId>([
+  ...supportedActions,
+  ...(Object.keys(layerActions) as MenuActionId[]),
+  ...(Object.keys(nudges) as MenuActionId[]),
+  'edit.undo',
+  'edit.redo',
+  'edit.cut',
+  'edit.copy',
+  'edit.paste',
+  'edit.deselect',
+]);
+
+// Undo, redo and select all reach a text field as its own commands.
+const textCommands: Partial<Record<MenuActionId, 'undo' | 'redo' | 'selectAll'>> = { 'edit.undo': 'undo', 'edit.redo': 'redo', 'edit.selectAll': 'selectAll' };
 
 const isMac = navigator.userAgent.includes('Macintosh');
 
@@ -32,6 +68,10 @@ export const App = () => {
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [clip, setClip] = useState<Layer[]>([]);
+  const clipRef = useRef(clip);
+  clipRef.current = clip;
 
   const applySettings = useCallback(
     (result: Result<Settings>): void => {
@@ -53,7 +93,8 @@ export const App = () => {
   }, [applySettings]);
 
   const store = useEditorStore();
-  const { selection } = useEditorState();
+  const state = useEditorState();
+  const { selection } = state;
   const canvas = useRef<CanvasHandle>(null);
   const historyNames = useHistoryNames();
   const canUndo = store.canUndo();
@@ -77,59 +118,116 @@ export const App = () => {
   }, []);
 
   // A text field keeps its own undo, so the items stay enabled and plain while one has focus.
+  const enabledLayerActions = (Object.entries(layerActions) as [MenuActionId, LayerAction][])
+    .filter(([, action]) => canAct(state, action))
+    .map(([id]) => id)
+    .join(' ');
   useEffect(() => {
+    const has = selection.length > 0;
     const enabled: MenuActionId[] = [
       ...supportedActions,
+      ...(enabledLayerActions === '' ? [] : (enabledLayerActions.split(' ') as MenuActionId[])),
       ...(canUndo || typing ? ['edit.undo' as const] : []),
       ...(canRedo || typing ? ['edit.redo' as const] : []),
-      ...(selection.length > 0 ? ['edit.duplicate' as const, 'edit.delete' as const] : []),
-      ...(selection.length > 1 ? ['edit.group' as const] : []),
+      ...(has || typing ? ['edit.cut' as const, 'edit.copy' as const] : []),
+      ...(clip.length > 0 || typing ? ['edit.paste' as const] : []),
+      ...(has ? ['edit.deselect' as const, ...(Object.keys(nudges) as (keyof typeof nudges)[])] : []),
     ];
     const labels = typing ? {} : { 'edit.undo': historyNames.undo, 'edit.redo': historyNames.redo };
-    void window.framequilt.setMenuState({ enabled, labels });
-  }, [canUndo, canRedo, typing, historyNames.undo, historyNames.redo, selection.length]);
+    void window.framequilt.setMenuState({ enabled: enabled.filter((id) => availableActions.has(id)), labels, textFocus: typing });
+  }, [canUndo, canRedo, typing, historyNames.undo, historyNames.redo, selection.length, enabledLayerActions, clip.length]);
+
+  const paste = useCallback(() => {
+    if (clipRef.current.length > 0) store.dispatch(pasteCommand(store.getState(), clipRef.current));
+  }, [store]);
 
   useEffect(() => {
-    const run = (command: Exclude<PageShortcut, 'delete'>): void => {
+    const copy = (): boolean => {
+      const copied = clipOf(store.getState());
+      if (copied.length > 0) setClip(copied);
+      return copied.length > 0;
+    };
+    // Every editing action, from a key or the menu, takes this path; `large` is a Shift nudge.
+    const run = (id: MenuActionId, large: boolean): void => {
+      const textCommand = textCommands[id];
       if (isTextField(document.activeElement)) {
         // Typing has its own undo; the platform offers no other way to ask a field for it.
         // eslint-disable-next-line @typescript-eslint/no-deprecated
-        document.execCommand(command);
+        if (textCommand) document.execCommand(textCommand);
         return;
       }
+      if (id === 'settings.open') setSettingsOpen(true);
       if (modalOpen()) return;
-      if (command === 'undo') store.undo();
-      else if (command === 'redo') store.redo();
-      else store.dispatch({ type: 'selectAll' });
+      const layerAction = layerActions[id];
+      if (layerAction) canvas.current?.act(layerAction);
+      if (id in nudges) canvas.current?.nudge(nudges[id as keyof typeof nudges], large);
+      switch (id) {
+        case 'edit.undo':
+          store.undo();
+          break;
+        case 'edit.redo':
+          store.redo();
+          break;
+        case 'edit.selectAll':
+          store.dispatch({ type: 'selectAll' });
+          break;
+        case 'edit.deselect':
+          store.dispatch({ type: 'clearSelection' });
+          break;
+        case 'edit.copy':
+          copy();
+          break;
+        case 'edit.cut':
+          if (copy()) store.dispatch({ type: 'deleteLayers', layerIds: store.getState().selection, label: 'history.cut' });
+          break;
+        case 'edit.paste':
+          paste();
+          break;
+        case 'help.shortcuts':
+          setShortcutsOpen(true);
+          break;
+        case 'view.toggleSnap':
+          canvas.current?.toggleSnap();
+          break;
+        case 'view.zoomIn':
+          canvas.current?.zoomIn();
+          break;
+        case 'view.zoomOut':
+          canvas.current?.zoomOut();
+          break;
+        case 'view.zoomFit':
+          canvas.current?.zoomFit();
+          break;
+        case 'view.toggleGuides':
+          canvas.current?.toggleGuides();
+          break;
+        default:
+          break;
+      }
     };
-    // Main tells the menu to ignore these keys, so this handler is the one path for them; Delete belongs to the canvas.
+    // Main tells the menu to ignore the keys the page handles, so this handler is the one path for them; a focused part of
+    // the page that used the key already (the strip, the layer tree, a menu) has marked it handled.
     const onKeyDown = (event: KeyboardEvent): void => {
-      const command = pageShortcut({ key: event.key, control: event.ctrlKey, meta: event.metaKey, alt: event.altKey, shift: event.shiftKey }, isMac);
-      if (!command || command === 'delete') return;
+      if (event.defaultPrevented) return;
+      const id = pageShortcut({ key: event.key, control: event.ctrlKey, meta: event.metaKey, alt: event.altKey, shift: event.shiftKey }, isMac);
+      if (!id) return;
+      // The target, because a field may give up focus on its own key (Escape) before the key gets here.
+      const target = event.target instanceof Element ? event.target : null;
+      const typing = isTextField(target) || isTextField(document.activeElement);
+      if (typing ? textCommands[id] === undefined : modalOpen()) return;
+      if (id in nudges && ownsArrows(target)) return;
       event.preventDefault();
-      run(command);
+      run(id, event.shiftKey);
     };
     window.addEventListener('keydown', onKeyDown);
     const stopMenu = window.framequilt.onMenuAction((id) => {
-      if (id === 'settings.open') setSettingsOpen(true);
-      if (id === 'edit.undo') run('undo');
-      if (id === 'edit.redo') run('redo');
-      if (id === 'edit.selectAll') run('selectAll');
-      if (modalOpen()) return;
-      if (id === 'edit.duplicate') canvas.current?.act('duplicate');
-      if (id === 'edit.delete') canvas.current?.act('delete');
-      if (id === 'edit.group') canvas.current?.act('group');
-      if (id === 'view.toggleSnap') canvas.current?.toggleSnap();
-      if (id === 'view.zoomIn') canvas.current?.zoomIn();
-      if (id === 'view.zoomOut') canvas.current?.zoomOut();
-      if (id === 'view.zoomFit') canvas.current?.zoomFit();
-      if (id === 'view.toggleGuides') canvas.current?.toggleGuides();
+      run(id, false);
     });
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       stopMenu();
     };
-  }, [store]);
+  }, [store, paste]);
 
   const language = settings?.language ?? 'en';
   useEffect(() => {
@@ -171,7 +269,20 @@ export const App = () => {
         </div>
         <ProjectTitle />
         <HistoryControls />
+        <SizeGroupSwitcher />
         <div className="top-bar-actions">
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t('shortcuts.open')}
+            title={t('shortcuts.open')}
+            aria-haspopup="dialog"
+            onClick={() => {
+              setShortcutsOpen(true);
+            }}
+          >
+            <Keyboard size={20} strokeWidth={1.75} />
+          </button>
           <button
             type="button"
             className="icon-button"
@@ -198,13 +309,22 @@ export const App = () => {
         </div>
       </header>
       <SectionPanel />
-      <Canvas ref={canvas} />
+      <Canvas ref={canvas} canPaste={clip.length > 0} onPaste={paste} />
       <aside id="inspector" className="inspector" aria-labelledby="inspector-title" hidden={!inspectorOpen}>
         <h2 id="inspector-title" className="section-label">
           {t('inspector.title')}
         </h2>
-        <EmptyState icon={MousePointer2} title={t('inspector.emptyTitle')} body={t('inspector.emptyBody')} />
+        <InspectorPanel />
       </aside>
+      <ShortcutsDialog
+        open={shortcutsOpen}
+        isMac={isMac}
+        available={availableActions}
+        onClose={() => {
+          setShortcutsOpen(false);
+        }}
+      />
+      <LiveRegion />
       <SettingsDialog
         open={settingsOpen}
         settings={settings}

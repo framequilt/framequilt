@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { rotatePoint } from '../../../../src/renderer/engine/geometry';
+import { panoramaStrip } from '../../../../src/renderer/engine/strip';
 import { applyCommand, type Command, type LayerPatch, type UnsetKey } from '../../../../src/renderer/state/commands';
 import { createEditorState, type EditorState } from '../../../../src/renderer/state/editor';
 import type { Layer, Point, Project } from '../../../../src/shared/model/types';
@@ -394,6 +395,70 @@ describe('layer commands', () => {
   });
 });
 
+  describe('moveLayer', () => {
+    it.each<[string, string | null, number, string[]]>([
+      ['to the top of the slide', null, 2, ['b', 'c', 'a']],
+      ['between two layers', null, 1, ['b', 'a', 'c']],
+      ['past the end, clamped to the top', null, 9, ['b', 'c', 'a']],
+    ])('moves a layer %s', (_name, parentId, index, order) => {
+      const after = run(stateWith([shape('a'), shape('b'), shape('c')]), { type: 'moveLayer', layerId: 'a', parentId, index });
+      expect(ids(after)).toEqual(order);
+    });
+
+    it('moves a layer into a rotated group at the given place without moving it on the slide', () => {
+      const start = stateWith([shape('a', { x: 600, y: 40 }), shape('b'), shape('c', { x: 300 }), group('g', ['b', 'c'], { rotation: 30 })]);
+      const before = [worldCorner(start, 'a'), worldCorner(start, 'a', { x: 1, y: 1 })];
+      const after = run(start, { type: 'moveLayer', layerId: 'a', parentId: 'g', index: 1 });
+      const moved = layersOf(after).filter((candidate) => ['a', 'b', 'c'].includes(candidate.id)).map((candidate) => candidate.id);
+      expect(moved).toEqual(['b', 'a', 'c']);
+      expect(layer(after, 'g')).toMatchObject({ children: expect.arrayContaining(['a', 'b', 'c']) as string[] });
+      expectSamePoint(worldCorner(after, 'a'), before[0] ?? { x: 0, y: 0 });
+      expectSamePoint(worldCorner(after, 'a', { x: 1, y: 1 }), before[1] ?? { x: 0, y: 0 });
+    });
+
+    it('moves a layer out of a rotated group to the slide without moving it, and drops the group left empty', () => {
+      const start = stateWith([shape('x'), shape('a'), group('g', ['a'], { rotation: 45 })]);
+      const corner = worldCorner(start, 'a');
+      const after = run(start, { type: 'moveLayer', layerId: 'a', parentId: null, index: 0 });
+      expect(ids(after)).toEqual(['a', 'x']);
+      expectSamePoint(worldCorner(after, 'a'), corner);
+    });
+
+    it.each([
+      ['into itself', 'g'],
+      ['into a group it holds', 'inner'],
+      ['into a layer that is not a group', 'a'],
+      ['into a group that does not exist', 'nope'],
+    ])('refuses to move a group %s', (_name, parentId) => {
+      unchanged(stateWith([shape('a'), group('inner', ['a']), group('g', ['inner'])]), { type: 'moveLayer', layerId: 'g', parentId, index: 0 });
+    });
+
+    it('changes nothing when the layer is already in that place', () => {
+      unchanged(stateWith([shape('a'), shape('b')]), { type: 'moveLayer', layerId: 'b', parentId: null, index: 1 });
+    });
+  });
+
+  describe('pasteLayers', () => {
+    it('adds the layers on top of the current slide under new ids, remapping group children, and selects the top-level copies', () => {
+      const start = stateWith([shape('x')]);
+      const after = run(start, { type: 'pasteLayers', layers: [shape('a'), group('g', ['a']), shape('b')] });
+      const added = layersOf(after).slice(1);
+      expect(added).toHaveLength(3);
+      expect(added.map((candidate) => candidate.id)).not.toContain('a');
+      const pastedGroup = added[1];
+      expect(pastedGroup?.type === 'group' && pastedGroup.children).toEqual([added[0]?.id]);
+      expect(after.selection).toEqual([pastedGroup?.id, added[2]?.id]);
+    });
+
+    it('refuses layers that point at an asset the project does not hold', () => {
+      unchanged(stateWith([]), { type: 'pasteLayers', layers: [{ ...shape('i'), type: 'image', asset: 'b'.repeat(64), fit: 'cover' }] });
+    });
+
+    it('changes nothing for an empty list', () => {
+      unchanged(stateWith([]), { type: 'pasteLayers', layers: [] });
+    });
+  });
+
 describe('slide commands', () => {
   const three = (): EditorState => stateWith([shape('a')], [shape('b')], [shape('c')]);
 
@@ -439,6 +504,16 @@ describe('slide commands', () => {
     expect(run(three(), { type: 'reorderSlide', slideId: 'slide-0', index: 2 }).project.slides.map((slide) => slide.id)).toEqual(['slide-1', 'slide-2', 'slide-0']);
     expect(run(three(), { type: 'renameSlide', slideId: 'slide-1', name: 'Intro' }).project.slides[1]?.name).toBe('Intro');
     expect(run(three(), { type: 'setSlideNotes', slideId: 'slide-1', notes: 'Say hi' }).project.slides[1]?.notes).toBe('Say hi');
+  });
+
+  it('hands each slide the panorama part of its new place after a reorder', () => {
+    const state = three();
+    const background = { type: 'panorama', panoramaId: 'pano' } as const;
+    const panned = { ...state, project: { ...state.project, panoramas: [{ id: 'pano', background: { type: 'solid', colour: '#336699' } }], slides: state.project.slides.map((slide) => ({ ...slide, background })) } } satisfies EditorState;
+    const after = run(panned, { type: 'reorderSlide', slideId: 'slide-0', index: 2 });
+    const moved = after.project.slides.find((slide) => slide.id === 'slide-0');
+    if (!moved) throw new Error('missing slide');
+    expect(panoramaStrip(after.project, moved, 'pano').index).toBe(2);
   });
 
   it('clears slide notes set to an empty string', () => {
@@ -513,6 +588,20 @@ describe('selection and view commands', () => {
     expect(state.locale).toBe('en');
     expect(apply(state, { type: 'setLocale', code: 'fr' }).locale).toBe('fr');
     expect(apply(state, { type: 'setLocale', code: 'de' })).toBe(state);
+  });
+
+  it('adds a size group with one blank slide and switches to it', () => {
+    const start = stateWith([shape('a')]);
+    const after = run(start, { type: 'addSizeGroup', group: { label: 'Tablet', designSpace: { width: 2048, height: 2732 }, targetSizeIds: ['ipad-13'] }, slideName: 'Slide 1' });
+    const added = after.project.sizeGroups.at(-1);
+    expect(after.project.sizeGroups).toHaveLength(2);
+    expect(added).toMatchObject({ label: 'Tablet', designSpace: { width: 2048, height: 2732 } });
+    expect(after.project.slides.at(-1)).toMatchObject({ groupId: added?.id, name: 'Slide 1', layers: [] });
+    expect(after).toMatchObject({ sizeGroupId: added?.id, slideId: after.project.slides.at(-1)?.id, selection: [] });
+  });
+
+  it('refuses a size group with a store size the app does not know', () => {
+    unchanged(stateWith([]), { type: 'addSizeGroup', group: { label: 'Odd', designSpace: { width: 10, height: 10 }, targetSizeIds: ['no-such-size'] }, slideName: 'Slide 1' });
   });
 
   it('switches size group to its first slide', () => {

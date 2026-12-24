@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react';
+import { Plus, StickyNote } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -14,18 +14,21 @@ import {
 import { useTranslation } from 'react-i18next';
 import { getSize } from '../../shared/model/sizes';
 import type { Id } from '../../shared/model/types';
-import { pageShortcut } from '../../shared/menu';
 import { safeAreaFor, type Size } from '../engine/mapping';
 import type { RenderWarning } from '../engine/render';
+import { announce } from '../announce';
 import { useEditorState, useEditorStore } from '../editor';
+import { runLayerAction } from '../layer-actions';
+import { dropSlot, reorderedSlides, reorderMoves } from '../slide-order';
 import { alignCommand, distributeCommand, nudgeCommand, selectionBounds, type NudgeDirection } from '../state/selection';
 import { slideCorners } from '../state/tree';
-import { actionCommands, canAct, type LayerAction } from './actions';
+import { canAct, type LayerAction } from './actions';
 import { AlignToolbar } from './AlignToolbar';
 import { CanvasControls } from './CanvasControls';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { scopeLayers } from './hit';
 import { SelectionOverlay, type OverlayLine } from './SelectionOverlay';
+import { NotesPopover } from './NotesPopover';
 import { layerFrame, rectFrame, type Frame } from './transform';
 import { scopeOf, useLayerGestures } from './useLayerGestures';
 import { placeholderColour } from './dirty';
@@ -43,7 +46,12 @@ export type CanvasHandle = {
   toggleGuides: () => void;
   toggleSnap: () => void;
   act: (action: LayerAction) => void;
+  nudge: (direction: NudgeDirection, large: boolean) => void;
 };
+
+type Props = { ref?: Ref<CanvasHandle>; canPaste: boolean; onPaste: () => void };
+
+type SlideMenuItem = 'paste' | 'selectAll' | 'addSlide' | 'duplicateSlides' | 'renameSlide' | 'slideNotes' | 'moveLeft' | 'moveRight' | 'deleteSlides';
 
 // CSS px kept clear below the slides for their captions and the floating controls when fitting.
 const captionSpace = 44;
@@ -58,7 +66,11 @@ const isTextEntry = (target: EventTarget | null): boolean =>
 const nudgeKeys: Partial<Record<string, NudgeDirection>> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 // Nudges closer together than this fold into one undo step.
 const nudgeRunMs = 500;
-const isMac = navigator.userAgent.includes('Macintosh');
+// CSS px a caption must be dragged before it becomes a slide reorder.
+const slideDragSlop = 4;
+
+// Half the world gap between two slides, where the drop line sits.
+const slideGapHalf = (design: Size): number => (slideBox(design, 1).x - slideBox(design, 0).width) / 2;
 
 const layerMenu: { id: LayerAction; separatorBefore?: boolean }[] = [
   { id: 'duplicate' },
@@ -82,7 +94,7 @@ const stepKeys: Partial<Record<string, (index: number, count: number) => number>
   End: (_index, count) => count - 1,
 };
 
-export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
+export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
   const { t } = useTranslation();
   const store = useEditorStore();
   const state = useEditorState();
@@ -98,6 +110,11 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
   const [dpr, setDpr] = useState(window.devicePixelRatio);
   const [snap, setSnap] = useState(true);
   const [menu, setMenu] = useState<{ at: { x: number; y: number }; onLayer: boolean } | null>(null);
+  const [picked, setPicked] = useState<Id[]>([]);
+  const [renaming, setRenaming] = useState<Id | null>(null);
+  const [notesFor, setNotesFor] = useState<{ id: Id; at: { x: number; y: number } } | null>(null);
+  const [slideDrop, setSlideDrop] = useState<number | null>(null);
+  const slideDrag = useRef<{ pointerId: number; x: number; ids: Id[]; started: boolean } | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const nudgeRun = useRef<{ id: string; at: number } | null>(null);
   const drag = useRef<{ pointerId: number; x: number; y: number; moved: boolean } | null>(null);
@@ -117,6 +134,9 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
   const slides = project.slides.filter((slide) => slide.groupId === sizeGroupId);
   const currentIndex = Math.max(0, slides.findIndex((slide) => slide.id === slideId));
   const currentBox = slideBox(design, currentIndex);
+  // The slides acted on together; the current slide is always one of them.
+  const slideIds = slides.map((slide) => slide.id);
+  const chosen = picked.includes(slideId) ? slideIds.filter((id) => picked.includes(id)) : [slideId];
 
   useEffect(() => {
     preview.update({ project, locale, groupId: sizeGroupId, sizeId });
@@ -224,11 +244,22 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
   }, []);
   const act = useCallback(
     (action: LayerAction) => {
-      for (const command of actionCommands(store.getState(), action, t('layer.groupName'))) store.dispatch(command);
+      runLayerAction(store, action, t);
     },
     [store, t],
   );
-  useImperativeHandle(ref, () => ({ zoomIn, zoomOut, zoomFit, toggleGuides, toggleSnap, act }), [zoomIn, zoomOut, zoomFit, toggleGuides, toggleSnap, act]);
+  const nudge = useCallback(
+    (direction: NudgeDirection, large: boolean): void => {
+      const command = nudgeCommand(store.getState(), direction, large);
+      if (!command) return;
+      const now = performance.now();
+      const run = nudgeRun.current && now - nudgeRun.current.at < nudgeRunMs ? nudgeRun.current.id : crypto.randomUUID();
+      nudgeRun.current = { id: run, at: now };
+      store.dispatch({ ...command, gestureId: run });
+    },
+    [store],
+  );
+  useImperativeHandle(ref, () => ({ zoomIn, zoomOut, zoomFit, toggleGuides, toggleSnap, act, nudge }), [zoomIn, zoomOut, zoomFit, toggleGuides, toggleSnap, act, nudge]);
 
   useEffect(() => {
     const node = viewport.current;
@@ -354,13 +385,109 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
     store.dispatch({ type: 'setCurrentSlide', slideId: id });
   };
 
-  const nudge = (direction: NudgeDirection, large: boolean): void => {
-    const command = nudgeCommand(store.getState(), direction, large);
-    if (!command) return;
-    const now = performance.now();
-    const run = nudgeRun.current && now - nudgeRun.current.at < nudgeRunMs ? nudgeRun.current.id : crypto.randomUUID();
-    nudgeRun.current = { id: run, at: now };
-    store.dispatch({ ...command, gestureId: run });
+  const groupOrder = (): Id[] => {
+    const current = store.getState();
+    return current.project.slides.filter((slide) => slide.groupId === current.sizeGroupId).map((slide) => slide.id);
+  };
+
+  // Several commands share one gesture id, so acting on several slides is one undo step.
+  const moveSlides = (ids: readonly Id[], slot: number): void => {
+    const current = store.getState().project.slides.map((slide) => slide.id);
+    const group = groupOrder();
+    const moves = reorderMoves(current, reorderedSlides(current, group, ids, slot));
+    if (moves.length === 0) return;
+    const gestureId = crypto.randomUUID();
+    for (const move of moves) store.dispatch({ type: 'reorderSlide', slideId: move.id, index: move.index, gestureId });
+    const after = groupOrder();
+    const [only] = ids;
+    announce(ids.length === 1 && only !== undefined ? t('announce.slideMoved', { position: after.indexOf(only) + 1, total: after.length }) : t('announce.slidesMoved', { count: ids.length }));
+  };
+
+  const moveSlidesBy = (ids: readonly Id[], step: -1 | 1): void => {
+    const group = groupOrder();
+    const at = ids.map((id) => group.indexOf(id));
+    const slot = step < 0 ? Math.min(...at) - 1 : Math.max(...at) + 2;
+    if (slot < 0 || slot > group.length) return;
+    moveSlides(ids, slot);
+  };
+
+  const duplicateSlides = (ids: readonly Id[]): void => {
+    const gestureId = crypto.randomUUID();
+    for (const id of ids) store.dispatch({ type: 'duplicateSlide', slideId: id, gestureId });
+    setPicked([]);
+  };
+
+  const deleteSlides = (ids: readonly Id[]): void => {
+    const names = ids.map((id) => slides.find((slide) => slide.id === id)?.name ?? '');
+    const before = store.getState().project;
+    const gestureId = crypto.randomUUID();
+    for (const id of ids) store.dispatch({ type: 'deleteSlide', slideId: id, gestureId });
+    setPicked([]);
+    if (store.getState().project === before) return;
+    announce(t('announce.slidesDeleted', { count: ids.length, name: names[0] ?? '' }));
+    focusSlide(store.getState().slideId);
+  };
+
+  const renameSlide = (id: Id, name: string | null): void => {
+    if (renaming !== id) return;
+    setRenaming(null);
+    const trimmed = name?.trim() ?? '';
+    if (trimmed !== '' && trimmed.length <= 200) store.dispatch({ type: 'renameSlide', slideId: id, name: trimmed });
+    focusSlide(id);
+  };
+
+  const openNotes = (id: Id): void => {
+    const caption = options.current.get(id)?.querySelector('.slide-caption')?.getBoundingClientRect();
+    setNotesFor({ id, at: { x: caption?.left ?? 0, y: (caption?.bottom ?? 0) + 6 } });
+  };
+
+  // Shift picks the run from the current slide; Ctrl or Cmd adds or removes one slide.
+  const pickSlide = (id: Id, mode: 'only' | 'range' | 'toggle'): void => {
+    if (mode === 'range') {
+      const [from, to] = [slideIds.indexOf(slideId), slideIds.indexOf(id)].sort((a, b) => a - b);
+      setPicked(slideIds.slice(from, (to ?? 0) + 1));
+      return;
+    }
+    if (mode === 'toggle') {
+      const adding = !chosen.includes(id);
+      const next = adding ? [...chosen, id] : chosen.filter((candidate) => candidate !== id);
+      const last = next.at(-1);
+      if (last === undefined) return;
+      setPicked(next);
+      if (adding) select(id);
+      else if (id === slideId) select(last);
+      return;
+    }
+    setPicked([id]);
+    select(id);
+  };
+
+  const onCaptionPointerDown = (id: Id, event: PointerEvent<HTMLDivElement>): void => {
+    event.stopPropagation();
+    if (event.button !== 0 || renaming === id) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    slideDrag.current = { pointerId: event.pointerId, x: event.clientX, ids: chosen.includes(id) ? chosen : [id], started: false };
+  };
+  const slotAt = (clientX: number): number => {
+    const rect = viewport.current?.getBoundingClientRect();
+    const world = (clientX - (rect?.left ?? 0) - (view?.x ?? 0)) / (view?.zoom ?? 1);
+    return dropSlot(world, slides.map((_, index) => slideBox(design, index)));
+  };
+  const onCaptionPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
+    const current = slideDrag.current;
+    if (current?.pointerId !== event.pointerId) return;
+    if (!current.started && Math.abs(event.clientX - current.x) < slideDragSlop) return;
+    current.started = true;
+    setSlideDrop(slotAt(event.clientX));
+  };
+  const onCaptionPointerUp = (id: Id, event: PointerEvent<HTMLDivElement>): void => {
+    const current = slideDrag.current;
+    if (current?.pointerId !== event.pointerId) return;
+    slideDrag.current = null;
+    setSlideDrop(null);
+    if (current.started) moveSlides(current.ids, slotAt(event.clientX));
+    else pickSlide(id, event.shiftKey ? 'range' : event.metaKey || event.ctrlKey ? 'toggle' : 'only');
+    focusSlide(store.getState().slideId);
   };
 
   // Tab walks the layers of the slide, or of the entered group, in stacking order; past either end focus leaves the canvas.
@@ -395,10 +522,15 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
       store.dispatch({ type: 'clearSelection' });
       return;
     }
-    const shortcut = pageShortcut({ key: event.key, control: event.ctrlKey, meta: event.metaKey, alt: event.altKey, shift: event.shiftKey }, isMac);
-    if (shortcut === 'delete' || ((event.key === '[' || event.key === ']') && !event.metaKey && !event.ctrlKey && !event.altKey)) {
+    if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
       event.preventDefault();
-      act(shortcut === 'delete' ? 'delete' : event.key === ']' ? 'forward' : 'backward');
+      moveSlidesBy(chosen, event.key === 'ArrowLeft' ? -1 : 1);
+      focusSlide(store.getState().slideId);
+      return;
+    }
+    if (event.key === 'F2') {
+      event.preventDefault();
+      setRenaming(slideId);
       return;
     }
     if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
@@ -410,16 +542,64 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
       return;
     }
     const step = stepKeys[event.key];
-    if (!step) return;
+    if (!step || event.altKey || event.metaKey || event.ctrlKey) return;
     event.preventDefault();
     const next = slides[step(currentIndex, slides.length)];
     if (!next) return;
+    // Shift extends the picked slides; a plain step picks only the slide it lands on.
+    setPicked(event.shiftKey ? [...chosen, next.id] : [next.id]);
     select(next.id);
     options.current.get(next.id)?.focus();
   };
 
   const addSlide = (): void => {
     store.dispatch({ type: 'addSlide', name: t('slide.defaultName', { number: slides.length + 1 }) });
+  };
+
+  const slideMenu = (): MenuItem[] => {
+    const count = chosen.length;
+    const at = chosen.map((id) => slideIds.indexOf(id));
+    return [
+      { id: 'paste', label: t('contextMenu.paste'), disabled: !canPaste },
+      { id: 'selectAll', label: t('contextMenu.selectAll') },
+      { id: 'addSlide', label: t('slideMenu.add'), separatorBefore: true },
+      { id: 'duplicateSlides', label: t('slideMenu.duplicate', { count }) },
+      { id: 'renameSlide', label: t('slideMenu.rename'), disabled: count !== 1 },
+      { id: 'slideNotes', label: t('slideMenu.notes'), disabled: count !== 1 },
+      { id: 'moveLeft', label: t('slideMenu.moveLeft', { count }), disabled: Math.min(...at) <= 0, separatorBefore: true },
+      { id: 'moveRight', label: t('slideMenu.moveRight', { count }), disabled: Math.max(...at) >= slideIds.length - 1 },
+      { id: 'deleteSlides', label: t('slideMenu.delete', { count }), disabled: count >= slideIds.length, separatorBefore: true },
+    ];
+  };
+
+  const runSlideMenu = (id: SlideMenuItem): void => {
+    switch (id) {
+      case 'paste':
+        onPaste();
+        return;
+      case 'selectAll':
+        store.dispatch({ type: 'selectAll' });
+        return;
+      case 'addSlide':
+        addSlide();
+        return;
+      case 'duplicateSlides':
+        duplicateSlides(chosen);
+        return;
+      case 'renameSlide':
+        setRenaming(slideId);
+        return;
+      case 'slideNotes':
+        openNotes(slideId);
+        return;
+      case 'moveLeft':
+      case 'moveRight':
+        moveSlidesBy(chosen, id === 'moveLeft' ? -1 : 1);
+        return;
+      case 'deleteSlides':
+        deleteSlides(chosen);
+        return;
+    }
   };
 
   const safeArea = guides
@@ -455,6 +635,7 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
                 const box = slideBox(design, index);
                 const picture = pixelSize(design, renderZoom ?? view.zoom, dpr);
                 const current = slide.id === slideId;
+                const inChoice = chosen.includes(slide.id);
                 return (
                   <div
                     key={slide.id}
@@ -464,8 +645,10 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
                     }}
                     className="strip-slide"
                     role="option"
-                    aria-selected={current}
+                    aria-selected={inChoice}
+                    aria-current={current ? 'true' : undefined}
                     aria-label={t('strip.slideName', { name: slide.name, number: index + 1, total: slides.length })}
+                    aria-description={group?.label}
                     tabIndex={current ? 0 : -1}
                     style={{ left: box.x * view.zoom }}
                     onClick={() => {
@@ -482,14 +665,96 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
                       placeholder={placeholderColour(project, slide)}
                       safeArea={current ? safeArea : null}
                     />
-                    <div className="slide-caption" aria-hidden="true">
-                      <span className="slide-number">{index + 1}</span>
-                      <span className="slide-name">{slide.name}</span>
+                    {/* The caption is the slide's handle for the pointer; the option itself offers every action to the keyboard. */}
+                    <div
+                      className="slide-caption"
+                      data-testid="slide-caption"
+                      style={{ width: box.width * view.zoom }}
+                      onPointerDown={(event) => {
+                        onCaptionPointerDown(slide.id, event);
+                      }}
+                      onPointerMove={onCaptionPointerMove}
+                      onPointerUp={(event) => {
+                        onCaptionPointerUp(slide.id, event);
+                      }}
+                      onPointerCancel={() => {
+                        slideDrag.current = null;
+                        setSlideDrop(null);
+                      }}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                      }}
+                      onDoubleClick={(event) => {
+                        event.stopPropagation();
+                        setRenaming(slide.id);
+                      }}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        if (!chosen.includes(slide.id)) pickSlide(slide.id, 'only');
+                        store.dispatch({ type: 'clearSelection' });
+                        setMenu({ at: { x: event.clientX, y: event.clientY }, onLayer: false });
+                      }}
+                    >
+                      <span className="slide-number" aria-hidden="true">{index + 1}</span>
+                      {renaming === slide.id ? (
+                        <input
+                          className="slide-rename"
+                          aria-label={t('strip.renameLabel', { name: slide.name })}
+                          defaultValue={slide.name}
+                          maxLength={200}
+                          // Focus moves into the field as it appears, so typing replaces the name at once.
+                          autoFocus
+                          onFocus={(event) => {
+                            event.target.select();
+                          }}
+                          onPointerDown={(event) => {
+                            event.stopPropagation();
+                          }}
+                          onKeyDown={(event) => {
+                            event.stopPropagation();
+                            if (event.key === 'Enter') renameSlide(slide.id, event.currentTarget.value);
+                            if (event.key === 'Escape') renameSlide(slide.id, null);
+                          }}
+                          onBlur={(event) => {
+                            renameSlide(slide.id, event.currentTarget.value);
+                          }}
+                        />
+                      ) : (
+                        <span className="slide-name" aria-hidden="true">{slide.name}</span>
+                      )}
+                      {slide.notes !== undefined && (
+                        <button
+                          type="button"
+                          className="slide-notes-mark"
+                          tabIndex={-1}
+                          aria-label={t('strip.notesFor', { name: slide.name })}
+                          title={slide.notes}
+                          onPointerDown={(event) => {
+                            event.stopPropagation();
+                          }}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openNotes(slide.id);
+                          }}
+                        >
+                          <StickyNote size={12} strokeWidth={2} aria-hidden="true" />
+                        </button>
+                      )}
+                      <span className="slide-group" aria-hidden="true">{group?.label}</span>
                     </div>
                   </div>
                 );
               })}
             </div>
+            {slideDrop !== null && (
+              <div
+                className="slide-drop-line"
+                data-testid="slide-drop-line"
+                aria-hidden="true"
+                style={{ left: (slideBox(design, slideDrop).x - slideGapHalf(design)) * view.zoom, height: currentBox.height * view.zoom }}
+              />
+            )}
             <button
               type="button"
               className="add-slide"
@@ -565,18 +830,27 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
                   const name = !undo ? id : id === 'lock' ? 'unlock' : 'unhide';
                   return { id, label: t(`contextMenu.${name}`), disabled: !canAct(state, id), ...(separatorBefore ? { separatorBefore } : {}) };
                 })
-              : [
-                  { id: 'paste', label: t('contextMenu.paste'), disabled: true },
-                  { id: 'selectAll', label: t('contextMenu.selectAll') },
-                ]
+              : slideMenu()
           }
           onSelect={(id) => {
             setMenu(null);
             focusSlide(slideId);
-            if (id === 'selectAll') store.dispatch({ type: 'selectAll' });
-            else if (id !== 'paste') act(id as LayerAction);
+            if (menu.onLayer) act(id as LayerAction);
+            else runSlideMenu(id as SlideMenuItem);
           }}
           onClose={closeMenu}
+        />
+      )}
+      {notesFor && (
+        <NotesPopover
+          at={notesFor.at}
+          name={slides.find((slide) => slide.id === notesFor.id)?.name ?? ''}
+          notes={slides.find((slide) => slide.id === notesFor.id)?.notes ?? ''}
+          onClose={(notes) => {
+            if (notes !== null) store.dispatch({ type: 'setSlideNotes', slideId: notesFor.id, notes: notes.trim() === '' ? '' : notes });
+            focusSlide(notesFor.id);
+            setNotesFor(null);
+          }}
         />
       )}
       <span className="visually-hidden" role="status" data-testid="selection-status">

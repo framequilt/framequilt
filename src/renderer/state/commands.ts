@@ -1,8 +1,9 @@
 import { groupedIds } from '../engine/strip';
-import { rotatedBounds } from '../engine/geometry';
+import { rotatePoint, rotatedBounds } from '../engine/geometry';
 import { checkIntegrity } from '../../shared/model/integrity';
+import { getSize } from '../../shared/model/sizes';
 import projectSchema from '../../shared/model/project.schema.json';
-import type { Background, GroupLayer, Id, Layer, LayerBase, Project, Slide } from '../../shared/model/types';
+import type { Background, GroupLayer, Id, Layer, LayerBase, Project, SizeGroup, Slide } from '../../shared/model/types';
 import type { EditorDeps, EditorState } from './editor';
 import {
   ancestorsOf,
@@ -17,6 +18,7 @@ import {
   refitGroups,
   remapIds,
   rootsOf,
+  subtreesOnSlide,
   translate,
 } from './tree';
 
@@ -44,10 +46,15 @@ export type EditCommand =
   | { type: 'rotateLayers'; layerIds: Id[]; rotation: number }
   | { type: 'setLayerProps'; layerIds: Id[]; patch: LayerPatch; unset?: UnsetKey[] }
   | { type: 'reorderLayer'; layerId: Id; to: ReorderTarget }
+  /** Puts a layer among the children of `parentId` (null: the slide) at `index`, counted from the bottom among the other children. */
+  | { type: 'moveLayer'; layerId: Id; parentId: Id | null; index: number }
+  /** Adds copies of the layers on top of the current slide; group children must be listed with their group. */
+  | { type: 'pasteLayers'; layers: Layer[] }
   | { type: 'groupLayers'; layerIds: Id[]; name: string }
   | { type: 'ungroupLayer'; layerId: Id }
   | { type: 'copyLayersToSlide'; layerIds: Id[]; slideId: Id }
   | { type: 'addSlide'; name: string }
+  | { type: 'addSizeGroup'; group: Omit<SizeGroup, 'id'>; slideName: string }
   | { type: 'duplicateSlide'; slideId: Id }
   | { type: 'deleteSlide'; slideId: Id }
   | { type: 'reorderSlide'; slideId: Id; index: number }
@@ -79,10 +86,13 @@ export const historyLabels: Record<EditCommand['type'], string> = {
   rotateLayers: 'history.rotateLayers',
   setLayerProps: 'history.setLayerProps',
   reorderLayer: 'history.reorderLayer',
+  moveLayer: 'history.reorderLayer',
+  pasteLayers: 'history.pasteLayers',
   groupLayers: 'history.groupLayers',
   ungroupLayer: 'history.ungroupLayer',
   copyLayersToSlide: 'history.copyLayersToSlide',
   addSlide: 'history.addSlide',
+  addSizeGroup: 'history.addSizeGroup',
   duplicateSlide: 'history.duplicateSlide',
   deleteSlide: 'history.deleteSlide',
   reorderSlide: 'history.reorderSlide',
@@ -267,6 +277,47 @@ const reorderLayer = (layers: Layer[], id: Id, to: ReorderTarget): Layer[] | nul
   return layers.map((candidate) => (slots.has(candidate) ? (order[next++] ?? candidate) : candidate));
 };
 
+const turnOf = (chain: readonly GroupLayer[]): number => chain.reduce((sum, group) => sum + group.rotation, 0);
+
+// A layer keeps its place on the slide when it changes parent: its centre is taken to the slide and back into the new parent's frame.
+const reparent = (layers: Layer[], layer: Layer, target: GroupLayer | undefined): Layer[] => {
+  const from = ancestorsOf(layers, layer.id);
+  const to = target ? [target, ...ancestorsOf(layers, target.id)] : [];
+  const centre = { x: layer.x + layer.w / 2, y: layer.y + layer.h / 2 };
+  const onSlide = from.reduce((point, group) => rotatePoint(point, boxOf(group), group.rotation), centre);
+  const landed = [...to].reverse().reduce((point, group) => rotatePoint(point, boxOf(group), -group.rotation), onSlide);
+  const dx = landed.x - centre.x;
+  const dy = landed.y - centre.y;
+  const inside = new Set(descendantsOf(layers, layer.id));
+  return layers.map((current) => {
+    if (current === layer) return { ...translate(layer, dx, dy), rotation: normaliseRotation(layer.rotation + turnOf(from) - turnOf(to)) };
+    return inside.has(current.id) ? translate(current, dx, dy) : current;
+  });
+};
+
+const moveLayer = (layers: Layer[], id: Id, parentId: Id | null, index: number): Layer[] | null => {
+  const layer = layerIn(layers, id);
+  const found = parentId === null ? undefined : layerIn(layers, parentId);
+  const target = found?.type === 'group' ? found : undefined;
+  if (!layer || (parentId !== null && (!target || parentId === id || descendantsOf(layers, id).includes(parentId)))) return null;
+  const moving = new Set([id, ...descendantsOf(layers, id)]);
+  const sameParent = (parentOf(layers, id)?.id ?? null) === parentId;
+  const placed = sameParent ? layers : reparent(layers, layer, target);
+  const subtree = placed.filter((current) => moving.has(current.id));
+  let rest = placed.filter((current) => !moving.has(current.id));
+  // The old parent forgets the moved layer, and goes if that leaves it empty.
+  if (!sameParent) rest = pruneGroups(rest);
+  const parent = target && rest.find((current): current is GroupLayer => current.id === target.id && current.type === 'group');
+  const grouped = groupedIds(rest);
+  const siblings = rest.filter((current) => (parent ? parent.children.includes(current.id) : !grouped.has(current.id)));
+  const before = siblings[Math.min(Math.max(Math.trunc(index), 0), siblings.length)];
+  const last = siblings.at(-1);
+  const slot = before ? rest.indexOf(before) : last ? rest.indexOf(last) + 1 : parent ? rest.indexOf(parent) : rest.length;
+  let next = insertAt(rest, slot, ...subtree);
+  if (!sameParent && parent) next = next.map((current) => (current === parent ? { ...parent, children: [...parent.children, id] } : current));
+  return next.length === layers.length && next.every((current, at) => current === layers[at]) ? null : next;
+};
+
 const groupLayers = (layers: Layer[], ids: readonly Id[], name: string, id: Id): Layer[] | null => {
   const wanted = new Set(ids);
   const members = layers.filter((layer) => wanted.has(layer.id));
@@ -298,18 +349,6 @@ const ungroupLayer = (layers: Layer[], id: Id): Layer[] | null => {
   });
 };
 
-// Copies keep their place on the slide: each root is lifted out of the groups that enclose it before it is cloned.
-const copiesFor = (layers: readonly Layer[], ids: readonly Id[], newId: () => Id): Layer[] =>
-  rootsOf(layers, ids).flatMap((root) => {
-    const inside = new Set([root, ...descendantsOf(layers, root)]);
-    let subtree = layers.filter((layer) => inside.has(layer.id));
-    for (const group of ancestorsOf(layers, root)) {
-      const lifted = liftOut(subtree, root, group);
-      subtree = subtree.map((layer) => lifted.get(layer.id) ?? layer);
-    }
-    return cloneTree(subtree, root, newId, 0).layers;
-  });
-
 const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): Edit => {
   const { project, slideId } = state;
   const onSlide = (change: (layers: Layer[]) => Layer[] | null): Project | null => editLayers(project, slideId, change);
@@ -339,6 +378,13 @@ const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): 
       return withProject(onSlide((layers) => setLayerProps(layers, command.layerIds, command.patch, command.unset ?? [])));
     case 'reorderLayer':
       return withProject(onSlide((layers) => reorderLayer(layers, command.layerId, command.to)));
+    case 'moveLayer':
+      return withProject(onSlide((layers) => moveLayer(layers, command.layerId, command.parentId, command.index)));
+    case 'pasteLayers': {
+      const copies = remapIds(command.layers, deps.newId);
+      const roots = rootsOf(copies, copies.map((copy) => copy.id));
+      return copies.length === 0 ? null : withProject(onSlide((layers) => [...layers, ...copies]), { selection: roots });
+    }
     case 'groupLayers': {
       const id = deps.newId();
       return withProject(onSlide((layers) => groupLayers(layers, command.layerIds, command.name, id)), { selection: [id] });
@@ -348,7 +394,8 @@ const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): 
       return withProject(onSlide((layers) => ungroupLayer(layers, command.layerId)), { selection: group?.type === 'group' ? group.children : [] });
     }
     case 'copyLayersToSlide': {
-      const copies = copiesFor(slideOf(project, slideId)?.layers ?? [], command.layerIds, deps.newId);
+      // Copies keep their place on the slide.
+      const copies = remapIds(subtreesOnSlide(slideOf(project, slideId)?.layers ?? [], command.layerIds), deps.newId);
       return copies.length === 0 ? null : withProject(editLayers(project, command.slideId, (layers) => [...layers, ...copies]));
     }
     case 'addSlide': {
@@ -356,6 +403,14 @@ const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): 
       if (!current) return null;
       const slide: Slide = { id: deps.newId(), groupId: current.groupId, name: command.name, background: { type: 'solid', colour: '#FFFFFF' }, layers: [] };
       return { project: { ...project, slides: insertAt(project.slides, project.slides.indexOf(current) + 1, slide) }, slideId: slide.id, selection: [] };
+    }
+    case 'addSizeGroup': {
+      const { label, designSpace, targetSizeIds } = command.group;
+      const sizeOk = between(designSpace.width, 1, coordinateLimit) && between(designSpace.height, 1, coordinateLimit);
+      if (!nameOk(label) || !sizeOk || targetSizeIds.length === 0 || !targetSizeIds.every((id) => getSize(id))) return null;
+      const group: SizeGroup = { id: deps.newId(), label, designSpace: { ...designSpace }, targetSizeIds: [...targetSizeIds] };
+      const slide: Slide = { id: deps.newId(), groupId: group.id, name: command.slideName, background: { type: 'solid', colour: '#FFFFFF' }, layers: [] };
+      return { project: { ...project, sizeGroups: [...project.sizeGroups, group], slides: [...project.slides, slide] }, slideId: slide.id, selection: [] };
     }
     case 'duplicateSlide': {
       const source = slideOf(project, command.slideId);
@@ -394,7 +449,7 @@ const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): 
 };
 
 // Only these edits take references (assets, panoramas, locale text) from the caller.
-const checksReferences = new Set<EditCommand['type']>(['addLayer', 'setLayerProps', 'setSlideBackground']);
+const checksReferences = new Set<EditCommand['type']>(['addLayer', 'pasteLayers', 'setLayerProps', 'setSlideBackground', 'addSizeGroup']);
 
 const isEdit = (command: Command): command is EditCommand & { gestureId?: string } => Object.hasOwn(historyLabels, command.type);
 

@@ -48,7 +48,7 @@ test('enables only the menu actions whose feature exists', async () => {
       (id) => Menu.getApplicationMenu()?.getMenuItemById(id)?.enabled,
     ),
   );
-  expect(enabled).toEqual([false, false, false, false, false, false, false, true, true, true]);
+  expect(enabled).toEqual([false, false, false, false, false, false, true, true, true, true]);
 });
 
 test('switches to the light colours at once and keeps them after a relaunch', async () => {

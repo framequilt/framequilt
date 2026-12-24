@@ -81,6 +81,18 @@ export const liftOut = (layers: readonly Layer[], childId: Id, group: GroupLayer
   return lifted;
 };
 
+/** The listed layers with what they hold, in slide order, each lifted out of its enclosing groups so it keeps its place on the slide. */
+export const subtreesOnSlide = (layers: readonly Layer[], ids: readonly Id[]): Layer[] =>
+  rootsOf(layers, ids).flatMap((root) => {
+    const inside = new Set([root, ...descendantsOf(layers, root)]);
+    let subtree = layers.filter((layer) => inside.has(layer.id));
+    for (const group of ancestorsOf(layers, root)) {
+      const lifted = liftOut(subtree, root, group);
+      subtree = subtree.map((layer) => lifted.get(layer.id) ?? layer);
+    }
+    return subtree;
+  });
+
 /** Gives every layer a new id and points group children at the new ids. */
 export const remapIds = (layers: readonly Layer[], newId: () => Id): Layer[] => {
   const ids = new Map(layers.map((layer) => [layer.id, newId()]));

@@ -30,6 +30,12 @@ describe('buildMenuTemplate', () => {
     ['view.toggleGuides', 'CmdOrCtrl+;', 'View'],
     ['view.toggleSnap', 'CmdOrCtrl+Shift+;', 'View'],
     ['edit.selectAll', 'CmdOrCtrl+A', 'Edit'],
+    ['edit.copy', 'CmdOrCtrl+C', 'Edit'],
+    ['edit.ungroup', 'CmdOrCtrl+Shift+G', 'Edit'],
+    ['layer.forward', ']', 'Edit'],
+    ['nudge.left', 'Left', 'Edit'],
+    ['layer.toggleLocked', 'CmdOrCtrl+Shift+L', 'Edit'],
+    ['help.shortcuts', '?', 'Help'],
   ])('puts %s with %s in the %s menu', (id, accelerator, menuLabel) => {
     const menu = build(false, false).find((candidate) => candidate.label === menuLabel);
     const items = Array.isArray(menu?.submenu) ? flatten(menu.submenu) : [];
@@ -49,13 +55,20 @@ describe('buildMenuTemplate', () => {
     expect(sent).toEqual(['project.save']);
   });
 
-  it.each([false, true])('uses roles for text editing and quit (macOS: %s)', (isMac) => {
+  it.each([false, true])('uses roles for fullscreen and quit, and app actions for editing (macOS: %s)', (isMac) => {
     const roles = flatten(build(isMac, false)).map((item) => item.role);
-    expect(roles).toEqual(expect.arrayContaining(['cut', 'copy', 'paste', 'togglefullscreen', 'quit', 'about']));
-    // Undo, redo and select all are app actions that also reach text fields, so the plain roles would steal their shortcut.
-    expect(roles).not.toContain('undo');
-    expect(roles).not.toContain('redo');
-    expect(roles).not.toContain('selectAll');
+    expect(roles).toEqual(expect.arrayContaining(['togglefullscreen', 'quit', 'about']));
+    // Editing actions also reach the layers, so the plain roles would steal their shortcut; main runs a text field's own clipboard.
+    for (const role of ['undo', 'redo', 'selectAll', 'cut', 'copy', 'paste']) expect(roles).not.toContain(role);
+  });
+
+  it('puts the layer order and nudge actions in Edit submenus', () => {
+    const edit = build(false, false).find((candidate) => candidate.label === 'Edit');
+    const submenus = (Array.isArray(edit?.submenu) ? edit.submenu : []).filter((item) => Array.isArray(item.submenu));
+    expect(submenus.map((item) => [item.label, (item.submenu as MenuItemConstructorOptions[]).map((child) => child.id)])).toEqual([
+      ['Arrange', ['layer.forward', 'layer.backward', 'layer.front', 'layer.back']],
+      ['Nudge', ['nudge.left', 'nudge.right', 'nudge.up', 'nudge.down']],
+    ]);
   });
 
   it.each([false, true])('shows reload and developer tools only in development (macOS: %s)', (isMac) => {

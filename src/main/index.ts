@@ -18,6 +18,9 @@ const saveWindowDelayMs = 500;
 const quitFlushLimitMs = 2000;
 
 let mainWindow: BrowserWindow | null = null;
+// Whether a text field in the page has focus, as the page last reported; the clipboard keys then belong to that field.
+let textFocus = false;
+const textClipboard = { 'edit.cut': 'cut', 'edit.copy': 'copy', 'edit.paste': 'paste' } as const;
 
 const isTrustedSender = (event: IpcMainInvokeEvent): boolean =>
   event.senderFrame !== null && isAllowedNavigation(event.senderFrame.url, appUrl);
@@ -47,7 +50,7 @@ const createWindow = (store: SettingsStore): void => {
   if (saved?.maximized) window.maximize();
   // The page handles these keys itself (text fields included), so the menu must not act on the same press as well.
   window.webContents.on('before-input-event', (_event, input) => {
-    window.webContents.setIgnoreMenuShortcuts(input.type === 'keyDown' && pageShortcut(input, process.platform === 'darwin') !== null);
+    window.webContents.setIgnoreMenuShortcuts(input.type === 'keyDown' && pageShortcut(input, process.platform === 'darwin', textFocus) !== null);
   });
 
   let saveTimer: NodeJS.Timeout | undefined;
@@ -83,7 +86,10 @@ const installMenu = (): void => {
       appName: app.name,
       onAction: (id) => {
         // Accelerators only fire while the app is focused; the fallback covers a click with no focused window.
-        (BrowserWindow.getFocusedWindow() ?? mainWindow)?.webContents.send(menuActionChannel, id);
+        const contents = (BrowserWindow.getFocusedWindow() ?? mainWindow)?.webContents;
+        const command = id in textClipboard ? textClipboard[id as keyof typeof textClipboard] : undefined;
+        if (textFocus && command) contents?.[command]();
+        else contents?.send(menuActionChannel, id);
       },
     }),
   );
@@ -117,7 +123,8 @@ const start = async (): Promise<void> => {
     nativeTheme.themeSource = next.appearance;
     return next;
   });
-  registerHandler(ipcMain, isTrustedSender, 'menu:setState', ({ enabled, labels = {} }) => {
+  registerHandler(ipcMain, isTrustedSender, 'menu:setState', ({ enabled, labels = {}, textFocus: focused = false }) => {
+    textFocus = focused;
     const named: Partial<Record<MenuActionId, string>> = labels;
     const menu = Menu.getApplicationMenu();
     for (const action of menuActions) {

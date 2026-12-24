@@ -2,9 +2,8 @@ import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { Command } from '../../src/renderer/state/commands';
-import type { EditorStore } from '../../src/renderer/state/store';
 import type { Layer, Project } from '../../src/shared/model/types';
-import { launch, root, type Launched } from './launch';
+import { editorStore, launch, root, type Launched } from './launch';
 
 let launched: Launched | undefined;
 
@@ -513,23 +512,16 @@ test('reports frame times while dragging a layer on ten heavy slides', async () 
     { ...base, id: headline.id, name: 'Dot', kind: 'ellipse', x: 980, y: 160, w: 220, h: 220, fill: '#E8590C' },
   ];
   await expect(page.getByRole('option')).toHaveCount(1);
-  await page.evaluate((added) => {
-    // Test-only: the editor store is the value React holds for the provider above the app.
-    const node = document.getElementById('root')?.firstElementChild as (Element & Record<string, unknown>) | null;
-    const key = Object.keys(node ?? {}).find((name) => name.startsWith('__reactFiber$')) ?? '';
-    type Fiber = { memoizedProps?: { store?: EditorStore }; return: Fiber | null };
-    let fiber = (node?.[key] ?? null) as Fiber | null;
-    while (fiber && !fiber.memoizedProps?.store) fiber = fiber.return;
-    const store = fiber?.memoizedProps?.store;
-    if (!store) throw new Error('no store');
-    for (let i = 0; i < 9; i += 1) store.dispatch({ type: 'addSlide', name: `Slide ${String(i + 2)}` });
-    for (const slide of store.getState().project.slides) {
-      store.dispatch({ type: 'setCurrentSlide', slideId: slide.id });
-      store.dispatch({ type: 'setSlideBackground', slideId: slide.id, background: { type: 'solid', colour: '#E9EEF3', grain: 0.12 } });
-      for (const layer of added) store.dispatch({ type: 'addLayer', layer } as Command);
+  const store = await editorStore(page);
+  await store.evaluate((editor, added) => {
+    for (let i = 0; i < 9; i += 1) editor.dispatch({ type: 'addSlide', name: `Slide ${String(i + 2)}` });
+    for (const slide of editor.getState().project.slides) {
+      editor.dispatch({ type: 'setCurrentSlide', slideId: slide.id });
+      editor.dispatch({ type: 'setSlideBackground', slideId: slide.id, background: { type: 'solid', colour: '#E9EEF3', grain: 0.12 } });
+      for (const layer of added) editor.dispatch({ type: 'addLayer', layer } as Command);
     }
-    const middle = store.getState().project.slides[4];
-    if (middle) store.dispatch({ type: 'setCurrentSlide', slideId: middle.id });
+    const middle = editor.getState().project.slides[4];
+    if (middle) editor.dispatch({ type: 'setCurrentSlide', slideId: middle.id });
   }, layers);
   await expect(page.getByRole('option')).toHaveCount(10);
   await expect.poll(async () => currentSlide(page).locator('canvas').getAttribute('data-renders')).not.toBeNull();
@@ -587,5 +579,6 @@ test('reports frame times while dragging a layer on ten heavy slides', async () 
   };
   const renders = Number(await canvas.getAttribute('data-renders')) - rendersBefore;
   console.log(`heavy drag, picture ${picture} px: frame ms over ${String(frames.length)} frames: ${stats(frames)}; renderSlide and copy ms over ${String(draws.length)} draws: ${stats(draws)}; pointer moves ${String(moves)}, slide renders ${String(renders)}`);
-  expect(renders).toBeGreaterThan(0);
+  // Load-independent: each pointer move draws the slide again, unless two moves fall in one frame.
+  expect(renders).toBeGreaterThanOrEqual(moves * 0.8);
 });
