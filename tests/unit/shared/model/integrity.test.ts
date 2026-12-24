@@ -111,6 +111,36 @@ describe('checkIntegrity', () => {
     expect(checkIntegrity(project)).toEqual([{ kind: 'missing-default-text', path: `/slides/2/layers/1/${field}` }]);
   });
 
+  it('checks the largest allowed slides of densely linked groups in linear work', () => {
+    const project = full();
+    const template = layerOf(project, 3, 'group');
+    const groupsPerSlide = 500;
+    const fanOut = 10;
+    let links = 0;
+    let reads = 0;
+    // Each group links to the next ten and the last links back to the first, so every group is on one long cycle.
+    project.slides = Array.from({ length: 200 }, (_, slideIndex) => {
+      const id = (index: number) => `group-${String(slideIndex)}-${String(index)}`;
+      const layers = Array.from({ length: groupsPerSlide }, (_unused, index): GroupLayer => {
+        const children = index === groupsPerSlide - 1 ? [id(0)] : Array.from({ length: Math.min(fanOut, groupsPerSlide - 1 - index) }, (_c, step) => id(index + 1 + step));
+        links += children.length;
+        const counted = new Proxy(children, {
+          get: (target, key, receiver) => {
+            if (typeof key === 'string' && /^\d+$/.test(key) && ++reads > budget()) throw new Error('integrity check went over its work budget');
+            return Reflect.get(target, key, receiver) as unknown;
+          },
+        });
+        return { ...template, id: id(index), children: counted };
+      });
+      return { ...must(project.slides[3]), id: `slide-${String(slideIndex)}`, background: { type: 'solid', colour: '#000000' }, layers };
+    });
+    const budget = () => 4 * (200 * groupsPerSlide + links);
+    const problems = checkIntegrity(project);
+    expect(problems).toHaveLength(200 * groupsPerSlide);
+    expect(problems.every((problem) => problem.kind === 'group-cycle')).toBe(true);
+    expect(reads).toBeLessThanOrEqual(budget());
+  });
+
   it('does not throw on a cyclic group in a project with other faults', () => {
     const project = full();
     project.locales = [];

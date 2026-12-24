@@ -41,6 +41,8 @@ describe('validateProject', () => {
     ['linear-gradient-with-centre', '/slides/0/background/x'],
     ['image-scale-below-one', '/slides/0/background/scale'],
     ['badge-label-not-localised', '/slides/0/layers/0/label'],
+    ['empty-slide-name', '/slides/0/name'],
+    ['impossible-timestamp', '/createdAt'],
   ];
 
   it('has an expected path for every invalid fixture', () => {

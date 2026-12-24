@@ -13,13 +13,36 @@ export type IntegrityProblemKind =
 /** `path` is a JSON Pointer to the offending value. */
 export type IntegrityProblem = { kind: IntegrityProblemKind; path: string };
 
+// Tarjan's strongly connected components: one depth-first pass, linear in groups plus child links.
+// A group is on a cycle when its component has more than one group or it lists itself.
 const groupCycles = (slide: Slide, slidePath: string): IntegrityProblem[] => {
-  const children = new Map<string, string[]>();
+  const children = new Map<string, readonly string[]>();
   for (const layer of slide.layers) if (layer.type === 'group') children.set(layer.id, layer.children);
-  const reaches = (from: string, target: string, seen: Set<string>): boolean =>
-    (children.get(from) ?? []).some((child) => child === target || (!seen.has(child) && (seen.add(child), reaches(child, target, seen))));
+  const order = new Map<string, number>();
+  const low = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  const cyclic = new Set<string>();
+  const visit = (id: string): void => {
+    const own = order.size;
+    order.set(id, own);
+    low.set(id, own);
+    stack.push(id);
+    onStack.add(id);
+    for (const child of children.get(id) ?? []) {
+      if (child === id) cyclic.add(id);
+      if (!children.has(child)) continue;
+      if (!order.has(child)) visit(child);
+      if (onStack.has(child)) low.set(id, Math.min(low.get(id) ?? own, low.get(child) ?? own));
+    }
+    if (low.get(id) !== own) return;
+    const component = stack.splice(stack.lastIndexOf(id));
+    for (const member of component) onStack.delete(member);
+    if (component.length > 1) for (const member of component) cyclic.add(member);
+  };
+  for (const id of children.keys()) if (!order.has(id)) visit(id);
   return slide.layers.flatMap((layer, index) =>
-    layer.type === 'group' && reaches(layer.id, layer.id, new Set()) ? [{ kind: 'group-cycle' as const, path: `${slidePath}/layers/${String(index)}` }] : [],
+    layer.type === 'group' && cyclic.has(layer.id) ? [{ kind: 'group-cycle' as const, path: `${slidePath}/layers/${String(index)}` }] : [],
   );
 };
 

@@ -22,7 +22,8 @@
     },
     "name": {
       "type": "string",
-      "maxLength": 200
+      "maxLength": 200,
+      "minLength": 1
     },
     "schemaVersion": {
       "type": "integer",
@@ -181,7 +182,7 @@
     "timestamp": {
       "type": "string",
       "maxLength": 40,
-      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:\\d{2})$"
+      "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d{1,9})?(Z|[+-]([01]\\d|2[0-3]):[0-5]\\d)$"
     },
     "point01": {
       "type": "object",
@@ -609,7 +610,8 @@
         },
         "name": {
           "type": "string",
-          "maxLength": 200
+          "maxLength": 200,
+          "minLength": 1
         },
         "x": {
           "type": "number",
@@ -812,7 +814,8 @@
         },
         "name": {
           "type": "string",
-          "maxLength": 200
+          "maxLength": 200,
+          "minLength": 1
         },
         "x": {
           "type": "number",
@@ -1005,7 +1008,8 @@
         },
         "name": {
           "type": "string",
-          "maxLength": 200
+          "maxLength": 200,
+          "minLength": 1
         },
         "x": {
           "type": "number",
@@ -1159,7 +1163,8 @@
         },
         "name": {
           "type": "string",
-          "maxLength": 200
+          "maxLength": 200,
+          "minLength": 1
         },
         "x": {
           "type": "number",
@@ -1303,7 +1308,8 @@
         },
         "name": {
           "type": "string",
-          "maxLength": 200
+          "maxLength": 200,
+          "minLength": 1
         },
         "x": {
           "type": "number",
@@ -1436,7 +1442,8 @@
         },
         "name": {
           "type": "string",
-          "maxLength": 200
+          "maxLength": 200,
+          "minLength": 1
         },
         "x": {
           "type": "number",
@@ -1570,7 +1577,8 @@
         },
         "name": {
           "type": "string",
-          "maxLength": 200
+          "maxLength": 200,
+          "minLength": 1
         },
         "x": {
           "type": "number",
@@ -1803,7 +1811,8 @@
         },
         "name": {
           "type": "string",
-          "maxLength": 200
+          "maxLength": 200,
+          "minLength": 1
         },
         "background": {
           "$ref": "#/$defs/background"
