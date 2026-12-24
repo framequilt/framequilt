@@ -32,15 +32,19 @@ describe.each(Object.entries(schemes))('%s tokens', (_name, scheme) => {
     expect(ratio(scheme, fg, bg)).toBeGreaterThanOrEqual(4.5);
   });
 
+  // control-border on bg also covers a selected segment against the unselected track around it.
   it.each([
     ['focus-ring', 'bg'],
     ['focus-ring', 'surface'],
+    ['control-border', 'bg'],
+    ['control-border', 'surface'],
+    ['control-border', 'surface-raised'],
   ])('keep --%s on --%s at 3:1 or more', (fg, bg) => {
     expect(ratio(scheme, fg, bg)).toBeGreaterThanOrEqual(3);
   });
 
   it('define every colour role', () => {
-    const roles = ['bg', 'surface', 'surface-raised', 'border', 'text', 'text-muted', 'accent', 'accent-text', 'success', 'warning', 'danger', 'focus-ring'];
+    const roles = ['bg', 'surface', 'surface-raised', 'border', 'control-border', 'text', 'text-muted', 'accent', 'accent-text', 'success', 'warning', 'danger', 'focus-ring'];
     expect(roles.filter((role) => !parseHex(scheme.get(role) ?? ''))).toEqual([]);
   });
 });

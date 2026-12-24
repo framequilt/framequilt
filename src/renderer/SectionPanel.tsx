@@ -53,7 +53,8 @@ export const SectionPanel = () => {
             role="tab"
             className="section-tab"
             aria-selected={id === active}
-            aria-controls={`panel-${id}`}
+            // Only the selected panel is rendered, so only its tab may point at it.
+            aria-controls={id === active ? `panel-${id}` : undefined}
             tabIndex={id === active ? 0 : -1}
             onClick={() => {
               setActive(id);

@@ -60,3 +60,15 @@ test('sets lang and dir on the root element from the language setting', async ()
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
 });
+
+test('points every aria-controls at an element on the page', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await expect(page.getByRole('tablist')).toBeVisible();
+  const missing = await page.evaluate(() =>
+    [...document.querySelectorAll('[aria-controls]')]
+      .flatMap((element) => (element.getAttribute('aria-controls') ?? '').split(/\s+/))
+      .filter((id) => !document.getElementById(id)),
+  );
+  expect(missing).toEqual([]);
+});

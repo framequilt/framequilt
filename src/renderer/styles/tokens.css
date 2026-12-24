@@ -5,6 +5,7 @@
   --surface: #1c2028;
   --surface-raised: #262b35;
   --border: #323845;
+  --control-border: #7a8292;
   --text: #eceef3;
   --text-muted: #a3aab8;
   --accent: #f2b544;
@@ -49,6 +50,7 @@
     --surface: #ffffff;
     --surface-raised: #e4e7ee;
     --border: #d3d8e1;
+    --control-border: #737b8c;
     --text: #181b22;
     --text-muted: #555d6c;
     --accent: #e8a630;
