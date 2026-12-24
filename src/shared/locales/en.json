@@ -1,0 +1,22 @@
+{
+  "menu.file": "File",
+  "menu.edit": "Edit",
+  "menu.view": "View",
+  "menu.export": "Export",
+  "menu.help": "Help",
+  "action.project.new": "New Project",
+  "action.project.open": "Open…",
+  "action.project.save": "Save",
+  "action.project.saveAs": "Save As…",
+  "action.export": "Export…",
+  "action.edit.duplicate": "Duplicate",
+  "action.edit.delete": "Delete",
+  "action.edit.group": "Group",
+  "action.view.zoomIn": "Zoom In",
+  "action.view.zoomOut": "Zoom Out",
+  "action.view.zoomFit": "Zoom to Fit",
+  "action.settings.open": "Settings…",
+  "action.help.shortcuts": "Keyboard Shortcuts",
+  "error.invalidPayload": "The app sent a request it could not understand. Please try again.",
+  "error.internal": "Something went wrong. Please try again."
+}

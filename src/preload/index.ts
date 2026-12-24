@@ -1,8 +1,22 @@
-import { contextBridge, ipcRenderer } from 'electron';
-import { IpcChannel, type FramequiltApi } from '../shared/ipc';
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { menuActionChannel, type FramequiltApi } from '../shared/ipc';
+import type { MenuActionId } from '../shared/menu';
 
+// Main validates every payload; the preload only forwards and never exposes ipcRenderer or the event.
 const api: FramequiltApi = {
-  getVersion: () => ipcRenderer.invoke(IpcChannel.appVersion) as Promise<string>,
+  getVersion: () => ipcRenderer.invoke('app:version'),
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
+  setMenuState: (state) => ipcRenderer.invoke('menu:setState', state),
+  onMenuAction: (listener) => {
+    const forward = (_event: IpcRendererEvent, id: MenuActionId): void => {
+      listener(id);
+    };
+    ipcRenderer.on(menuActionChannel, forward);
+    return () => {
+      ipcRenderer.off(menuActionChannel, forward);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld('framequilt', api);

@@ -4,7 +4,9 @@ export const App = () => {
   const [version, setVersion] = useState<string | null>(null);
 
   useEffect(() => {
-    void window.framequilt.getVersion().then(setVersion);
+    void window.framequilt.getVersion().then((result) => {
+      if (result.ok) setVersion(result.value);
+    });
   }, []);
 
   return (

@@ -1,0 +1,50 @@
+import type { MenuItemConstructorOptions } from 'electron';
+import { describe, expect, it } from 'vitest';
+import { buildMenuTemplate } from '../../../src/main/menu';
+import { menuActions } from '../../../src/shared/menu';
+
+const build = (isMac: boolean, isDev: boolean) => buildMenuTemplate({ isMac, isDev, appName: 'Framequilt', onAction: () => undefined });
+
+const flatten = (items: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] =>
+  items.flatMap((item) => [item, ...(Array.isArray(item.submenu) ? flatten(item.submenu) : [])]);
+
+describe('buildMenuTemplate', () => {
+  it.each([
+    [false, ['File', 'Edit', 'View', 'Export', 'Help']],
+    [true, ['Framequilt', 'File', 'Edit', 'View', 'Export', 'Help']],
+  ])('has the app menus in order (macOS: %s)', (isMac, labels) => {
+    expect(build(isMac, false).map((menu) => menu.label)).toEqual(labels);
+  });
+
+  it.each([false, true])('lists every app action disabled with its accelerator (macOS: %s)', (isMac) => {
+    const items = flatten(build(isMac, false));
+    for (const action of menuActions) {
+      const item = items.find((candidate) => candidate.id === action.id);
+      expect(item, action.id).toMatchObject({ enabled: false, accelerator: action.accelerator });
+    }
+  });
+
+  it('uses the open settings accelerator', () => {
+    expect(menuActions.find((action) => action.id === 'settings.open')?.accelerator).toBe('CmdOrCtrl+,');
+  });
+
+  it('sends the action id when an app action is clicked', () => {
+    const sent: string[] = [];
+    const items = flatten(buildMenuTemplate({ isMac: false, isDev: false, appName: 'Framequilt', onAction: (id) => sent.push(id) }));
+    const click = items.find((item) => item.id === 'project.save')?.click;
+    expect(click).toBeTypeOf('function');
+    Reflect.apply(click as (...args: unknown[]) => void, undefined, []);
+    expect(sent).toEqual(['project.save']);
+  });
+
+  it.each([false, true])('uses roles for text editing and quit (macOS: %s)', (isMac) => {
+    const roles = flatten(build(isMac, false)).map((item) => item.role);
+    expect(roles).toEqual(expect.arrayContaining(['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'togglefullscreen', 'quit', 'about']));
+  });
+
+  it.each([false, true])('shows reload and developer tools only in development (macOS: %s)', (isMac) => {
+    const devRoles = ['reload', 'forceReload', 'toggleDevTools'];
+    expect(flatten(build(isMac, false)).filter((item) => devRoles.includes(item.role ?? ''))).toEqual([]);
+    expect(flatten(build(isMac, true)).map((item) => item.role)).toEqual(expect.arrayContaining(['reload', 'toggleDevTools']));
+  });
+});

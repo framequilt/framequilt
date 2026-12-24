@@ -1,0 +1,82 @@
+import type { IpcMain, IpcMainInvokeEvent } from 'electron';
+import { describe, expect, it } from 'vitest';
+import { createHandler, registerHandler } from '../../../src/main/ipc';
+
+describe('createHandler', () => {
+  it('returns the handler value for a valid payload', async () => {
+    const run = createHandler('menu:setState', () => null);
+    expect(await run({ enabled: ['settings.open'] })).toEqual({ ok: true, value: null });
+  });
+
+  it.each([
+    ['a missing field', {}],
+    ['an unknown action id', { enabled: ['format.disk'] }],
+    ['a wrong type', 'settings.open'],
+    ['an extra key', { enabled: [], extra: true }],
+  ])('returns invalid-payload for %s without calling the handler', async (_name, payload) => {
+    let called = false;
+    const run = createHandler('menu:setState', () => {
+      called = true;
+      return null;
+    });
+    const result = await run(payload);
+    expect(result).toEqual({ ok: false, error: { code: 'invalid-payload', message: expect.any(String) as string } });
+    expect(called).toBe(false);
+  });
+
+  it('accepts no payload only on channels that take none', async () => {
+    const run = createHandler('app:version', () => '1.2.3');
+    expect(await run(null)).toEqual({ ok: true, value: '1.2.3' });
+    expect(await run({ any: 1 })).toMatchObject({ ok: false, error: { code: 'invalid-payload' } });
+  });
+
+  it('turns a thrown error into an internal error without its details', async () => {
+    const run = createHandler('settings:get', () => {
+      throw new Error('EACCES: /secret/path');
+    });
+    const result = await run(null);
+    expect(result).toMatchObject({ ok: false, error: { code: 'internal' } });
+    expect(JSON.stringify(result)).not.toContain('secret');
+  });
+});
+
+describe('registerHandler', () => {
+  type Listener = Parameters<IpcMain['handle']>[1];
+
+  const register = (trusted: boolean) => {
+    const calls: unknown[] = [];
+    let listener: Listener | undefined;
+    const ipcMain = {
+      handle: (_channel: string, registered: Listener) => {
+        listener = registered;
+      },
+    };
+    registerHandler(ipcMain, () => trusted, 'menu:setState', (payload) => {
+      calls.push(payload);
+      return null;
+    });
+    const invoke = async (...args: unknown[]): Promise<unknown> => {
+      if (!listener) throw new Error('no handler registered');
+      return (await listener({} as IpcMainInvokeEvent, ...args)) as unknown;
+    };
+    return { calls, invoke };
+  };
+
+  it('runs the handler for a trusted sender with one valid payload', async () => {
+    const { calls, invoke } = register(true);
+    expect(await invoke({ enabled: [] })).toEqual({ ok: true, value: null });
+    expect(calls).toEqual([{ enabled: [] }]);
+  });
+
+  it('rejects a sender that is not the app page without calling the handler', async () => {
+    const { calls, invoke } = register(false);
+    expect(await invoke({ enabled: [] })).toMatchObject({ ok: false, error: { code: 'invalid-payload' } });
+    expect(calls).toEqual([]);
+  });
+
+  it('rejects more than one argument without calling the handler', async () => {
+    const { calls, invoke } = register(true);
+    expect(await invoke({ enabled: [] }, 'extra')).toMatchObject({ ok: false, error: { code: 'invalid-payload' } });
+    expect(calls).toEqual([]);
+  });
+});

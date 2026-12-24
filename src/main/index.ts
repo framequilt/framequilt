@@ -1,21 +1,37 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, ipcMain, session } from 'electron';
-import { IpcChannel } from '../shared/ipc';
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, screen, session, type IpcMainInvokeEvent } from 'electron';
+import { menuActionChannel } from '../shared/ipc';
+import { menuActions } from '../shared/menu';
+import { registerHandler } from './ipc';
+import { buildMenuTemplate } from './menu';
 import { isAllowedNavigation } from './navigation';
+import { createSettingsStore, type SettingsStore } from './settings';
+import { fitWindowBounds, minWindowSize } from './window-bounds';
 
 const devServerUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL'];
 const rendererFile = join(import.meta.dirname, '../renderer/index.html');
 const appUrl = devServerUrl ?? pathToFileURL(rendererFile).href;
+const saveWindowDelayMs = 500;
+// A hung disk must not stop the app from quitting.
+const quitFlushLimitMs = 2000;
 
 let mainWindow: BrowserWindow | null = null;
 
-const createWindow = (): void => {
-  mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    minWidth: 1100,
-    minHeight: 700,
+const isTrustedSender = (event: IpcMainInvokeEvent): boolean =>
+  event.senderFrame !== null && isAllowedNavigation(event.senderFrame.url, appUrl);
+
+const createWindow = (store: SettingsStore): void => {
+  const saved = store.get().window;
+  const bounds = fitWindowBounds(
+    saved,
+    screen.getAllDisplays().map((display) => display.workArea),
+    screen.getPrimaryDisplay().workArea,
+  );
+  const window = new BrowserWindow({
+    ...bounds,
+    minWidth: minWindowSize.width,
+    minHeight: minWindowSize.height,
     show: false,
     title: 'Framequilt',
     webPreferences: {
@@ -26,11 +42,89 @@ const createWindow = (): void => {
       webSecurity: true,
     },
   });
-  mainWindow.once('ready-to-show', () => mainWindow?.show());
-  mainWindow.on('closed', () => {
+  mainWindow = window;
+  if (saved?.maximized) window.maximize();
+
+  let saveTimer: NodeJS.Timeout | undefined;
+  const saveWindowState = (): void => {
+    clearTimeout(saveTimer);
+    const state = { ...window.getNormalBounds(), maximized: window.isMaximized() };
+    store.set({ window: state }).catch((error: unknown) => {
+      console.error('Saving the window state failed', error);
+    });
+  };
+  const scheduleSave = (): void => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveWindowState, saveWindowDelayMs);
+  };
+  window.on('move', scheduleSave);
+  window.on('resize', scheduleSave);
+  window.on('close', saveWindowState);
+
+  window.once('ready-to-show', () => {
+    window.show();
+  });
+  window.on('closed', () => {
     mainWindow = null;
   });
-  void mainWindow.loadURL(appUrl);
+  void window.loadURL(appUrl);
+};
+
+const installMenu = (): void => {
+  const menu = Menu.buildFromTemplate(
+    buildMenuTemplate({
+      isMac: process.platform === 'darwin',
+      isDev: !app.isPackaged,
+      appName: app.name,
+      onAction: (id) => {
+        // Accelerators only fire while the app is focused; the fallback covers a click with no focused window.
+        (BrowserWindow.getFocusedWindow() ?? mainWindow)?.webContents.send(menuActionChannel, id);
+      },
+    }),
+  );
+  Menu.setApplicationMenu(menu);
+};
+
+const start = async (): Promise<void> => {
+  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => {
+    callback(false);
+  });
+  session.defaultSession.setPermissionCheckHandler(() => false);
+
+  const store = await createSettingsStore(join(app.getPath('userData'), 'settings.json'));
+  nativeTheme.themeSource = store.get().appearance;
+  installMenu();
+
+  let flushed = false;
+  app.on('will-quit', (event) => {
+    if (flushed) return;
+    event.preventDefault();
+    void store.flush(quitFlushLimitMs).then(() => {
+      flushed = true;
+      app.quit();
+    });
+  });
+
+  registerHandler(ipcMain, isTrustedSender, 'app:version', () => app.getVersion());
+  registerHandler(ipcMain, isTrustedSender, 'settings:get', () => store.get());
+  registerHandler(ipcMain, isTrustedSender, 'settings:set', async (patch) => {
+    const next = await store.set(patch);
+    nativeTheme.themeSource = next.appearance;
+    return next;
+  });
+  registerHandler(ipcMain, isTrustedSender, 'menu:setState', ({ enabled }) => {
+    const menu = Menu.getApplicationMenu();
+    for (const action of menuActions) {
+      const item = menu?.getMenuItemById(action.id);
+      if (item) item.enabled = enabled.includes(action.id);
+    }
+    return null;
+  });
+
+  createWindow(store);
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow(store);
+  });
 };
 
 if (!app.requestSingleInstanceLock()) {
@@ -53,15 +147,5 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform !== 'darwin') app.quit();
   });
 
-  void app.whenReady().then(() => {
-    session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => {
-      callback(false);
-    });
-    session.defaultSession.setPermissionCheckHandler(() => false);
-    ipcMain.handle(IpcChannel.appVersion, () => app.getVersion());
-    createWindow();
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
-    });
-  });
+  void app.whenReady().then(start);
 }

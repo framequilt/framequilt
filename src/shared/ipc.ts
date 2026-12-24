@@ -1,7 +1,78 @@
-export const IpcChannel = {
-  appVersion: 'app:version',
-} as const;
+import type { SchemaObject } from 'ajv';
+import { menuActions, type MenuActionId } from './menu';
+
+export type Appearance = 'system' | 'dark' | 'light';
+
+export type WindowState = { x: number; y: number; width: number; height: number; maximized: boolean };
+
+export type Settings = { appearance: Appearance; language: string; window?: WindowState };
+
+export type SettingsPatch = Partial<Settings>;
+
+export type MenuState = { enabled: MenuActionId[] };
+
+export type IpcErrorCode = 'invalid-payload' | 'internal';
+
+export type Result<T> = { ok: true; value: T } | { ok: false; error: { code: IpcErrorCode; message: string } };
+
+export type IpcContract = {
+  'app:version': { request: null; response: string };
+  'settings:get': { request: null; response: Settings };
+  'settings:set': { request: SettingsPatch; response: Settings };
+  'menu:setState': { request: MenuState; response: null };
+};
+
+export type InvokeChannel = keyof IpcContract;
+
+export const menuActionChannel = 'menu:action';
+
+// Every key is optional so the same schema checks both a stored file and a partial update.
+export const settingsSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    appearance: { enum: ['system', 'dark', 'light'] },
+    language: { type: 'string', maxLength: 35, pattern: '^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$' },
+    window: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['x', 'y', 'width', 'height', 'maximized'],
+      properties: {
+        x: { type: 'integer' },
+        y: { type: 'integer' },
+        width: { type: 'integer', minimum: 1 },
+        height: { type: 'integer', minimum: 1 },
+        maximized: { type: 'boolean' },
+      },
+    },
+  },
+} as const satisfies SchemaObject;
+
+const noPayload = { type: 'null' } as const satisfies SchemaObject;
+
+export const payloadSchemas = {
+  'app:version': noPayload,
+  'settings:get': noPayload,
+  'settings:set': settingsSchema,
+  'menu:setState': {
+    type: 'object',
+    additionalProperties: false,
+    required: ['enabled'],
+    properties: {
+      enabled: { type: 'array', uniqueItems: true, items: { enum: menuActions.map((action) => action.id) } },
+    },
+  },
+} as const satisfies Record<InvokeChannel, SchemaObject>;
+
+type Invoke<C extends InvokeChannel> = (
+  ...payload: IpcContract[C]['request'] extends null ? [] : [IpcContract[C]['request']]
+) => Promise<Result<IpcContract[C]['response']>>;
 
 export type FramequiltApi = {
-  getVersion: () => Promise<string>;
+  getVersion: Invoke<'app:version'>;
+  getSettings: Invoke<'settings:get'>;
+  setSettings: Invoke<'settings:set'>;
+  setMenuState: Invoke<'menu:setState'>;
+  /** Returns a function that removes the listener. */
+  onMenuAction: (listener: (id: MenuActionId) => void) => () => void;
 };

@@ -1,21 +1,10 @@
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import type { WebContents, WebPreferences } from 'electron';
+import { launch, root, type Launched } from './launch';
 
-const root = join(import.meta.dirname, '../..');
 const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as { version: string };
-
-type Launched = { app: ElectronApplication; page: Page; userData: string };
-
-const launch = async (extraArgs: string[] = []): Promise<Launched> => {
-  // realpath because the macOS temp dir sits behind the /var -> /private/var symlink.
-  const userData = await realpath(await mkdtemp(join(tmpdir(), 'framequilt-e2e-')));
-  const app = await electron.launch({ args: [root, `--user-data-dir=${userData}`, ...extraArgs] });
-  const page = await app.firstWindow();
-  return { app, page, userData };
-};
 
 let launched: Launched | undefined;
 
