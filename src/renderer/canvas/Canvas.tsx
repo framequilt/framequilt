@@ -134,6 +134,7 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
   const slides = project.slides.filter((slide) => slide.groupId === sizeGroupId);
   const currentIndex = Math.max(0, slides.findIndex((slide) => slide.id === slideId));
   const currentBox = slideBox(design, currentIndex);
+  const addSlideWidth = (zoom: number): number => Math.max(44, currentBox.width * zoom * 0.4);
   // The slides acted on together; the current slide is always one of them.
   const slideIds = slides.map((slide) => slide.id);
   const chosen = picked.includes(slideId) ? slideIds.filter((id) => picked.includes(id)) : [slideId];
@@ -212,19 +213,55 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
     // Only a new canvas size or the first layout fits; the view and fit are read, not listened to.
   }, [size]);
 
-  // Keep the current slide on screen when it changes from the keyboard or after adding a slide; a layout effect, so the
-  // slides in view are known before the next frame draws any picture.
-  useLayoutEffect(() => {
+  // Brings the current slide on screen. After a slide is added at the end, Add slide comes too, panned only as far as its
+  // right edge plus the fit padding, so the button stays under the pointer for the next click.
+  const reveal = (added: boolean): void => {
     if (!size) return;
     setView((current) => {
       if (!current) return current;
       const left = current.x + current.zoom * currentBox.x;
       const right = left + current.zoom * currentBox.width;
-      if (left >= rulerSize && right <= size.width) return current;
+      const withButton = added && currentIndex === slides.length - 1;
+      const end = withButton ? current.x + current.zoom * slideBox(design, slides.length).x + addSlideWidth(current.zoom) + fitPadding : right;
+      const shift = size.width - end;
+      if (left >= rulerSize && shift >= 0) return current;
+      if (withButton && shift < 0 && left + shift >= rulerSize) return { ...current, x: current.x + shift };
       return { ...current, x: (size.width + rulerSize) / 2 - current.zoom * (currentBox.x + currentBox.width / 2) };
     });
+  };
+  // The view never moves under a pressed pointer, or a drag would move the layer by the pan as well; a slide that becomes
+  // current during a press is brought on screen when the pointer is released.
+  const pressed = useRef(false);
+  const pendingReveal = useRef<boolean | null>(null);
+  const shownCount = useRef(slides.length);
+  const latestReveal = useRef(reveal);
+  // A layout effect, so the slides in view are known before the next frame draws any picture.
+  useLayoutEffect(() => {
+    const added = slides.length > shownCount.current;
+    if (pressed.current) pendingReveal.current = added;
+    else reveal(added);
     // Only a change of the current slide moves the view, not zoom or resizing, so the box and size are read but not listed.
   }, [slideId]);
+  // Declared after the effect above, so that effect still sees the slide count of the previous render.
+  useLayoutEffect(() => {
+    shownCount.current = slides.length;
+    latestReveal.current = reveal;
+  });
+  useEffect(() => {
+    const release = (): void => {
+      pressed.current = false;
+      const added = pendingReveal.current;
+      pendingReveal.current = null;
+      if (added !== null) latestReveal.current(added);
+    };
+    // On the window and in the capture phase, so a release outside the canvas or under a handler that stops it still counts.
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+    return () => {
+      window.removeEventListener('pointerup', release, true);
+      window.removeEventListener('pointercancel', release, true);
+    };
+  }, []);
 
   const centre = useCallback(() => ({ x: (size?.width ?? 0) / 2, y: (size?.height ?? 0) / 2 }), [size]);
   const zoomIn = useCallback(() => {
@@ -621,6 +658,9 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
         className="canvas-viewport"
         data-pan={panReady ? 'ready' : undefined}
         data-guides={guides ? 'on' : 'off'}
+        onPointerDownCapture={() => {
+          pressed.current = true;
+        }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -767,7 +807,7 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
               style={{
                 left: slideBox(design, slides.length).x * view.zoom,
                 height: currentBox.height * view.zoom,
-                width: Math.max(44, currentBox.width * view.zoom * 0.4),
+                width: addSlideWidth(view.zoom),
               }}
               onClick={addSlide}
             >
