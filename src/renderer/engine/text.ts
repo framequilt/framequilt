@@ -13,3 +13,9 @@ export const textSource = (layer: Pick<TextLayer, 'content' | 'uppercase'>, loca
   const runs = parseMarkup(text).map((run) => (layer.uppercase ? { ...run, text: run.text.toLocaleUpperCase(code) } : run));
   return { runs, direction: locales.find((locale) => locale.code === code)?.dir ?? 'ltr', fallback: code !== localeCode };
 };
+
+// Bundled fonts in the order canvas tries them for a glyph the layer's font lacks, before any system font. The font provider registers each.
+export const fallbackFontIds = ['inter', 'noto-sans-arabic'];
+
+export const fontStack = (fontId: string): string =>
+  [fontId, ...fallbackFontIds.filter((id) => id !== fontId)].map((id) => `"${id}"`).join(', ') + ', sans-serif';

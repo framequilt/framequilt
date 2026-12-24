@@ -24,7 +24,7 @@ import { backgroundTransform, contentTransform, safeAreaFor, type Size, type Tra
 import { drawPattern } from './pattern';
 import { pixelNoise } from './random';
 import { groupedIds, panoramaStrip, visitingLayers } from './strip';
-import { textSource } from './text';
+import { fallbackFontIds, fontStack, textSource } from './text';
 
 export type { Context2D } from './canvas';
 /**
@@ -88,7 +88,7 @@ const badgeWeights = { value: 700, label: 500 };
 
 const fontKey = (fontId: string, weight: number): string => `${fontId}:${String(weight)}`;
 
-const fontCss = (layer: TextLayer, size: number): string => `${String(layer.weight)} ${String(size)}px "${layer.fontId}", sans-serif`;
+const fontCss = (layer: TextLayer, size: number): string => `${String(layer.weight)} ${String(size)}px ${fontStack(layer.fontId)}`;
 
 const elementKey = (layer: ElementLayer): string => `${layer.packId}\n${layer.elementId}`;
 
@@ -435,7 +435,7 @@ const drawBadge = (scene: Scene, layer: BadgeLayer): void => {
     { source: label, weight: badgeWeights.label, size: layer.h * 0.16 },
   ].map(({ source, weight, size }) => {
     const text = source?.runs.map((run) => run.text).join('') ?? '';
-    const font = (px: number): string => `${String(weight)} ${String(px)}px "${badgeFont}", sans-serif`;
+    const font = (px: number): string => `${String(weight)} ${String(px)}px ${fontStack(badgeFont)}`;
     ctx.font = font(size);
     const width = ctx.measureText(text).width;
     const fitted = width > inner ? (size * inner) / width : size;
@@ -554,13 +554,14 @@ export const renderSlide = async (input: RenderInput): Promise<RenderWarning[]> 
   const layers = [...slide.layers, ...visitors.flatMap((visitor) => withChildren(visitor.layer, visitor.layers))].filter((layer) => !layer.hidden);
   const hashes = [...new Set(assetsOf(fill, layers))];
   const elementLayers = [...new Map(layers.flatMap((layer) => (layer.type === 'element' ? [[elementKey(layer), layer] as const] : []))).values()];
+  const faces = [
+    ...layers.flatMap((layer) => (layer.type === 'text' ? [{ fontId: layer.fontId, weight: layer.weight }] : [])),
+    ...(layers.some((layer) => layer.type === 'badge') ? Object.values(badgeWeights).map((weight) => ({ fontId: badgeFont, weight })) : []),
+  ];
   const fontKeys = [
-    ...new Map([
-      ...layers.flatMap((layer) => (layer.type === 'text' ? [[fontKey(layer.fontId, layer.weight), { fontId: layer.fontId, weight: layer.weight }] as const] : [])),
-      ...(layers.some((layer) => layer.type === 'badge')
-        ? Object.values(badgeWeights).map((weight) => [fontKey(badgeFont, weight), { fontId: badgeFont, weight }] as const)
-        : []),
-    ]).entries(),
+    ...new Map(
+      faces.flatMap(({ fontId, weight }) => [fontId, ...fallbackFontIds].map((id) => [fontKey(id, weight), { fontId: id, weight }] as const)),
+    ).entries(),
   ];
   // Everything loads before the first draw so no await interleaves with drawing.
   const [bitmaps, elementBitmaps, loaded] = await Promise.all([

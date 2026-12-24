@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Locale, TextLayer } from '../../../../src/shared/model/types';
-import { textSource } from '../../../../src/renderer/engine/text';
+import { fontStack, textSource } from '../../../../src/renderer/engine/text';
 
 const locales: Locale[] = [
   { code: 'en', label: 'English', dir: 'ltr', isDefault: true },
@@ -44,5 +44,15 @@ describe('textSource', () => {
     ['de', 'straße', ['STRASSE']],
   ])('upper-cases %s text with that locale’s rules', (code, text, expected) => {
     expect(textSource(layer({ [code]: text }, true), locales, code)?.runs.map((run) => run.text)).toEqual(expected);
+  });
+});
+
+describe('fontStack', () => {
+  it.each([
+    ['inter', '"inter", "noto-sans-arabic", sans-serif'],
+    ['noto-sans-arabic', '"noto-sans-arabic", "inter", sans-serif'],
+    ['harbour-serif', '"harbour-serif", "inter", "noto-sans-arabic", sans-serif'],
+  ])('puts %s first, then the bundled fonts, then the system font', (fontId, stack) => {
+    expect(fontStack(fontId)).toBe(stack);
   });
 });

@@ -1,13 +1,20 @@
+import { securityViolations } from './violations';
 import { interFaces, interFontId, interWeights } from '../../../src/renderer/assets/fonts/inter';
+import { notoSansArabicFaces, notoSansArabicFontId, notoSansArabicWeights } from '../../../src/renderer/assets/fonts/noto-sans-arabic';
 import { encodePng } from '../../../src/renderer/engine/png';
 import { renderSlide, type Context2D, type Providers, type RenderWarning } from '../../../src/renderer/engine/render';
 import type { Project } from '../../../src/shared/model/types';
 
 /** `preview` draws into a page canvas, `export` into an OffscreenCanvas; both call the same renderSlide. */
-export type RenderRequest = { project: Project; slideId: string; locale: string; width: number; height: number; path: 'preview' | 'export' };
+export type RenderRequest = { project: Project; slideId: string; locale: string; width: number; height: number; path: 'preview' | 'export'; sizeId?: string };
 /** `png` is base64 so it crosses the evaluate boundary as a plain string. */
 export type RenderResult = { png: string; warnings: RenderWarning[] };
-export type Harness = { renderFixture: (request: RenderRequest) => Promise<RenderResult> };
+export type Harness = {
+  renderFixture: (request: RenderRequest) => Promise<RenderResult>;
+  securityViolations: () => string[];
+  /** Test-only: tries one fetch so the offline spec can show that a blocked attempt is recorded. */
+  attemptFetch: (url: string) => Promise<void>;
+};
 
 const fixtureImageHash = '5ca1ab1e'.repeat(8);
 const screenshotHash = 'a11ce5ce'.repeat(8);
@@ -89,19 +96,33 @@ const drawFixtureImage = (): ImageBitmap => {
   return ctx.canvas.transferToImageBitmap();
 };
 
-let fontsReady: Promise<boolean> | undefined;
+type BundledFont = { weights: string; faces: { url: string; unicodeRange: string }[] };
 
-const loadInter = async (): Promise<boolean> => {
-  const faces = interFaces.map((face) => new FontFace(interFontId, `url(${face.url})`, { weight: interWeights, unicodeRange: face.unicodeRange }));
+const bundledFonts = new Map<string, BundledFont>([
+  [interFontId, { weights: interWeights, faces: interFaces }],
+  [notoSansArabicFontId, { weights: notoSansArabicWeights, faces: notoSansArabicFaces }],
+]);
+const fontsReady = new Map<string, Promise<boolean>>();
+
+const loadFont = async (fontId: string, font: BundledFont): Promise<boolean> => {
+  const faces = font.faces.map((face) => new FontFace(fontId, `url(${face.url})`, { weight: font.weights, unicodeRange: face.unicodeRange }));
   await Promise.all(faces.map((face) => face.load()));
   for (const face of faces) document.fonts.add(face);
   return true;
 };
 
+const provideFont = (fontId: string): Promise<boolean> => {
+  const font = bundledFonts.get(fontId);
+  if (!font) return Promise.resolve(false);
+  const ready = fontsReady.get(fontId) ?? loadFont(fontId, font);
+  fontsReady.set(fontId, ready);
+  return ready;
+};
+
 const providers: Providers = {
   image: (hash) => Promise.resolve(hash === fixtureImageHash ? drawFixtureImage() : hash === screenshotHash ? drawScreenshot() : null),
   element: (packId, elementId) => Promise.resolve(packId === elementPackId && elementId === 'leaf' ? drawLeaf() : null),
-  font: (fontId) => (fontId === interFontId ? (fontsReady ??= loadInter()) : Promise.resolve(false)),
+  font: provideFont,
 };
 
 const contextFor = (request: RenderRequest): Context2D | null => {
@@ -123,10 +144,15 @@ const renderFixture = async (request: RenderRequest): Promise<RenderResult> => {
   const context = contextFor(request);
   if (!context) throw new Error('No 2D context');
   const size = { width: request.width, height: request.height };
-  const warnings = await renderSlide({ project: request.project, slideId: request.slideId, locale: request.locale, size, providers, context });
+  const { project, slideId, locale, sizeId } = request;
+  const warnings = await renderSlide({ project, slideId, locale, size, providers, context, ...(sizeId === undefined ? {} : { sizeId }) });
   const png = encodePng(context.getImageData(0, 0, size.width, size.height), { r: 0, g: 0, b: 0 });
   return { png: toBase64(png), warnings };
 };
 
-const harness: Harness = { renderFixture };
+const attemptFetch = async (url: string): Promise<void> => {
+  await fetch(url).catch(() => undefined);
+};
+
+const harness: Harness = { renderFixture, securityViolations: () => [...securityViolations], attemptFetch };
 Object.assign(window, harness);

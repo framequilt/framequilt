@@ -1,0 +1,348 @@
+{
+  "id": "a7c3e5f1-2b4d-4e6f-8a1c-3e5f7a9b1c2d",
+  "name": "Tidewater Journal",
+  "schemaVersion": 1,
+  "createdAt": "2026-03-02T09:00:00.000Z",
+  "updatedAt": "2026-03-02T09:00:00.000Z",
+  "locales": [
+    {
+      "code": "en",
+      "label": "English",
+      "dir": "ltr",
+      "isDefault": true
+    }
+  ],
+  "sizeGroups": [
+    {
+      "id": "c0a8e1f2-3b4d-4c5e-8f60-71829a3b4c5d",
+      "label": "Phone portrait",
+      "designSpace": {
+        "width": 1320,
+        "height": 2868
+      },
+      "targetSizeIds": [
+        "iphone-6.9",
+        "android-phone"
+      ]
+    }
+  ],
+  "slides": [
+    {
+      "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c01",
+      "groupId": "c0a8e1f2-3b4d-4c5e-8f60-71829a3b4c5d",
+      "name": "Glow",
+      "background": {
+        "type": "mesh",
+        "base": "#1D2B4F",
+        "glows": [
+          {
+            "colour": "#3A4F8A",
+            "x": 0.2,
+            "y": 0.15,
+            "radius": 0.75,
+            "opacity": 0.5
+          },
+          {
+            "colour": "#4A3566",
+            "x": 0.85,
+            "y": 0.75,
+            "radius": 0.65,
+            "opacity": 0.5
+          }
+        ]
+      },
+      "layers": [
+        {
+          "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c02",
+          "name": "Title",
+          "x": 120,
+          "y": 320,
+          "w": 1080,
+          "h": 420,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Notes that *find you* when you need them"
+          },
+          "fontId": "inter",
+          "weight": 700,
+          "size": 120,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "center",
+          "colours": {
+            "base": "#FFFFFF",
+            "highlight": "#FFC857",
+            "accent": "#7FD1C7"
+          },
+          "autoFit": true,
+          "maxLines": 3
+        },
+        {
+          "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c03",
+          "name": "Card",
+          "x": 160,
+          "y": 1000,
+          "w": 1000,
+          "h": 1500,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#F4F1EA",
+          "cornerRadius": 80
+        }
+      ]
+    },
+    {
+      "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c11",
+      "groupId": "c0a8e1f2-3b4d-4c5e-8f60-71829a3b4c5d",
+      "name": "Tilted",
+      "background": {
+        "type": "gradient",
+        "kind": "radial",
+        "x": 0.7,
+        "y": 0.2,
+        "radius": 0.95,
+        "stops": [
+          {
+            "colour": "#F6E3CF",
+            "position": 0
+          },
+          {
+            "colour": "#E8CDB4",
+            "position": 1
+          }
+        ]
+      },
+      "layers": [
+        {
+          "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c12",
+          "name": "Phone",
+          "x": 260,
+          "y": 700,
+          "w": 800,
+          "h": 1800,
+          "rotation": -4,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "device",
+          "deviceId": "generic-phone",
+          "finishId": "sage",
+          "style": "3d",
+          "tilt": {
+            "x": -14,
+            "y": 24
+          },
+          "screenshotAsset": "a11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5ce",
+          "screenshotFit": "cover",
+          "screenshotOffset": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotScale": 1,
+          "frameShadow": true,
+          "glare": true
+        }
+      ]
+    },
+    {
+      "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c21",
+      "groupId": "c0a8e1f2-3b4d-4c5e-8f60-71829a3b4c5d",
+      "name": "Shore one",
+      "background": {
+        "type": "panorama",
+        "panoramaId": "d1b9f203-4c5e-4d6f-9a71-82930b4c5d6e"
+      },
+      "layers": [
+        {
+          "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c22",
+          "name": "Title",
+          "x": 120,
+          "y": 300,
+          "w": 1080,
+          "h": 400,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Every tide, _logged_"
+          },
+          "fontId": "inter",
+          "weight": 700,
+          "size": 120,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "center",
+          "colours": {
+            "base": "#FFFFFF",
+            "highlight": "#FFC857",
+            "accent": "#7FD1C7"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c23",
+          "name": "Leaf",
+          "x": 1020,
+          "y": 1500,
+          "w": 600,
+          "h": 600,
+          "rotation": 15,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "element",
+          "packId": "dev.framequilt.test-elements",
+          "elementId": "leaf",
+          "spanSlides": true
+        }
+      ]
+    },
+    {
+      "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c31",
+      "groupId": "c0a8e1f2-3b4d-4c5e-8f60-71829a3b4c5d",
+      "name": "Shore two",
+      "background": {
+        "type": "panorama",
+        "panoramaId": "d1b9f203-4c5e-4d6f-9a71-82930b4c5d6e"
+      },
+      "layers": [
+        {
+          "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c32",
+          "name": "Title",
+          "x": 120,
+          "y": 300,
+          "w": 1080,
+          "h": 400,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Every day, *kept*"
+          },
+          "fontId": "inter",
+          "weight": 700,
+          "size": 120,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "center",
+          "colours": {
+            "base": "#FFFFFF",
+            "highlight": "#FFC857",
+            "accent": "#7FD1C7"
+          },
+          "autoFit": false
+        }
+      ]
+    },
+    {
+      "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c41",
+      "groupId": "c0a8e1f2-3b4d-4c5e-8f60-71829a3b4c5d",
+      "name": "Photo",
+      "background": {
+        "type": "image",
+        "asset": "5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e",
+        "blur": 10,
+        "darken": 0.25,
+        "position": {
+          "x": 0.4,
+          "y": 0.5
+        },
+        "scale": 1.2,
+        "grain": 0.12
+      },
+      "layers": [
+        {
+          "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c43",
+          "name": "Sheet",
+          "x": -1200,
+          "y": -1200,
+          "w": 3720,
+          "h": 3428,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#FBF8F2",
+          "cornerRadius": 90
+        },
+        {
+          "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c42",
+          "name": "Caption",
+          "x": 120,
+          "y": 420,
+          "w": 1080,
+          "h": 300,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Your trips, in one place"
+          },
+          "fontId": "inter",
+          "weight": 700,
+          "size": 96,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "center",
+          "colours": {
+            "base": "#1D2B4F",
+            "highlight": "#E4572E",
+            "accent": "#137177"
+          },
+          "autoFit": false
+        }
+      ]
+    }
+  ],
+  "panoramas": [
+    {
+      "id": "d1b9f203-4c5e-4d6f-9a71-82930b4c5d6e",
+      "background": {
+        "type": "pattern",
+        "patternId": "stripes",
+        "scale": 2,
+        "opacity": 0.35,
+        "colours": [
+          "#0E4D64",
+          "#7FD1C7"
+        ]
+      }
+    }
+  ],
+  "assets": [
+    {
+      "sha256": "5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e",
+      "ext": "png",
+      "kind": "image",
+      "width": 640,
+      "height": 400
+    },
+    {
+      "sha256": "a11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5ce",
+      "ext": "png",
+      "kind": "image",
+      "width": 600,
+      "height": 1300
+    }
+  ],
+  "settings": {
+    "format": "png",
+    "namingTemplate": "{locale}/{store}/{size}/{index}-{slide}"
+  }
+}

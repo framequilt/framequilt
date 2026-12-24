@@ -10,5 +10,6 @@ playwright-report/
 internal/
 docs/
 
-# Render harness build
+# Render harness build and golden comparison output
 tests/render/dist/
+tests/render/results/
