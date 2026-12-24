@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type RefObject } from 'react';
-import type { Id, Layer, Point, Slide } from '../../shared/model/types';
+import type { Id, Point, Slide } from '../../shared/model/types';
 import type { Rect } from '../engine/geometry';
 import type { Insets, Size } from '../engine/mapping';
 import type { EditorState } from '../state/editor';
@@ -8,7 +8,7 @@ import type { EditorStore } from '../state/store';
 import { boundsOfPoints, normaliseRotation, parentOf, slideCorners } from '../state/tree';
 import { moveCommands, resizeCommands, rotateCommands, startFrames, type StartFrame } from './gesture';
 import { hitTest, marqueeHits, scopeLayers } from './hit';
-import { snapLines, snapOffset, snapTargets, snapThresholdAt, snapValue, type SnapTargets } from './snap';
+import { originsOf, slideLayers, snapLines, snappedMove, snapTargets, snapThresholdAt, snapValue, type Origin, type SnapTargets } from './snap';
 import { angleAt, frameRect, rectFrame, resizeFrame, snapAngle, type Frame, type Handle } from './transform';
 import { slideBox, type View } from './view';
 
@@ -29,7 +29,7 @@ export type GestureOverlay = { lines: SnapTargets; marquee: Rect | null; angle: 
 
 type Common = { pointerId: number; slide: number; start: Point };
 type Gesture =
-  | (Common & { kind: 'move'; id: string; client: Point; frames: StartFrame[]; bounds: Rect | null; targets: SnapTargets; started: boolean; clicked: Id })
+  | (Common & { kind: 'move'; id: string; client: Point; frames: StartFrame[]; origins: Origin[]; bounds: Rect | null; targets: SnapTargets; started: boolean; clicked: Id })
   | (Common & { kind: 'resize'; id: string; frames: StartFrame[]; from: Frame; handle: Handle; grip: Point; targets: SnapTargets })
   | (Common & { kind: 'rotate'; id: string; frames: StartFrame[]; from: Frame; single: boolean; startAngle: number })
   | (Common & { kind: 'marquee'; base: Id[]; scope: Id | null });
@@ -38,12 +38,10 @@ const idle: GestureOverlay = { lines: { x: [], y: [] }, marquee: null, angle: nu
 // CSS px the pointer must travel before a press on a layer becomes a drag.
 const dragSlop = 3;
 
-const layersOf = (state: EditorState): Layer[] => state.project.slides.find((slide) => slide.id === state.slideId)?.layers ?? [];
-
 /** The group whose children clicks pick: the parent of the selection after a double-click entered a group. */
 export const scopeOf = (state: EditorState): Id | null => {
   const first = state.selection[0];
-  return first === undefined ? null : (parentOf(layersOf(state), first)?.id ?? null);
+  return first === undefined ? null : (parentOf(slideLayers(state), first)?.id ?? null);
 };
 
 const shifted = (rect: Rect, delta: Point): Rect => ({ ...rect, x: rect.x + delta.x, y: rect.y + delta.y });
@@ -83,7 +81,7 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
   };
 
   const targetsFor = (state: EditorState): SnapTargets => {
-    const layers = layersOf(state);
+    const layers = slideLayers(state);
     const others = scopeLayers(layers, scopeOf(state)).filter((layer) => !layer.hidden && !state.selection.includes(layer.id));
     return snapTargets(design, insets, others.map((layer) => boundsOfPoints(slideCorners(layers, layer))));
   };
@@ -142,7 +140,7 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
     const { slide, state } = entered;
     const start = designAt(event, slide);
     const scope = scopeOf(state);
-    const hit = hitTest(layersOf(state), start, scope);
+    const hit = hitTest(slideLayers(state), start, scope);
     event.currentTarget.setPointerCapture(event.pointerId);
     if (hit === null) {
       if (!event.shiftKey) store.dispatch({ type: 'clearSelection' });
@@ -163,6 +161,7 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
       start,
       client: { x: event.clientX, y: event.clientY },
       frames: startFrames(selected),
+      origins: originsOf(selected),
       bounds: selectionBounds(selected),
       targets: targetsFor(selected),
       started: false,
@@ -203,14 +202,15 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
           current.started = true;
           if (event.altKey) store.dispatch({ type: 'duplicateLayers', layerIds: store.getState().selection, gestureId: current.id });
         }
-        let moved = delta;
-        let lines = idle.lines;
-        if (snapping && current.bounds) {
-          const offset = snapOffset(shifted(current.bounds, delta), current.targets, snapThreshold);
-          moved = { x: delta.x + offset.dx, y: delta.y + offset.dy };
-          lines = snapLines(shifted(current.bounds, moved), current.targets);
+        const state = store.getState();
+        if (!snapping || !current.bounds) {
+          run(moveCommands(state, current.frames, delta), current.id);
+          setOverlay(idle);
+          return true;
         }
-        run(moveCommands(store.getState(), current.frames, moved), current.id);
+        const { commands, moved } = snappedMove(state, { ...current, bounds: current.bounds }, delta, snapThreshold);
+        run(commands, current.id);
+        const lines = snapLines(shifted(current.bounds, moved), current.targets);
         setOverlay({ ...idle, lines });
         return true;
       }
@@ -239,7 +239,7 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
           width: Math.abs(delta.x),
           height: Math.abs(delta.y),
         };
-        const hits = marqueeHits(layersOf(store.getState()), area, current.scope);
+        const hits = marqueeHits(slideLayers(store.getState()), area, current.scope);
         store.dispatch({ type: 'select', layerIds: [...current.base, ...hits] });
         setOverlay({ ...idle, marquee: area });
         return true;
@@ -260,7 +260,7 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
     const state = store.getState();
     const slide = slides.findIndex((candidate) => candidate.id === state.slideId);
     if (slideAt(event) !== slide) return;
-    const layers = layersOf(state);
+    const layers = slideLayers(state);
     const only = state.selection.length === 1 ? layers.find((layer) => layer.id === state.selection[0]) : undefined;
     const scope = only?.type === 'group' ? only.id : scopeOf(state);
     const hit = hitTest(layers, designAt(event, slide), scope);
@@ -271,7 +271,7 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
     event.preventDefault();
     const entered = enter(event);
     const state = entered?.state ?? store.getState();
-    const hit = entered ? hitTest(layersOf(state), designAt(event, entered.slide), scopeOf(state)) : null;
+    const hit = entered ? hitTest(slideLayers(state), designAt(event, entered.slide), scopeOf(state)) : null;
     if (hit === null) store.dispatch({ type: 'clearSelection' });
     else if (!state.selection.includes(hit)) store.dispatch({ type: 'select', layerIds: [hit] });
     onMenu({ x: event.clientX, y: event.clientY }, hit !== null);
