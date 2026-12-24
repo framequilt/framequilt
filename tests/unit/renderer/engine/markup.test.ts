@@ -55,6 +55,20 @@ describe('serializeMarkup', () => {
     }
   });
 
+  it('reads each character a bounded number of times when many markers stay unclosed', () => {
+    const source = '*a _b '.repeat(4000);
+    let reads = 0;
+    const counted = new Proxy(Object(source) as object, {
+      get: (target, key) => {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(source) : value;
+      },
+    }) as unknown as string;
+    expect(parseMarkup(counted)).toEqual([base(source)]);
+    expect(reads).toBeLessThan(source.length * 20);
+  });
+
   it('writes spans with their markers and escapes literal markers', () => {
     expect(serializeMarkup([base('a*b '), highlight('c_d'), base(' '), accent('e\\')])).toBe(String.raw`a\*b *c\_d* _e\\_`);
   });
