@@ -208,6 +208,21 @@ describe('layer commands', () => {
     expect(key).toBe('name');
   });
 
+  it.each([['name'], ['kind'], ['locked'], ['hidden'], ['id'], ['type'], ['x'], ['notAField']])(
+    'ignores %s in unset because it is not an optional field of the layer',
+    (key) => {
+      // A caller without the types can send any string, so the command must check the list itself.
+      unchanged(stateWith([shape('a')]), { type: 'setLayerProps', layerIds: ['a'], patch: {}, unset: [key] as unknown as UnsetKey[] });
+    },
+  );
+
+  it('ignores unset keys that are optional on another layer kind only', () => {
+    const start = stateWith([shape('a', { fill: '#112233', cornerRadius: 8 })]);
+    const after = run(start, { type: 'setLayerProps', layerIds: ['a'], patch: {}, unset: ['maxLines', 'cornerRadius', 'name'] as unknown as UnsetKey[] });
+    expect(layer(after, 'a')).not.toHaveProperty('cornerRadius');
+    expect(layer(after, 'a')).toMatchObject({ name: layer(start, 'a').name, fill: '#112233', kind: 'rect' });
+  });
+
   it('changes nothing when the fields to unset are already absent', () => {
     unchanged(stateWith([shape('a')]), { type: 'setLayerProps', layerIds: ['a'], patch: {}, unset: ['shadow'] });
   });
@@ -425,6 +440,21 @@ describe('slide commands', () => {
   it('clears slide notes set to an empty string', () => {
     const noted = run(three(), { type: 'setSlideNotes', slideId: 'slide-1', notes: 'Say hi' });
     expect(run(noted, { type: 'setSlideNotes', slideId: 'slide-1', notes: '' }).project.slides[1]).not.toHaveProperty('notes');
+  });
+
+  it('renames the project as one undo step', () => {
+    const after = run(three(), { type: 'renameProject', name: 'Habit tracker' });
+    expect(after.project.name).toBe('Habit tracker');
+    expect(after.dirty).toBe(true);
+  });
+
+  it.each([[''], ['x'.repeat(201)]])('refuses a project name of length %#', (name) => {
+    unchanged(three(), { type: 'renameProject', name });
+  });
+
+  it('changes nothing when the project name is the same', () => {
+    const start = three();
+    unchanged(start, { type: 'renameProject', name: start.project.name });
   });
 
   it('refuses an empty slide name', () => {

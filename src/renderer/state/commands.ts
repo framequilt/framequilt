@@ -1,6 +1,7 @@
 import { groupedIds } from '../engine/strip';
 import { rotatedBounds } from '../engine/geometry';
 import { checkIntegrity } from '../../shared/model/integrity';
+import projectSchema from '../../shared/model/project.schema.json';
 import type { Background, GroupLayer, Id, Layer, LayerBase, Project, Slide } from '../../shared/model/types';
 import type { EditorDeps, EditorState } from './editor';
 import {
@@ -51,6 +52,7 @@ export type EditCommand =
   | { type: 'deleteSlide'; slideId: Id }
   | { type: 'reorderSlide'; slideId: Id; index: number }
   | { type: 'renameSlide'; slideId: Id; name: string }
+  | { type: 'renameProject'; name: string }
   | { type: 'setSlideNotes'; slideId: Id; notes: string }
   | { type: 'setSlideBackground'; slideId: Id; background: Background };
 
@@ -85,6 +87,7 @@ export const historyLabels: Record<EditCommand['type'], string> = {
   deleteSlide: 'history.deleteSlide',
   reorderSlide: 'history.reorderSlide',
   renameSlide: 'history.renameSlide',
+  renameProject: 'history.renameProject',
   setSlideNotes: 'history.setSlideNotes',
   setSlideBackground: 'history.setSlideBackground',
 };
@@ -220,9 +223,19 @@ const rotateLayers = (layers: Layer[], ids: readonly Id[], rotation: number): La
 const without = <T extends object>(value: T, keys: readonly string[]): T =>
   Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key))) as T;
 
+type LayerDef = { required: readonly string[]; properties: object };
+const layerDefs = projectSchema.$defs as unknown as Record<`${Layer['type']}Layer`, LayerDef>;
+const isOptionalKey = (type: Layer['type'], key: string): boolean => {
+  const def = layerDefs[`${type}Layer`];
+  return Object.hasOwn(def.properties, key) && !def.required.includes(key);
+};
+
+// The unset list is checked at runtime too, so a caller without the types cannot clear a required field.
+const unsetFor = (layer: Layer, unset: readonly string[]): string[] => unset.filter((key) => isOptionalKey(layer.type, key) && key in layer);
+
 const patchApplies = (layer: Layer, patch: LayerPatch, unset: readonly UnsetKey[]): boolean =>
   ('type' in patch ? patch.type === layer.type : true) &&
-  (Object.entries(patch).some(([key, value]) => !Object.is((layer as Record<string, unknown>)[key], value)) || unset.some((key) => key in layer));
+  (Object.entries(patch).some(([key, value]) => !Object.is((layer as Record<string, unknown>)[key], value)) || unsetFor(layer, unset).length > 0);
 
 const setLayerProps = (layers: Layer[], ids: readonly Id[], patch: LayerPatch, unset: readonly UnsetKey[]): Layer[] | null => {
   const targets = new Set(ids.filter((id) => {
@@ -233,7 +246,7 @@ const setLayerProps = (layers: Layer[], ids: readonly Id[], patch: LayerPatch, u
   return layers.map((layer) => {
     if (!targets.has(layer.id)) return layer;
     // patchApplies checked the type, so the spread keeps the layer's own variant.
-    return without({ ...layer, ...patch } as Layer, unset);
+    return without({ ...layer, ...patch } as Layer, unsetFor(layer, unset));
   });
 };
 
@@ -368,6 +381,8 @@ const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): 
     }
     case 'renameSlide':
       return withProject(editSlide(project, command.slideId, (slide) => (slide.name === command.name ? slide : { ...slide, name: command.name })));
+    case 'renameProject':
+      return command.name === project.name || !nameOk(command.name) ? null : { project: { ...project, name: command.name } };
     case 'setSlideNotes':
       return withProject(editSlide(project, command.slideId, (slide) => {
         if (slide.notes === command.notes || (command.notes === '' && slide.notes === undefined)) return slide;
