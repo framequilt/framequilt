@@ -10,12 +10,65 @@ export type RenderResult = { png: string; warnings: RenderWarning[] };
 export type Harness = { renderFixture: (request: RenderRequest) => Promise<RenderResult> };
 
 const fixtureImageHash = '5ca1ab1e'.repeat(8);
+const screenshotHash = 'a11ce5ce'.repeat(8);
+const elementPackId = 'dev.framequilt.test-elements';
+
+// Bitmaps come from canvases made with willReadFrequently, so they are CPU-backed like decoded images.
+const cpuCanvas = (width: number, height: number): OffscreenCanvasRenderingContext2D => {
+  const ctx = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('No 2D context');
+  return ctx;
+};
+
+// A made-up notes app screen: header, title bar and three cards with coloured chips.
+const drawScreenshot = (): ImageBitmap => {
+  const ctx = cpuCanvas(600, 1300);
+  ctx.fillStyle = '#F4F6FA';
+  ctx.fillRect(0, 0, 600, 1300);
+  ctx.fillStyle = '#2F6FED';
+  ctx.fillRect(0, 0, 600, 260);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(40, 150, 360, 44);
+  ['#22B07D', '#F5A623', '#2F6FED'].forEach((chip, i) => {
+    const top = 320 + i * 300;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.roundRect(40, top, 520, 250, 28);
+    ctx.fill();
+    ctx.fillStyle = chip;
+    ctx.beginPath();
+    ctx.arc(110, top + 70, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#C9D1E0';
+    ctx.fillRect(170, top + 50, 320, 22);
+    ctx.fillRect(80, top + 150, 440, 18);
+    ctx.fillRect(80, top + 190, 300, 18);
+  });
+  return ctx.canvas.transferToImageBitmap();
+};
+
+// A five-point leaf-green star with a yellow centre on a transparent ground.
+const drawLeaf = (): ImageBitmap => {
+  const ctx = cpuCanvas(400, 400);
+  ctx.fillStyle = '#1E8E5A';
+  ctx.beginPath();
+  for (let i = 0; i < 10; i += 1) {
+    const radius = i % 2 === 0 ? 190 : 80;
+    const angle = (i * Math.PI) / 5 - Math.PI / 2;
+    ctx.lineTo(200 + radius * Math.cos(angle), 200 + radius * Math.sin(angle));
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#F2C94C';
+  ctx.beginPath();
+  ctx.arc(200, 200, 50, 0, Math.PI * 2);
+  ctx.fill();
+  return ctx.canvas.transferToImageBitmap();
+};
 
 // A small landscape drawn in code: sky, sun and two hills.
 const drawFixtureImage = (): ImageBitmap => {
-  const canvas = new OffscreenCanvas(640, 400);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('No 2D context');
+  const ctx = cpuCanvas(640, 400);
   const sky = ctx.createLinearGradient(0, 0, 0, 400);
   sky.addColorStop(0, '#3a7bd5');
   sky.addColorStop(1, '#f6d365');
@@ -33,7 +86,7 @@ const drawFixtureImage = (): ImageBitmap => {
   ctx.beginPath();
   ctx.ellipse(520, 440, 300, 140, 0, 0, Math.PI * 2);
   ctx.fill();
-  return canvas.transferToImageBitmap();
+  return ctx.canvas.transferToImageBitmap();
 };
 
 let fontsReady: Promise<boolean> | undefined;
@@ -46,7 +99,8 @@ const loadInter = async (): Promise<boolean> => {
 };
 
 const providers: Providers = {
-  image: (hash) => Promise.resolve(hash === fixtureImageHash ? drawFixtureImage() : null),
+  image: (hash) => Promise.resolve(hash === fixtureImageHash ? drawFixtureImage() : hash === screenshotHash ? drawScreenshot() : null),
+  element: (packId, elementId) => Promise.resolve(packId === elementPackId && elementId === 'leaf' ? drawLeaf() : null),
   font: (fontId) => (fontId === interFontId ? (fontsReady ??= loadInter()) : Promise.resolve(false)),
 };
 

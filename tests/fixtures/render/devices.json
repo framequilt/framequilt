@@ -1,0 +1,262 @@
+{
+  "id": "19126abc-53e2-4c5e-a53f-1c9c662efa2f",
+  "name": "Harbour Notes devices",
+  "schemaVersion": 1,
+  "createdAt": "2026-03-02T09:00:00.000Z",
+  "updatedAt": "2026-03-02T09:00:00.000Z",
+  "locales": [
+    {
+      "code": "en",
+      "label": "English",
+      "dir": "ltr",
+      "isDefault": true
+    }
+  ],
+  "sizeGroups": [
+    {
+      "id": "92736762-358a-4712-9ed9-dbefdc1e335a",
+      "label": "Phone portrait",
+      "designSpace": {
+        "width": 1320,
+        "height": 2868
+      },
+      "targetSizeIds": [
+        "iphone-6.9",
+        "android-phone"
+      ]
+    }
+  ],
+  "slides": [
+    {
+      "id": "1d363892-ecf6-40f1-bfde-a1de37bf2f1d",
+      "groupId": "92736762-358a-4712-9ed9-dbefdc1e335a",
+      "name": "Flat",
+      "background": {
+        "type": "solid",
+        "colour": "#E9EEF3"
+      },
+      "layers": [
+        {
+          "id": "ca5338fb-2e94-4b9b-a572-6c11af536654",
+          "name": "Phone",
+          "x": 260,
+          "y": 400,
+          "w": 800,
+          "h": 1800,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "device",
+          "deviceId": "generic-phone",
+          "finishId": "graphite",
+          "style": "flat",
+          "tilt": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotAsset": "a11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5ce",
+          "screenshotFit": "cover",
+          "screenshotOffset": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotScale": 1,
+          "frameShadow": true,
+          "glare": true
+        }
+      ]
+    },
+    {
+      "id": "50676100-072d-4000-8122-30bf39cb77f4",
+      "groupId": "92736762-358a-4712-9ed9-dbefdc1e335a",
+      "name": "Empty",
+      "background": {
+        "type": "solid",
+        "colour": "#2E3440"
+      },
+      "layers": [
+        {
+          "id": "529e824e-6017-4f62-a5fc-fa320f1b3ae5",
+          "name": "Phone",
+          "x": 260,
+          "y": 400,
+          "w": 800,
+          "h": 1800,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "device",
+          "deviceId": "generic-phone",
+          "finishId": "silver",
+          "style": "flat",
+          "tilt": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotAsset": null,
+          "screenshotFit": "cover",
+          "screenshotOffset": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotScale": 1,
+          "frameShadow": false,
+          "glare": false
+        }
+      ]
+    },
+    {
+      "id": "0b4ba43b-70e1-45da-b22d-b17ff8b40237",
+      "groupId": "92736762-358a-4712-9ed9-dbefdc1e335a",
+      "name": "Tilted",
+      "background": {
+        "type": "solid",
+        "colour": "#FF00FF"
+      },
+      "layers": [
+        {
+          "id": "b7b79bf6-3920-44a7-8e01-56733ccb5f85",
+          "name": "Phone",
+          "x": 260,
+          "y": 400,
+          "w": 800,
+          "h": 1800,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "device",
+          "deviceId": "generic-phone",
+          "finishId": "sage",
+          "style": "3d",
+          "tilt": {
+            "x": 18,
+            "y": -28
+          },
+          "screenshotAsset": "a11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5ce",
+          "screenshotFit": "cover",
+          "screenshotOffset": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotScale": 1,
+          "frameShadow": false,
+          "glare": true
+        }
+      ]
+    },
+    {
+      "id": "ac4a3a6e-fcb2-4873-a3f7-e1fce21da46d",
+      "groupId": "92736762-358a-4712-9ed9-dbefdc1e335a",
+      "name": "Tilted empty",
+      "background": {
+        "type": "gradient",
+        "kind": "linear",
+        "angle": 160,
+        "stops": [
+          {
+            "colour": "#1B2A41",
+            "position": 0
+          },
+          {
+            "colour": "#3E5C76",
+            "position": 1
+          }
+        ]
+      },
+      "layers": [
+        {
+          "id": "4bba092d-f32a-49ca-9ddc-be2f17f1ac2b",
+          "name": "Tablet",
+          "x": 160,
+          "y": 500,
+          "w": 1000,
+          "h": 1700,
+          "rotation": 6,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "device",
+          "deviceId": "generic-tablet",
+          "finishId": "sand",
+          "style": "3d",
+          "tilt": {
+            "x": -12,
+            "y": 22
+          },
+          "screenshotAsset": null,
+          "screenshotFit": "cover",
+          "screenshotOffset": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotScale": 1,
+          "frameShadow": true,
+          "glare": false
+        }
+      ]
+    },
+    {
+      "id": "bdadf48e-3f9b-4b6a-bfb9-522059fde00c",
+      "groupId": "92736762-358a-4712-9ed9-dbefdc1e335a",
+      "name": "Tablet",
+      "background": {
+        "type": "solid",
+        "colour": "#F7F4EC"
+      },
+      "layers": [
+        {
+          "id": "84f43870-a02c-48b5-a944-c33b12dd78d4",
+          "name": "Tablet",
+          "x": 120,
+          "y": 300,
+          "w": 1080,
+          "h": 2000,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "device",
+          "deviceId": "generic-tablet",
+          "finishId": "silver",
+          "style": "flat",
+          "tilt": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotAsset": "a11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5ce",
+          "screenshotFit": "contain",
+          "screenshotOffset": {
+            "x": 0,
+            "y": 40
+          },
+          "screenshotScale": 0.9,
+          "frameShadow": true,
+          "glare": true,
+          "shadow": {
+            "colour": "#00000055",
+            "blur": 50,
+            "offsetX": 0,
+            "offsetY": 24
+          }
+        }
+      ]
+    }
+  ],
+  "panoramas": [],
+  "assets": [
+    {
+      "sha256": "a11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5ce",
+      "ext": "png",
+      "kind": "image",
+      "width": 600,
+      "height": 1300
+    }
+  ],
+  "settings": {
+    "format": "png",
+    "namingTemplate": "{locale}/{store}/{size}/{index}-{slide}"
+  }
+}

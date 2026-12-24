@@ -9,3 +9,14 @@ export const seededRandom = (seed: string): (() => number) => {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 };
+
+/** Value in [0, 1) for one pixel, independent of the order pixels are visited, so neighbouring slides can share one noise field. */
+export const pixelNoise = (seed: string): ((x: number, y: number) => number) => {
+  const key = Math.floor(seededRandom(seed)() * 4294967296);
+  return (x, y) => {
+    let h = Math.imul(x, 0x27d4eb2d) ^ Math.imul(y, 0x165667b1) ^ key;
+    h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+};

@@ -1,0 +1,256 @@
+{
+  "id": "c9ced006-9fb5-4436-aac9-8833fd5b8465",
+  "name": "Harbour Notes extras",
+  "schemaVersion": 1,
+  "createdAt": "2026-03-02T09:00:00.000Z",
+  "updatedAt": "2026-03-02T09:00:00.000Z",
+  "locales": [
+    {
+      "code": "en",
+      "label": "English",
+      "dir": "ltr",
+      "isDefault": true
+    },
+    {
+      "code": "de",
+      "label": "Deutsch",
+      "dir": "ltr",
+      "isDefault": false
+    }
+  ],
+  "sizeGroups": [
+    {
+      "id": "cf992316-5c5d-4dea-9f3a-da3175a45a56",
+      "label": "Phone portrait",
+      "designSpace": {
+        "width": 1320,
+        "height": 2868
+      },
+      "targetSizeIds": [
+        "iphone-6.9",
+        "android-phone"
+      ]
+    }
+  ],
+  "slides": [
+    {
+      "id": "8c298b45-aa62-4541-be98-e8bf536e8503",
+      "groupId": "cf992316-5c5d-4dea-9f3a-da3175a45a56",
+      "name": "Badges",
+      "background": {
+        "type": "solid",
+        "colour": "#10243E"
+      },
+      "layers": [
+        {
+          "id": "b8748ecc-0fbd-4a48-b9c4-4463c51b2d2d",
+          "name": "Rating",
+          "x": 210,
+          "y": 300,
+          "w": 900,
+          "h": 420,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "rating",
+          "value": {
+            "en": "4.9",
+            "de": "4,9"
+          },
+          "label": {
+            "en": "Average rating",
+            "de": "Durchschnittliche Bewertung"
+          },
+          "colours": {
+            "background": "#FFC857",
+            "foreground": "#10243E"
+          },
+          "variant": "solid"
+        },
+        {
+          "id": "bef0f0c5-ce51-415d-8aa5-8220bab5060f",
+          "name": "Award",
+          "x": 210,
+          "y": 900,
+          "w": 900,
+          "h": 420,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "award",
+          "value": {
+            "en": "#1",
+            "de": "Nr. 1"
+          },
+          "label": {
+            "en": "In its category",
+            "de": "In seiner Kategorie"
+          },
+          "colours": {
+            "background": "#10243E",
+            "foreground": "#F7F4EC"
+          },
+          "variant": "outline"
+        },
+        {
+          "id": "c521bf9a-f7f3-412a-9018-2f9cb5697d60",
+          "name": "Other",
+          "x": 360,
+          "y": 1500,
+          "w": 600,
+          "h": 300,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "ribbon",
+          "value": {
+            "en": "2M",
+            "de": "2 Mio."
+          },
+          "label": {
+            "en": "Downloads",
+            "de": "Downloads"
+          },
+          "colours": {
+            "background": "#7FD1C7",
+            "foreground": "#0B1F33"
+          },
+          "variant": "glossy"
+        }
+      ]
+    },
+    {
+      "id": "8fd8239b-a90f-42a4-b0ad-16a6eafdb2c5",
+      "groupId": "cf992316-5c5d-4dea-9f3a-da3175a45a56",
+      "name": "Elements",
+      "background": {
+        "type": "solid",
+        "colour": "#F7F4EC"
+      },
+      "layers": [
+        {
+          "id": "1aa642e6-f43e-4c01-b405-46b276c2b854",
+          "name": "Leaf",
+          "x": 160,
+          "y": 300,
+          "w": 500,
+          "h": 500,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "element",
+          "packId": "dev.framequilt.test-elements",
+          "elementId": "leaf"
+        },
+        {
+          "id": "6e16c1e2-019e-4903-b7a1-f3b3e9ff5abe",
+          "name": "Tinted leaf",
+          "x": 660,
+          "y": 300,
+          "w": 500,
+          "h": 700,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "element",
+          "packId": "dev.framequilt.test-elements",
+          "elementId": "leaf",
+          "tint": "#3A7BD5"
+        },
+        {
+          "id": "b14bf944-42f3-442b-a5b0-f62dd6976bab",
+          "name": "Faint leaf",
+          "x": 360,
+          "y": 1200,
+          "w": 600,
+          "h": 600,
+          "rotation": 20,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "element",
+          "packId": "dev.framequilt.test-elements",
+          "elementId": "leaf",
+          "tint": "#E4572E80"
+        },
+        {
+          "id": "3f4c1e4f-cf5f-448e-a976-38529e4d19e2",
+          "name": "Gone",
+          "x": 200,
+          "y": 2000,
+          "w": 300,
+          "h": 300,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "element",
+          "packId": "dev.framequilt.test-elements",
+          "elementId": "not-in-pack"
+        }
+      ]
+    },
+    {
+      "id": "f3e066f2-cd55-40e7-96f7-191e9a2a824b",
+      "groupId": "cf992316-5c5d-4dea-9f3a-da3175a45a56",
+      "name": "Dots",
+      "background": {
+        "type": "pattern",
+        "patternId": "dots",
+        "scale": 1,
+        "opacity": 0.6,
+        "colours": [
+          "#0B3954",
+          "#BFD7EA"
+        ]
+      },
+      "layers": []
+    },
+    {
+      "id": "63474640-9b65-46c6-a1a8-3db293fa535f",
+      "groupId": "cf992316-5c5d-4dea-9f3a-da3175a45a56",
+      "name": "Stripes",
+      "background": {
+        "type": "pattern",
+        "patternId": "stripes",
+        "scale": 2.5,
+        "opacity": 0.35,
+        "colours": [
+          "#FFFCF2",
+          "#EB5E28"
+        ],
+        "grain": 0.08
+      },
+      "layers": []
+    },
+    {
+      "id": "58a6b1d9-c350-4038-b107-772ddd7c437c",
+      "groupId": "cf992316-5c5d-4dea-9f3a-da3175a45a56",
+      "name": "Grid",
+      "background": {
+        "type": "pattern",
+        "patternId": "grid",
+        "scale": 0.6,
+        "opacity": 1,
+        "colours": [
+          "#1F2041"
+        ]
+      },
+      "layers": []
+    }
+  ],
+  "panoramas": [],
+  "assets": [],
+  "settings": {
+    "format": "png",
+    "namingTemplate": "{locale}/{store}/{size}/{index}-{slide}"
+  }
+}

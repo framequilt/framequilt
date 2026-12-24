@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { unzlibSync } from 'fflate';
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import type { Project } from '../../src/shared/model/types';
+import type { Layer, Project, Slide } from '../../src/shared/model/types';
 import type { Harness, RenderRequest } from './page/main';
 
 // Set to a folder path to also save every slide at both target sizes for a visual check.
@@ -15,7 +15,13 @@ const previewSize = { width: 330, height: 717 };
 const loadFixture = async (name: string): Promise<Project> =>
   JSON.parse(await readFile(join(import.meta.dirname, '../fixtures/render', `${name}.json`), 'utf8')) as Project;
 
-const projects = { backgrounds: await loadFixture('backgrounds'), text: await loadFixture('text') };
+const projects = {
+  backgrounds: await loadFixture('backgrounds'),
+  text: await loadFixture('text'),
+  devices: await loadFixture('devices'),
+  elements: await loadFixture('elements'),
+  strip: await loadFixture('strip'),
+};
 
 const overflowLayerId = projects.text.slides[1]?.layers.find((layer) => layer.name === 'Too long')?.id;
 const englishOnlyLayerId = projects.text.slides[0]?.layers.find((layer) => layer.name === 'English only')?.id;
@@ -23,7 +29,11 @@ const englishOnlyLayerId = projects.text.slides[0]?.layers.find((layer) => layer
 const expectedWarnings = (fixture: keyof typeof projects, slideIndex: number, locale: string): unknown[] => {
   if (fixture === 'text' && slideIndex === 1) return [{ kind: 'text-overflow', layerId: overflowLayerId }];
   if (fixture === 'text' && locale === 'ar') return [{ kind: 'locale-fallback', layerId: englishOnlyLayerId }];
-  return [];
+  return (projects[fixture].slides[slideIndex]?.layers ?? []).flatMap((layer) => {
+    if (layer.type === 'device' && layer.screenshotAsset === null) return [{ kind: 'missing-screenshot', layerId: layer.id }];
+    if (layer.type === 'element' && layer.elementId === 'not-in-pack') return [{ kind: 'missing-element', layerId: layer.id }];
+    return [];
+  });
 };
 
 const cases = Object.entries(projects).flatMap(([fixture, project]) =>
@@ -131,4 +141,327 @@ test('an image background darkened fully is black across the whole target', asyn
     expect(warnings).toEqual([]);
     expect(readPixels(png).every((value) => value === 0)).toBe(true);
   }
+});
+
+const designSize = { width: 1320, height: 2868 };
+
+const pixelAt = (png: Buffer, x: number, y: number): number[] => {
+  const offset = (y * readHeader(png).width + x) * 3;
+  return [...readPixels(png).subarray(offset, offset + 3)];
+};
+
+const layerBase = { rotation: 0, opacity: 1, locked: false, hidden: false };
+
+const rect = (id: string, x: number, y: number, size: number, fill: string): Layer =>
+  ({ ...layerBase, id, name: id, x, y, w: size, h: size, type: 'shape', kind: 'rect', fill });
+
+// One slide on a solid background in the backgrounds fixture's design space.
+const singleSlide = (colour: string, layers: Layer[]): { project: Project; slideId: string } => {
+  const project = structuredClone(projects.backgrounds);
+  const slide = project.slides[0];
+  if (!slide) throw new Error('The backgrounds fixture needs a slide');
+  project.slides = [{ ...slide, background: { type: 'solid', colour }, layers }];
+  return { project, slideId: slide.id };
+};
+
+const groupOf = (extra: Partial<Layer>, children: string[]): Layer =>
+  ({ ...layerBase, id: 'group', name: 'group', x: 100, y: 100, w: 900, h: 900, type: 'group', children, ...extra }) as Layer;
+
+test.describe('a group', () => {
+  const overlap = [rect('red', 100, 100, 600, '#FF0000'), rect('blue', 400, 400, 600, '#0000FF')];
+
+  const cases = [
+    ['at half opacity hides the children under each other', '#FFFFFF', { opacity: 0.5 }, [650, 650], [127, 127, 255]],
+    ['casts one shadow for all its children', '#FFFFFF', { shadow: { colour: '#000000', blur: 0, offsetX: 50, offsetY: 50 } }, [1020, 1020], [0, 0, 0]],
+    ['blends with the slide below as one image', '#808080', { blendMode: 'multiply' }, [200, 200], [128, 0, 0]],
+  ] as const;
+  for (const [name, background, extra, [x, y], expected] of cases) {
+    test(name, async () => {
+      const { project, slideId } = singleSlide(background, [...overlap, groupOf(extra, ['red', 'blue'])]);
+      const { png, warnings } = await render({ project, slideId, locale: 'en', ...designSize, path: 'export' });
+      expect(warnings).toEqual([]);
+      pixelAt(png, x, y).forEach((value, i) => { expect(Math.abs(value - (expected[i] ?? 0))).toBeLessThanOrEqual(1); });
+    });
+  }
+
+  test('that lists a missing child or itself draws the rest and warns', async () => {
+    const { project, slideId } = singleSlide('#FFFFFF', [...overlap, groupOf({}, ['red', 'gone', 'group', 'blue'])]);
+    const { png, warnings } = await render({ project, slideId, locale: 'en', ...designSize, path: 'export' });
+    expect(warnings).toEqual([
+      { kind: 'invalid-group-child', layerId: 'group' },
+      { kind: 'invalid-group-child', layerId: 'group' },
+    ]);
+    expect(pixelAt(png, 200, 200)).toEqual([255, 0, 0]);
+    expect(pixelAt(png, 900, 900)).toEqual([0, 0, 255]);
+  });
+});
+
+test('a rotated overflowing text layer gives identical bytes through the preview and export paths', async () => {
+  const project = structuredClone(projects.text);
+  const layer = project.slides[1]?.layers.find((candidate) => candidate.id === overflowLayerId);
+  if (!layer) throw new Error('The text fixture needs its overflow layer');
+  layer.rotation = 7;
+  const slideId = project.slides[1]?.id ?? '';
+  for (const size of [previewSize, exportSize]) {
+    const preview = await render({ project, slideId, locale: 'en', ...size, path: 'preview' });
+    const exported = await render({ project, slideId, locale: 'en', ...size, path: 'export' });
+    expect(exported.png.equals(preview.png)).toBe(true);
+  }
+});
+
+const slideNamed = (project: Project, name: string): Slide => {
+  const slide = project.slides.find((candidate) => candidate.name === name);
+  if (!slide) throw new Error(`No slide named ${name}`);
+  return slide;
+};
+
+const magenta = (pixel: number[]): boolean => Math.min(pixel[0] ?? 0, pixel[2] ?? 0) - (pixel[1] ?? 0) > 40;
+
+test.describe('a device', () => {
+  test('tilted shows no line of background through its body', async () => {
+    const project = projects.devices;
+    const slide = slideNamed(project, 'Tilted');
+    const layer = slide.layers[0];
+    if (!layer) throw new Error('The tilted slide needs its device');
+    for (const size of [designSize, exportSize, previewSize]) {
+      const { png } = await render({ project, slideId: slide.id, locale: 'en', ...size, path: 'export' });
+      const scale = Math.min(size.width / designSize.width, size.height / designSize.height);
+      const offsetX = (size.width - designSize.width * scale) / 2;
+      const offsetY = (size.height - designSize.height * scale) / 2;
+      const pixels = readPixels(png);
+      let seams = 0;
+      // The middle half of the box across and the middle three fifths down stay inside the tilted body.
+      for (let y = Math.ceil(offsetY + (layer.y + layer.h * 0.2) * scale); y < offsetY + (layer.y + layer.h * 0.8) * scale; y += 1) {
+        for (let x = Math.ceil(offsetX + (layer.x + layer.w * 0.25) * scale); x < offsetX + (layer.x + layer.w * 0.75) * scale; x += 1) {
+          const i = (y * size.width + x) * 3;
+          if (magenta([...pixels.subarray(i, i + 3)])) seams += 1;
+        }
+      }
+      expect(seams).toBe(0);
+    }
+  });
+
+  test('in 3d with no tilt gives the same pixels as flat', async () => {
+    const project = structuredClone(projects.devices);
+    const slide = slideNamed(project, 'Tilted');
+    const layer = slide.layers[0];
+    if (layer?.type !== 'device') throw new Error('The tilted slide needs its device');
+    layer.tilt = { x: 0, y: 0 };
+    const tilted = await render({ project, slideId: slide.id, locale: 'en', ...exportSize, path: 'export' });
+    layer.style = 'flat';
+    const flat = await render({ project, slideId: slide.id, locale: 'en', ...exportSize, path: 'export' });
+    expect(tilted.png.equals(flat.png)).toBe(true);
+  });
+
+  test('with an unknown device or finish draws the first one and warns', async () => {
+    const project = structuredClone(projects.devices);
+    const slide = slideNamed(project, 'Flat');
+    const layer = slide.layers[0];
+    if (layer?.type !== 'device') throw new Error('The flat slide needs its device');
+    const known = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' });
+    layer.deviceId = 'no-such-device';
+    layer.finishId = 'no-such-finish';
+    const unknown = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' });
+    expect(unknown.warnings).toEqual([
+      { kind: 'unknown-device', layerId: layer.id },
+      { kind: 'unknown-finish', layerId: layer.id },
+    ]);
+    expect(unknown.png.equals(known.png)).toBe(true);
+  });
+});
+
+test('a badge falls back to the default locale and warns', async () => {
+  const project = structuredClone(projects.elements);
+  const slide = slideNamed(project, 'Badges');
+  const layer = slide.layers[0];
+  if (layer?.type !== 'badge') throw new Error('The badges slide needs a badge first');
+  delete layer.label['de'];
+  const { warnings } = await render({ project, slideId: slide.id, locale: 'de', ...previewSize, path: 'export' });
+  expect(warnings).toEqual([{ kind: 'locale-fallback', layerId: layer.id }]);
+});
+
+test('a tinted element takes the tint colour and keeps its transparent ground', async () => {
+  const project = structuredClone(projects.elements);
+  const slide = slideNamed(project, 'Elements');
+  const tinted = slide.layers.find((layer) => layer.name === 'Tinted leaf');
+  if (!tinted) throw new Error('The elements slide needs its tinted leaf');
+  slide.layers = [tinted];
+  const { png } = await render({ project, slideId: slide.id, locale: 'en', ...designSize, path: 'export' });
+  const centreX = tinted.x + tinted.w / 2;
+  const centreY = tinted.y + tinted.h / 2;
+  expect(pixelAt(png, centreX, centreY)).toEqual([0x3a, 0x7b, 0xd5]);
+  expect(pixelAt(png, tinted.x + 5, tinted.y + 5)).toEqual([0xf7, 0xf4, 0xec]);
+});
+
+test('an unknown pattern fills the ground colour and warns', async () => {
+  const project = structuredClone(projects.elements);
+  const slide = slideNamed(project, 'Dots');
+  if (slide.background.type !== 'pattern') throw new Error('The dots slide needs a pattern');
+  slide.background.patternId = 'no-such-pattern';
+  const { png, warnings } = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' });
+  expect(warnings).toEqual([{ kind: 'unknown-pattern' }]);
+  expect(readPixels(png).every((value, i) => value === [0x0b, 0x39, 0x54][i % 3])).toBe(true);
+});
+
+test('a pattern scale far below the schema minimum draws as the minimum', async () => {
+  for (const name of ['Dots', 'Stripes', 'Grid']) {
+    const project = structuredClone(projects.elements);
+    const slide = slideNamed(project, name);
+    if (slide.background.type !== 'pattern') throw new Error(`The ${name} slide needs a pattern`);
+    slide.background.scale = 0.1;
+    const minimum = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' });
+    slide.background.scale = 1e-6;
+    const tiny = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' });
+    expect(tiny.warnings).toEqual([]);
+    expect(tiny.png.equals(minimum.png)).toBe(true);
+  }
+});
+
+test.describe('a strip of slides', () => {
+  const stripProject = projects.strip;
+  const design = stripProject.sizeGroups[0]?.designSpace ?? designSize;
+
+  // The strip drawn as one wide slide; it keeps the first slide's id because that seeds the panorama's grain.
+  const wideRender = async (project: Project, size: { width: number; height: number }): Promise<Buffer> => {
+    const wide = structuredClone(project);
+    const count = wide.slides.length;
+    const first = wide.slides[0];
+    const fill = wide.panoramas[0]?.background;
+    const group = wide.sizeGroups[0];
+    if (!first || !fill || !group) throw new Error('The strip fixture needs slides, a panorama and a size group');
+    group.designSpace = { width: design.width * count, height: design.height };
+    const layers = project.slides.flatMap((slide, index) => slide.layers.map((layer) => ({ ...layer, x: layer.x + index * design.width, spanSlides: false })));
+    wide.slides = [{ ...first, background: fill, layers }];
+    const { png, warnings } = await render({ project: wide, slideId: first.id, locale: 'en', width: size.width * count, height: size.height, path: 'export' });
+    expect(warnings).toEqual([]);
+    return png;
+  };
+
+  // Places the slide renders side by side, row by row, as RGB bytes.
+  const joinedRender = async (project: Project, size: { width: number; height: number }): Promise<Buffer> => {
+    const slides = await Promise.all(project.slides.map(async (slide) => readPixels((await render({ project, slideId: slide.id, locale: 'en', ...size, path: 'export' })).png)));
+    const row = size.width * 3;
+    const joined = Buffer.alloc(row * slides.length * size.height);
+    for (let y = 0; y < size.height; y += 1) slides.forEach((pixels, i) => { joined.set(pixels.subarray(y * row, (y + 1) * row), (y * slides.length + i) * row); });
+    return joined;
+  };
+
+  // Largest channel difference, bytes that differ, and pixels that differ by more than one level.
+  const compare = (joined: Uint8Array, wide: Uint8Array): { largest: number; differing: number; edgePixels: number } => {
+    expect(joined.length).toBe(wide.length);
+    let largest = 0;
+    let differing = 0;
+    let edgePixels = 0;
+    for (let i = 0; i < joined.length; i += 3) {
+      let pixel = 0;
+      for (let c = i; c < i + 3; c += 1) {
+        const delta = Math.abs((joined[c] ?? 0) - (wide[c] ?? 0));
+        if (delta > 0) differing += 1;
+        pixel = Math.max(pixel, delta);
+      }
+      if (pixel > 1) edgePixels += 1;
+      largest = Math.max(largest, pixel);
+    }
+    return { largest, differing, edgePixels };
+  };
+
+  for (const size of [exportSize, { width: 450, height: 1000 }]) {
+    test(`sharing a panorama joins with no seam at ${String(size.width)}x${String(size.height)}`, async () => {
+      const project = structuredClone(stripProject);
+      for (const slide of project.slides) slide.layers = [];
+      const { largest, differing } = compare(await joinedRender(project, size), readPixels(await wideRender(project, size)));
+      // Canvas evaluates gradients in single precision, so under a translation of whole pixels an isolated channel can round one level apart.
+      expect(largest).toBeLessThanOrEqual(1);
+      expect(differing).toBeLessThan((size.width * 3 * size.height * 3) / 100_000);
+    });
+  }
+
+  for (const size of [{ width: 500, height: 1000 }, design]) {
+    test(`with spanned layers joins into the strip render at ${String(size.width)}x${String(size.height)}`, async () => {
+      const { edgePixels } = compare(await joinedRender(stripProject, size), readPixels(await wideRender(stripProject, size)));
+      // Rotated and curved edges, flattened under a translation of whole pixels, can anti-alias a few isolated pixels apart;
+      // a seam would differ along a whole column, at least one slide height of pixels.
+      expect(edgePixels).toBeLessThan(size.height / 2);
+    });
+  }
+
+  test('keeps a spanned layer its width across the seam when the content is letterboxed sideways', async () => {
+    const project = structuredClone(stripProject);
+    const panorama = project.panoramas[0];
+    const [first, second] = project.slides;
+    if (!panorama || !first || !second) throw new Error('The strip fixture needs a panorama and two slides');
+    panorama.background = { type: 'solid', colour: '#000000' };
+    project.slides = [first, second];
+    second.layers = [];
+    first.layers = [{ ...layerBase, id: 'bar', name: 'bar', x: 900, y: 1000, w: 200, h: 200, type: 'shape', kind: 'rect', fill: '#FFFFFF', spanSlides: true }];
+    // 1080x1920 fits a 1000x2000 design at 0.96 with 60 pixels left over at each side.
+    const row = 1000;
+    const lit = await Promise.all(
+      project.slides.map(async (slide) => {
+        const { png } = await render({ project, slideId: slide.id, locale: 'en', ...exportSize, path: 'export' });
+        const red = readPixels(png).filter((_, i) => i % 3 === 0);
+        return red.subarray(row * exportSize.width, (row + 1) * exportSize.width).filter((value) => value > 127).length;
+      }),
+    );
+    expect(lit.reduce((sum, count) => sum + count, 0)).toBeCloseTo(200 * 0.96, -1);
+  });
+
+  for (const size of [designSize, { width: 2064, height: 2752 }]) {
+    test(`carries a spanned shadow across the seam when the box stops short of it at ${String(size.width)}x${String(size.height)}`, async () => {
+      const project = structuredClone(stripProject);
+      const panorama = project.panoramas[0];
+      const [first, second] = project.slides;
+      if (!panorama || !first || !second) throw new Error('The strip fixture needs a panorama and two slides');
+      panorama.background = { type: 'solid', colour: '#F7F4EC' };
+      project.slides = [first, second];
+      second.layers = [];
+      // Slides sit one visible width apart; the box ends 20 units before the seam and its shadow reaches over it.
+      const scale = Math.min(size.width / design.width, size.height / design.height);
+      const sideways = (size.width - design.width * scale) / 2 / scale;
+      const slideWidth = size.width / scale;
+      const shadow = { colour: '#000000AA', blur: 60, offsetX: 20, offsetY: 0 };
+      const bar: Layer = { ...layerBase, id: 'bar', name: 'bar', x: slideWidth - sideways - 220, y: 300, w: 200, h: 1400, type: 'shape', kind: 'rect', fill: '#2E86AB', shadow, spanSlides: true };
+      first.layers = [bar];
+      const slides = await Promise.all(project.slides.map(async (slide) => readPixels((await render({ project, slideId: slide.id, locale: 'en', ...size, path: 'export' })).png)));
+      const wide = structuredClone(project);
+      const group = wide.sizeGroups[0];
+      if (!group || !wide.slides[0]) throw new Error('The strip fixture needs a size group');
+      group.designSpace = { width: slideWidth * 2, height: design.height };
+      wide.slides = [{ ...wide.slides[0], background: panorama.background, layers: [{ ...bar, x: bar.x + sideways, spanSlides: false }] }];
+      const strip = readPixels((await render({ project: wide, slideId: first.id, locale: 'en', width: size.width * 2, height: size.height, path: 'export' })).png);
+      let edgePixels = 0;
+      for (let y = 0; y < size.height; y += 1) {
+        for (const [pixels, x, stripX] of [[slides[0], size.width - 1, size.width - 1], [slides[1], 0, size.width]] as const) {
+          let delta = 0;
+          for (let c = 0; c < 3; c += 1) delta = Math.max(delta, Math.abs((pixels?.[(y * size.width + x) * 3 + c] ?? 0) - (strip[(y * size.width * 2 + stripX) * 3 + c] ?? 0)));
+          if (delta > 1) edgePixels += 1;
+        }
+      }
+      expect(edgePixels).toBeLessThan(size.height / 2);
+    });
+  }
+
+  test('of one slide draws the panorama like a plain background', async () => {
+    const project = structuredClone(stripProject);
+    const [first] = project.slides;
+    const fill = project.panoramas[0]?.background;
+    if (!first || !fill) throw new Error('The strip fixture needs a slide and a panorama');
+    first.layers = [];
+    project.slides = [first];
+    const panorama = await render({ project, slideId: first.id, locale: 'en', ...exportSize, path: 'export' });
+    first.background = fill;
+    const plain = await render({ project, slideId: first.id, locale: 'en', ...exportSize, path: 'export' });
+    expect(panorama.png.equals(plain.png)).toBe(true);
+  });
+
+  test('with a missing panorama draws a solid fallback and warns', async () => {
+    const project = structuredClone(stripProject);
+    project.panoramas = [];
+    const [first] = project.slides;
+    if (!first) throw new Error('The strip fixture needs a slide');
+    first.layers = [];
+    const { png, warnings } = await render({ project, slideId: first.id, locale: 'en', ...previewSize, path: 'export' });
+    expect(warnings).toContainEqual({ kind: 'missing-panorama' });
+    expect(readPixels(png).every((value) => value === 0)).toBe(true);
+  });
 });

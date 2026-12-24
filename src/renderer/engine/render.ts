@@ -1,30 +1,42 @@
-import { formatCss, parseColour } from '../../shared/colour';
-import { sizes } from '../../shared/model/sizes';
+import { getSize } from '../../shared/model/sizes';
 import type {
   AssetHash,
-  Background,
+  BadgeLayer,
+  ElementLayer,
   GradientStop,
+  GroupLayer,
   Id,
   ImageBackground,
   ImageLayer,
   Layer,
+  PanoramaFill,
   Project,
   ShapeLayer,
   Slide,
   TextLayer,
 } from '../../shared/model/types';
-import { layoutText } from './layout';
-import { backgroundTransform, contentTransform, type Size, type Transform } from './mapping';
+import { paintedBounds, layerShadow } from './bounds';
+import { clamp, css, noShadow, offscreen, type Context2D } from './canvas';
+import { drawDevice } from './device';
 import type { Rect } from './geometry';
-import { seededRandom } from './random';
+import { layoutText } from './layout';
+import { backgroundTransform, contentTransform, safeAreaFor, type Size, type Transform } from './mapping';
+import { drawPattern } from './pattern';
+import { pixelNoise } from './random';
+import { groupedIds, panoramaStrip, visitingLayers } from './strip';
 import { textSource } from './text';
 
-export type Context2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
-/** Resolves to the decoded image, or null when the asset is not available. */
+export type { Context2D } from './canvas';
+/**
+ * Resolves to the decoded image, or null when the asset is not available.
+ * The bitmap must be CPU-backed (decoded bytes, or a canvas made with `willReadFrequently: true`): a GPU-backed bitmap can rasterise differently on page and offscreen canvases.
+ */
 export type ImageProvider = (hash: AssetHash) => Promise<ImageBitmap | null>;
 /** Makes the font usable by canvas under the CSS family name equal to `fontId`; resolves false when it cannot. */
 export type FontProvider = (fontId: string, weight: number) => Promise<boolean>;
-export type Providers = { image: ImageProvider; font: FontProvider };
+/** Resolves to the decoded element image of a pack, or null when the pack or element is not available. CPU-backed, as for `ImageProvider`. */
+export type ElementProvider = (packId: string, elementId: string) => Promise<ImageBitmap | null>;
+export type Providers = { image: ImageProvider; font: FontProvider; element: ElementProvider };
 
 export type RenderWarningKind =
   | 'missing-slide'
@@ -33,8 +45,13 @@ export type RenderWarningKind =
   | 'missing-font'
   | 'locale-fallback'
   | 'text-overflow'
-  | 'unsupported-background'
-  | 'unsupported-layer';
+  | 'invalid-group-child'
+  | 'missing-screenshot'
+  | 'unknown-device'
+  | 'unknown-finish'
+  | 'missing-element'
+  | 'unknown-pattern'
+  | 'missing-panorama';
 /** `layerId` is absent for warnings about the slide or its background. */
 export type RenderWarning = { kind: RenderWarningKind; layerId?: Id };
 
@@ -44,6 +61,8 @@ export type RenderInput = {
   locale: string;
   /** Target pixels; the context's canvas must have this size. */
   size: Size;
+  /** Registry size the target stands for; its safe area is scaled to `size`. Without it the safe area is zero. */
+  sizeId?: string;
   providers: Providers;
   context: Context2D;
 };
@@ -53,31 +72,49 @@ type Scene = {
   input: RenderInput;
   slide: Slide;
   images: Map<AssetHash, ImageBitmap>;
+  elements: Map<string, ImageBitmap>;
   fonts: Map<string, boolean>;
   content: Transform;
   warnings: RenderWarning[];
 };
 
 const fallbackColour = '#000000';
-const noShadow = 'rgba(0, 0, 0, 0)';
 const grainStrength = 48;
-
-const css = (hex: string, alpha = 1): string => {
-  const parsed = parseColour(hex);
-  return parsed.ok ? formatCss({ ...parsed.value, a: parsed.value.a * alpha }) : noShadow;
-};
-
-const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
+// Device pixels after which Skia's gradient dither pattern repeats (measured: slices offset by 1080 or 448 pixels match the strip, by 452 they do not).
+const ditherPeriod = 8;
+// Badges carry no font of their own; they use the bundled sans-serif.
+const badgeFont = 'inter';
+const badgeWeights = { value: 700, label: 500 };
 
 const fontKey = (fontId: string, weight: number): string => `${fontId}:${String(weight)}`;
 
 const fontCss = (layer: TextLayer, size: number): string => `${String(layer.weight)} ${String(size)}px "${layer.fontId}", sans-serif`;
 
-const hidesInGroup = (slide: Slide): Set<Id> => new Set(slide.layers.flatMap((layer) => (layer.type === 'group' ? layer.children : [])));
+const elementKey = (layer: ElementLayer): string => `${layer.packId}\n${layer.elementId}`;
 
-const assetsOf = (slide: Slide): AssetHash[] => [
-  ...(slide.background.type === 'image' ? [slide.background.asset] : []),
-  ...slide.layers.flatMap((layer) => (layer.type === 'image' && !layer.hidden ? [layer.asset] : [])),
+// The layer and every layer it holds, once each.
+const withChildren = (layer: Layer, layers: readonly Layer[]): Layer[] => {
+  const found = new Map<Id, Layer>([[layer.id, layer]]);
+  const open = [layer];
+  for (let next = open.pop(); next; next = open.pop()) {
+    if (next.type !== 'group') continue;
+    for (const child of layers) {
+      if (!next.children.includes(child.id) || found.has(child.id)) continue;
+      found.set(child.id, child);
+      open.push(child);
+    }
+  }
+  return [...found.values()];
+};
+
+const assetsOf = (fill: PanoramaFill | undefined, layers: readonly Layer[]): AssetHash[] => [
+  ...(fill?.type === 'image' ? [fill.asset] : []),
+  ...layers.flatMap((layer) => {
+    if (layer.hidden) return [];
+    if (layer.type === 'image') return [layer.asset];
+    if (layer.type === 'device' && layer.screenshotAsset !== null) return [layer.screenshotAsset];
+    return [];
+  }),
 ];
 
 const load = async <T>(promise: () => Promise<T>, failed: T): Promise<T> => {
@@ -134,15 +171,14 @@ const drawImageBackground = (scene: Scene, background: ImageBackground, design: 
 // Soft falloff: alpha follows 1 - smoothstep(t) from the centre to the radius.
 const glowStops = [0, 0.25, 0.5, 0.75, 1].map((t) => ({ offset: t, alpha: 1 - t * t * (3 - 2 * t) }));
 
-const drawBackground = (scene: Scene, background: Background, design: Size): void => {
-  const { ctx, input } = scene;
-  const focal = scene.slide.focalPoint ?? { x: 0.5, y: 0.5 };
-  const transform = backgroundTransform(design, input.size, focal);
+// Fills the whole canvas of `scene.ctx`; `design` and `transform` may describe a whole panorama strip. Grain is left to the caller.
+const drawFill = (scene: Scene, background: PanoramaFill, design: Size, transform: Transform): void => {
+  const { ctx } = scene;
   const area = {
     x: -transform.x / transform.scale,
     y: -transform.y / transform.scale,
-    width: input.size.width / transform.scale,
-    height: input.size.height / transform.scale,
+    width: ctx.canvas.width / transform.scale,
+    height: ctx.canvas.height / transform.scale,
   };
   ctx.setTransform(transform.scale, 0, 0, transform.scale, transform.x, transform.y);
   switch (background.type) {
@@ -188,25 +224,56 @@ const drawBackground = (scene: Scene, background: Background, design: Size): voi
       drawImageBackground(scene, background, design, transform, area);
       break;
     case 'pattern':
-    case 'panorama':
-      scene.warnings.push({ kind: 'unsupported-background' });
-      fillTarget(scene, area, fallbackColour);
-      return;
+      if (!drawPattern(ctx, background, area)) scene.warnings.push({ kind: 'unknown-pattern' });
+      break;
   }
-  if (background.grain) drawGrain(scene, background.grain);
 };
 
-const drawGrain = (scene: Scene, amount: number): void => {
+const drawBackground = (scene: Scene, design: Size): void => {
+  const { input, slide } = scene;
+  const { background } = slide;
+  const centre = { x: 0.5, y: 0.5 };
+  if (background.type !== 'panorama') {
+    drawFill(scene, background, design, backgroundTransform(design, input.size, slide.focalPoint ?? centre));
+    if (background.grain) drawGrain(scene, background.grain, slide.id, 0);
+    return;
+  }
+  const panorama = input.project.panoramas.find((candidate) => candidate.id === background.panoramaId);
+  if (!panorama) {
+    scene.warnings.push({ kind: 'missing-panorama' });
+    drawFill(scene, { type: 'solid', colour: fallbackColour }, design, backgroundTransform(design, input.size, centre));
+    return;
+  }
+  // The first slide of the strip sets the focal point and grain seed, so a one-slide strip draws like a plain background.
+  const { index, slides } = panoramaStrip(input.project, slide, panorama.id);
+  const lead = slides[0] ?? slide;
+  const strip = { width: design.width * slides.length, height: design.height };
+  const transform = backgroundTransform(strip, { width: input.size.width * slides.length, height: input.size.height }, lead.focalPoint ?? centre);
+  const left = Math.round(index * input.size.width);
+  // Gradients are dithered in a pattern tied to device pixels, so the slice draws on a canvas whose origin keeps the strip's dither phase.
+  const pad = left % ditherPeriod;
+  const slice = offscreen(input.size.width + pad, input.size.height);
+  drawFill({ ...scene, ctx: slice }, panorama.background, strip, { ...transform, x: transform.x - left + pad });
+  scene.ctx.setTransform(1, 0, 0, 1, 0, 0);
+  scene.ctx.drawImage(slice.canvas, -pad, 0);
+  if (panorama.background.grain) drawGrain(scene, panorama.background.grain, lead.id, left);
+};
+
+// Noise follows the pixel's place in the strip, so slides of one panorama share one grain field.
+const drawGrain = (scene: Scene, amount: number, seed: string, originX: number): void => {
   const { ctx } = scene;
   const { width, height } = scene.input.size;
   const pixels = ctx.getImageData(0, 0, width, height);
-  const random = seededRandom(scene.slide.id);
+  const noiseAt = pixelNoise(seed);
   const { data } = pixels;
-  for (let i = 0; i < data.length; i += 4) {
-    const noise = (random() - 0.5) * 2 * amount * grainStrength;
-    data[i] = (data[i] ?? 0) + noise;
-    data[i + 1] = (data[i + 1] ?? 0) + noise;
-    data[i + 2] = (data[i + 2] ?? 0) + noise;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const i = (y * width + x) * 4;
+      const noise = (noiseAt(originX + x, y) - 0.5) * 2 * amount * grainStrength;
+      data[i] = (data[i] ?? 0) + noise;
+      data[i + 1] = (data[i + 1] ?? 0) + noise;
+      data[i + 2] = (data[i + 2] ?? 0) + noise;
+    }
   }
   ctx.putImageData(pixels, 0, 0);
 };
@@ -220,17 +287,18 @@ const rotateAboutCentre = (ctx: Context2D, layer: Layer): void => {
   ctx.translate(-cx, -cy);
 };
 
-const applyPaint = (scene: Scene, layer: Layer): void => {
+const applyPaint = (scene: Scene, layer: Layer, shadow = layer.shadow): void => {
   const { ctx } = scene;
   ctx.globalCompositeOperation = !layer.blendMode || layer.blendMode === 'normal' ? 'source-over' : layer.blendMode;
-  if (layer.shadow) {
+  if (shadow) {
     // Shadow lengths are not scaled by the transform, so they are converted to target pixels here.
-    ctx.shadowColor = css(layer.shadow.colour);
-    ctx.shadowBlur = layer.shadow.blur * scene.content.scale;
-    ctx.shadowOffsetX = layer.shadow.offsetX * scene.content.scale;
-    ctx.shadowOffsetY = layer.shadow.offsetY * scene.content.scale;
+    ctx.shadowColor = css(shadow.colour);
+    ctx.shadowBlur = shadow.blur * scene.content.scale;
+    ctx.shadowOffsetX = shadow.offsetX * scene.content.scale;
+    ctx.shadowOffsetY = shadow.offsetY * scene.content.scale;
   }
 };
+
 
 const drawShape = (ctx: Context2D, layer: ShapeLayer): void => {
   ctx.beginPath();
@@ -304,45 +372,134 @@ const drawText = (scene: Scene, layer: TextLayer): void => {
     },
     metrics: { ascent: sample.fontBoundingBoxAscent / layer.size, descent: sample.fontBoundingBoxDescent / layer.size },
   });
-  // Fitting lines stay inside the box, so only overflow needs a clip; a rotated clip edge anti-aliases differently on page and offscreen canvases.
-  if (layout.overflow) {
+  // Overflowing text is clipped by the bounds of a box-sized canvas, drawn afterwards with the layer's rotation; a rotated clip anti-aliases differently on page and offscreen canvases.
+  const scale = scene.content.scale;
+  const box = layout.overflow ? offscreen(Math.ceil(layer.w * scale), Math.ceil(layer.h * scale)) : undefined;
+  if (box) {
     scene.warnings.push({ kind: 'text-overflow', layerId: layer.id });
-    ctx.beginPath();
-    ctx.rect(layer.x, layer.y, layer.w, layer.h);
-    ctx.clip();
+    box.setTransform(scale, 0, 0, scale, -layer.x * scale, -layer.y * scale);
+    box.direction = source.direction;
+    box.textAlign = 'left';
+    box.textBaseline = 'alphabetic';
   }
-  ctx.font = fontCss(layer, layout.fontSize);
-  ctx.letterSpacing = `${String(layer.letterSpacing * layout.fontSize)}px`;
+  const target = box ?? ctx;
+  target.font = fontCss(layer, layout.fontSize);
+  target.letterSpacing = `${String(layer.letterSpacing * layout.fontSize)}px`;
   const segments = layout.lines.flat();
   const outline = layer.outline && layer.outline.width > 0 ? layer.outline : undefined;
   if (outline) {
-    ctx.strokeStyle = css(outline.colour);
+    target.strokeStyle = css(outline.colour);
     // Half of the stroke sits under the fill, so the visible outline is `width` wide.
-    ctx.lineWidth = outline.width * 2;
-    ctx.lineJoin = 'round';
-    for (const segment of segments) ctx.strokeText(segment.text, layer.x + segment.x, layer.y + segment.y);
-    ctx.shadowColor = noShadow;
+    target.lineWidth = outline.width * 2;
+    target.lineJoin = 'round';
+    for (const segment of segments) target.strokeText(segment.text, layer.x + segment.x, layer.y + segment.y);
+    target.shadowColor = noShadow;
   }
   for (const segment of segments) {
-    ctx.fillStyle = css(layer.colours[segment.style]);
-    ctx.fillText(segment.text, layer.x + segment.x, layer.y + segment.y);
+    target.fillStyle = css(layer.colours[segment.style]);
+    target.fillText(segment.text, layer.x + segment.x, layer.y + segment.y);
+  }
+  if (box) ctx.drawImage(box.canvas, layer.x, layer.y, box.canvas.width / scale, box.canvas.height / scale);
+};
+
+const drawBadge = (scene: Scene, layer: BadgeLayer): void => {
+  const { ctx, input } = scene;
+  const value = textSource({ content: layer.value }, input.project.locales, input.locale);
+  const label = textSource({ content: layer.label }, input.project.locales, input.locale);
+  if (value?.fallback || label?.fallback) scene.warnings.push({ kind: 'locale-fallback', layerId: layer.id });
+  if (!scene.fonts.get(fontKey(badgeFont, badgeWeights.value)) || !scene.fonts.get(fontKey(badgeFont, badgeWeights.label)))
+    scene.warnings.push({ kind: 'missing-font', layerId: layer.id });
+  const side = Math.min(layer.w, layer.h);
+  const foreground = css(layer.colours.foreground);
+  ctx.beginPath();
+  if (layer.variant === 'outline') {
+    const line = side * 0.04;
+    ctx.roundRect(layer.x + line / 2, layer.y + line / 2, layer.w - line, layer.h - line, side * 0.2 - line / 2);
+    ctx.lineWidth = line;
+    ctx.strokeStyle = foreground;
+    ctx.stroke();
+  } else {
+    ctx.roundRect(layer.x, layer.y, layer.w, layer.h, side * 0.2);
+    ctx.fillStyle = css(layer.colours.background);
+    ctx.fill();
+  }
+  ctx.shadowColor = noShadow;
+  const inner = layer.w - side * 0.24;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.letterSpacing = '0px';
+  ctx.fillStyle = foreground;
+  // Each line shrinks until it fits the inner width; the pair stays centred in the box.
+  const lines = [
+    { source: value, weight: badgeWeights.value, size: layer.h * 0.42 },
+    { source: label, weight: badgeWeights.label, size: layer.h * 0.16 },
+  ].map(({ source, weight, size }) => {
+    const text = source?.runs.map((run) => run.text).join('') ?? '';
+    const font = (px: number): string => `${String(weight)} ${String(px)}px "${badgeFont}", sans-serif`;
+    ctx.font = font(size);
+    const width = ctx.measureText(text).width;
+    const fitted = width > inner ? (size * inner) / width : size;
+    return { text, font: font(fitted), size: fitted, direction: source?.direction ?? 'ltr' };
+  });
+  const gap = layer.h * 0.05;
+  let top = layer.y + (layer.h - lines.reduce((sum, line) => sum + line.size, gap)) / 2;
+  for (const line of lines) {
+    ctx.font = line.font;
+    ctx.direction = line.direction;
+    ctx.fillText(line.text, layer.x + layer.w / 2, top + line.size / 2);
+    top += line.size + gap;
   }
 };
 
-const drawLayer = (scene: Scene, layer: Layer, groups: ReadonlySet<Id>): void => {
+const drawElement = (scene: Scene, layer: ElementLayer): void => {
+  const bitmap = scene.elements.get(elementKey(layer));
+  if (!bitmap) {
+    scene.warnings.push({ kind: 'missing-element', layerId: layer.id });
+    return;
+  }
+  let image: ImageBitmap | OffscreenCanvas = bitmap;
+  if (layer.tint) {
+    // source-atop paints only where the element is, so its alpha stays as it was; the tint's own alpha sets its strength.
+    const tinted = offscreen(bitmap.width, bitmap.height);
+    tinted.drawImage(bitmap, 0, 0);
+    tinted.globalCompositeOperation = 'source-atop';
+    tinted.fillStyle = css(layer.tint);
+    tinted.fillRect(0, 0, bitmap.width, bitmap.height);
+    image = tinted.canvas;
+  }
+  const scale = Math.min(layer.w / bitmap.width, layer.h / bitmap.height);
+  const width = bitmap.width * scale;
+  const height = bitmap.height * scale;
+  scene.ctx.imageSmoothingQuality = 'high';
+  scene.ctx.drawImage(image, layer.x + (layer.w - width) / 2, layer.y + (layer.h - height) / 2, width, height);
+};
+
+// Children draw into a target-sized canvas under the group's rotation, then composite once with the group's opacity, blend and shadow.
+const drawGroup = (scene: Scene, group: GroupLayer, layers: readonly Layer[], groups: ReadonlySet<Id>): void => {
+  const { ctx } = scene;
+  const inner = new Set([...groups, group.id]);
+  const ids = new Set(layers.map((layer) => layer.id));
+  for (const id of group.children) if (inner.has(id) || !ids.has(id)) scene.warnings.push({ kind: 'invalid-group-child', layerId: group.id });
+  const layerCtx = offscreen(ctx.canvas.width, ctx.canvas.height);
+  layerCtx.setTransform(ctx.getTransform());
+  const children = new Set(group.children);
+  const child = { ...scene, ctx: layerCtx };
+  for (const layer of layers) if (children.has(layer.id) && !inner.has(layer.id)) drawLayer(child, layer, layers, inner);
+  applyPaint(scene, group);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(layerCtx.canvas, 0, 0);
+};
+
+const drawLayer = (scene: Scene, layer: Layer, layers: readonly Layer[], groups: ReadonlySet<Id>): void => {
   if (layer.hidden) return;
   const { ctx } = scene;
   ctx.save();
   rotateAboutCentre(ctx, layer);
   ctx.globalAlpha *= layer.opacity;
   switch (layer.type) {
-    case 'group': {
-      // A group passes on its rotation and opacity; `groups` holds the open groups so a cycle stops here.
-      const inner = new Set([...groups, layer.id]);
-      const children = new Set(layer.children);
-      for (const child of scene.slide.layers) if (children.has(child.id) && !inner.has(child.id)) drawLayer(scene, child, inner);
+    case 'group':
+      drawGroup(scene, layer, layers, groups);
       break;
-    }
     case 'shape':
       applyPaint(scene, layer);
       drawShape(ctx, layer);
@@ -355,16 +512,31 @@ const drawLayer = (scene: Scene, layer: Layer, groups: ReadonlySet<Id>): void =>
       applyPaint(scene, layer);
       drawText(scene, layer);
       break;
-    case 'device':
+    case 'device': {
+      // A device's own shadow wins over the soft frame shadow; canvas paints one shadow per draw.
+      applyPaint(scene, layer, layerShadow(layer));
+      const screenshot = layer.screenshotAsset === null ? undefined : scene.images.get(layer.screenshotAsset);
+      if (layer.screenshotAsset === null) scene.warnings.push({ kind: 'missing-screenshot', layerId: layer.id });
+      else if (!screenshot) scene.warnings.push({ kind: 'missing-asset', layerId: layer.id });
+      for (const kind of drawDevice(ctx, layer, scene.content.scale, screenshot)) scene.warnings.push({ kind, layerId: layer.id });
+      break;
+    }
     case 'badge':
+      applyPaint(scene, layer);
+      drawBadge(scene, layer);
+      break;
     case 'element':
-      scene.warnings.push({ kind: 'unsupported-layer', layerId: layer.id });
+      applyPaint(scene, layer);
+      drawElement(scene, layer);
       break;
   }
   ctx.restore();
 };
 
-/** Draws one slide at the target size into `context`. Never throws for bad content: it draws what it can and returns warnings. */
+/**
+ * Draws one slide at the target size into `context`. Never throws for bad content: it draws what it can and returns warnings.
+ * Order: background, spanned layers visiting from other slides of the size group (slide order, then layer order), then the slide's own layers.
+ */
 export const renderSlide = async (input: RenderInput): Promise<RenderWarning[]> => {
   const { project, providers, size, context: ctx } = input;
   const slide = project.slides.find((candidate) => candidate.id === input.slideId);
@@ -373,27 +545,58 @@ export const renderSlide = async (input: RenderInput): Promise<RenderWarning[]> 
   const group = project.sizeGroups.find((candidate) => candidate.id === slide.groupId);
   if (!group) warnings.push({ kind: 'missing-size-group' });
   const design = group?.designSpace ?? size;
+  const content = contentTransform(design, size, safeAreaFor(input.sizeId === undefined ? undefined : getSize(input.sizeId), size));
+  const visible = { x: -content.x / content.scale, y: -content.y / content.scale, width: size.width / content.scale, height: size.height / content.scale };
+  const visitors = visitingLayers(project, slide, visible);
 
-  const hashes = [...new Set(assetsOf(slide))];
-  const textLayers = slide.layers.filter((layer): layer is TextLayer => layer.type === 'text' && !layer.hidden);
-  const fontKeys = [...new Map(textLayers.map((layer) => [fontKey(layer.fontId, layer.weight), layer])).entries()];
+  const { background } = slide;
+  const fill = background.type === 'panorama' ? project.panoramas.find((candidate) => candidate.id === background.panoramaId)?.background : background;
+  const layers = [...slide.layers, ...visitors.flatMap((visitor) => withChildren(visitor.layer, visitor.layers))].filter((layer) => !layer.hidden);
+  const hashes = [...new Set(assetsOf(fill, layers))];
+  const elementLayers = [...new Map(layers.flatMap((layer) => (layer.type === 'element' ? [[elementKey(layer), layer] as const] : []))).values()];
+  const fontKeys = [
+    ...new Map([
+      ...layers.flatMap((layer) => (layer.type === 'text' ? [[fontKey(layer.fontId, layer.weight), { fontId: layer.fontId, weight: layer.weight }] as const] : [])),
+      ...(layers.some((layer) => layer.type === 'badge')
+        ? Object.values(badgeWeights).map((weight) => [fontKey(badgeFont, weight), { fontId: badgeFont, weight }] as const)
+        : []),
+    ]).entries(),
+  ];
   // Everything loads before the first draw so no await interleaves with drawing.
-  const [bitmaps, loaded] = await Promise.all([
+  const [bitmaps, elementBitmaps, loaded] = await Promise.all([
     Promise.all(hashes.map((hash) => load(() => providers.image(hash), null))),
-    Promise.all(fontKeys.map(([, layer]) => load(() => providers.font(layer.fontId, layer.weight), false))),
+    Promise.all(elementLayers.map((layer) => load(() => providers.element(layer.packId, layer.elementId), null))),
+    Promise.all(fontKeys.map(([, font]) => load(() => providers.font(font.fontId, font.weight), false))),
   ]);
   const images = new Map(hashes.flatMap((hash, i) => (bitmaps[i] ? [[hash, bitmaps[i]] as const] : [])));
+  const elements = new Map(elementLayers.flatMap((layer, i) => (elementBitmaps[i] ? [[elementKey(layer), elementBitmaps[i]] as const] : [])));
   const fonts = new Map(fontKeys.map(([key], i) => [key, loaded[i] ?? false]));
-
-  const safeArea = sizes.find((spec) => spec.width === size.width && spec.height === size.height)?.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
-  const content = contentTransform(design, size, safeArea);
-  const scene: Scene = { ctx, input, slide, images, fonts, content, warnings };
+  const scene: Scene = { ctx, input, slide, images, elements, fonts, content, warnings };
 
   ctx.reset();
-  drawBackground(scene, slide.background, design);
-  ctx.setTransform(content.scale, 0, 0, content.scale, content.x, content.y);
-  const grouped = hidesInGroup(slide);
-  for (const layer of slide.layers) if (!grouped.has(layer.id)) drawLayer(scene, layer, new Set());
+  drawBackground(scene, design);
+  // Skia anti-aliases a path that crosses the canvas edge differently from one inside it. Layers of a slide that spans draw on a canvas
+  // widened to the painted bounds of its spanned layers (at most a slide each side), so they rasterise as in the strip; the slide is then copied back.
+  const spanned = [
+    ...visitors.map((visitor) => visitor.bounds),
+    ...slide.layers.filter((layer) => layer.spanSlides && !layer.hidden).map((layer) => paintedBounds(layer, slide.layers)),
+  ];
+  const spans = spanned.length > 0;
+  const reach = (edge: number): number => clamp(Math.ceil(edge * content.scale), 0, size.width);
+  const left = spans ? reach(Math.max(...spanned.map((bounds) => visible.x - bounds.x))) : 0;
+  const right = spans ? reach(Math.max(...spanned.map((bounds) => bounds.x + bounds.width - visible.x - visible.width))) : 0;
+  const target = spans ? offscreen(size.width + left + right, size.height) : ctx;
+  if (spans) target.drawImage(ctx.canvas, left, 0);
+  const layerScene = { ...scene, ctx: target };
+  target.setTransform(content.scale, 0, 0, content.scale, content.x + left, content.y);
+  for (const visitor of visitors) {
+    // Shifted copies, not a translated transform: a translation carrying a rounding error can move a blurred shadow by a whole pixel.
+    const shift = (layer: Layer): Layer => ({ ...layer, x: layer.x + visitor.offset });
+    drawLayer(layerScene, shift(visitor.layer), visitor.layers.map(shift), new Set());
+  }
+  const grouped = groupedIds(slide.layers);
+  for (const layer of slide.layers) if (!grouped.has(layer.id)) drawLayer(layerScene, layer, slide.layers, new Set());
+  if (spans) ctx.putImageData(target.getImageData(left, 0, size.width, size.height), 0, 0);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   return warnings;
 };

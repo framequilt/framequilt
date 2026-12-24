@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backgroundTransform, contentTransform, panoramaSlice, spanOffset } from '../../../../src/renderer/engine/mapping';
+import { backgroundTransform, contentTransform, panoramaSlice, safeAreaFor, spanOffset } from '../../../../src/renderer/engine/mapping';
 import { sizes } from '../../../../src/shared/model/sizes';
 
 const designs = [
@@ -102,5 +102,21 @@ describe('spanOffset', () => {
     [1, 3, -2640],
   ])('shifts a layer from slide %d to slide %d by %d', (home, slide, offset) => {
     expect(spanOffset(home, slide, 1320)).toBe(offset);
+  });
+});
+
+describe('safeAreaFor', () => {
+  const spec = { id: 'tall', label: 'Tall', width: 1000, height: 2000, store: 'apple', kind: 'phone', orientation: 'portrait', safeArea: { top: 100, right: 40, bottom: 200, left: 20 } } as const;
+
+  it.each([
+    ['returns the registry insets at the registry size', { width: 1000, height: 2000 }, { top: 100, right: 40, bottom: 200, left: 20 }],
+    ['scales the insets with a smaller preview', { width: 250, height: 500 }, { top: 25, right: 10, bottom: 50, left: 5 }],
+    ['scales each axis by its own ratio', { width: 500, height: 1000 * 2 }, { top: 100, right: 20, bottom: 200, left: 10 }],
+  ])('%s', (_name, target, expected) => {
+    expect(safeAreaFor(spec, target)).toEqual(expected);
+  });
+
+  it('returns zero insets without a size', () => {
+    expect(safeAreaFor(undefined, { width: 1000, height: 2000 })).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
   });
 });

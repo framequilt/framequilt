@@ -55,3 +55,12 @@ export const panoramaSlice = (index: number, count: number, design: Size, target
 
 /** X shift, in design units, to draw a layer owned by slide `homeIndex` on slide `slideIndex`. */
 export const spanOffset = (homeIndex: number, slideIndex: number, designWidth: number): number => (homeIndex - slideIndex) * designWidth;
+
+/** Registry insets scaled per axis to a target of another pixel size; zero without a registry size. */
+export const safeAreaFor = (spec: SizeSpec | undefined, target: Size): Insets => {
+  if (!spec) return { top: 0, right: 0, bottom: 0, left: 0 };
+  const sx = target.width / spec.width;
+  const sy = target.height / spec.height;
+  const { top, right, bottom, left } = spec.safeArea;
+  return { top: top * sy, right: right * sx, bottom: bottom * sy, left: left * sx };
+};

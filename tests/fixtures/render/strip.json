@@ -1,0 +1,183 @@
+{
+  "id": "b8779900-87d4-42bf-bc15-cb31cd6834ce",
+  "name": "Harbour Notes strip",
+  "schemaVersion": 1,
+  "createdAt": "2026-03-02T09:00:00.000Z",
+  "updatedAt": "2026-03-02T09:00:00.000Z",
+  "locales": [
+    {
+      "code": "en",
+      "label": "English",
+      "dir": "ltr",
+      "isDefault": true
+    }
+  ],
+  "sizeGroups": [
+    {
+      "id": "ba73a138-d01c-49ca-84b8-f161fe1f4bcb",
+      "label": "Phone portrait",
+      "designSpace": {
+        "width": 1000,
+        "height": 2000
+      },
+      "targetSizeIds": [
+        "iphone-6.9",
+        "android-phone"
+      ]
+    }
+  ],
+  "slides": [
+    {
+      "id": "326e645d-a56e-4442-80a2-373888519ef5",
+      "groupId": "ba73a138-d01c-49ca-84b8-f161fe1f4bcb",
+      "name": "One",
+      "background": {
+        "type": "panorama",
+        "panoramaId": "d5d54b23-9ab8-46d7-8721-a601dde28942"
+      },
+      "layers": [
+        {
+          "id": "df8bdf31-ff99-454d-a79f-8f55c3e9c86e",
+          "name": "Ring",
+          "x": 820,
+          "y": 300,
+          "w": 260,
+          "h": 260,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "ellipse",
+          "stroke": {
+            "colour": "#FFC857",
+            "width": 24
+          }
+        },
+        {
+          "id": "ce0384b9-015e-4dde-a7f9-d14928af0c6a",
+          "name": "Dot",
+          "x": 940,
+          "y": 420,
+          "w": 180,
+          "h": 180,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "ellipse",
+          "fill": "#E4572E"
+        },
+        {
+          "id": "57dbd66d-6929-4766-a768-48d24fb51f58",
+          "name": "Cluster",
+          "x": 820,
+          "y": 300,
+          "w": 300,
+          "h": 300,
+          "rotation": 12,
+          "opacity": 0.85,
+          "locked": false,
+          "hidden": false,
+          "type": "group",
+          "children": [
+            "df8bdf31-ff99-454d-a79f-8f55c3e9c86e",
+            "ce0384b9-015e-4dde-a7f9-d14928af0c6a"
+          ],
+          "spanSlides": true
+        }
+      ]
+    },
+    {
+      "id": "820deb61-fa9d-411a-9cab-bae54bcd64af",
+      "groupId": "ba73a138-d01c-49ca-84b8-f161fe1f4bcb",
+      "name": "Two",
+      "background": {
+        "type": "panorama",
+        "panoramaId": "d5d54b23-9ab8-46d7-8721-a601dde28942"
+      },
+      "layers": [
+        {
+          "id": "59c6d406-7b38-4a43-aaf8-a3f29c4d66c9",
+          "name": "Ribbon",
+          "x": 760,
+          "y": 1100,
+          "w": 480,
+          "h": 260,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#FFFFFFCC",
+          "cornerRadius": 60,
+          "spanSlides": true,
+          "shadow": {
+            "colour": "#00000066",
+            "blur": 30,
+            "offsetX": 0,
+            "offsetY": 16
+          }
+        }
+      ]
+    },
+    {
+      "id": "3a2c6469-ac33-45e4-aac3-0d8cf5ab80cb",
+      "groupId": "ba73a138-d01c-49ca-84b8-f161fe1f4bcb",
+      "name": "Three",
+      "background": {
+        "type": "panorama",
+        "panoramaId": "d5d54b23-9ab8-46d7-8721-a601dde28942"
+      },
+      "layers": [
+        {
+          "id": "90299464-fb30-416f-8b8a-b56bb3109d95",
+          "name": "Spinner",
+          "x": 380,
+          "y": 1600,
+          "w": 240,
+          "h": 240,
+          "rotation": 30,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#0B3954"
+        }
+      ]
+    }
+  ],
+  "panoramas": [
+    {
+      "id": "d5d54b23-9ab8-46d7-8721-a601dde28942",
+      "background": {
+        "type": "gradient",
+        "kind": "linear",
+        "angle": 105,
+        "grain": 0.06,
+        "stops": [
+          {
+            "colour": "#0B3954",
+            "position": 0
+          },
+          {
+            "colour": "#087E8B",
+            "position": 0.45
+          },
+          {
+            "colour": "#FF5A5F",
+            "position": 1
+          }
+        ]
+      }
+    }
+  ],
+  "assets": [],
+  "settings": {
+    "format": "png",
+    "namingTemplate": "{locale}/{store}/{size}/{index}-{slide}"
+  }
+}
