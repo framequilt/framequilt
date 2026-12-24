@@ -62,12 +62,26 @@ describe('layoutText wrapping', () => {
     expect(lineTexts(layout('aa, bb', { width: 15 }))).toEqual(['aa,', 'bb']);
   });
 
+  it.each([
+    ['a bracket', 'see (note) here', ['see', '(note)', 'here']],
+    ['a quote', 'see \u201cnote\u201d here', ['see', '\u201cnote\u201d', 'here']],
+  ])('keeps %s that opens a word with that word', (_name, source, lines) => {
+    expect(lineTexts(layout(source, { width: 30 }))).toEqual(lines);
+  });
+
   it('splits a line into segments by style and keeps a style across a wrap', () => {
     const result = layout('a *bb cc* d', { width: 25 });
     expect(result.lines.map((line) => line.map(({ text, style }) => [text, style]))).toEqual([
       [['a ', 'base'], ['bb', 'highlight']],
       [['cc', 'highlight'], [' d', 'base']],
     ]);
+  });
+});
+
+describe('layoutText font metrics', () => {
+  it('centres the font ascent and descent in each line box when metrics are given', () => {
+    const result = layout('aaa bbb', { width: 15, metrics: { ascent: 0.75, descent: 0.25 } });
+    expect(result.lines.map((line) => line[0]?.y)).toEqual([8.5, 20.5]);
   });
 });
 

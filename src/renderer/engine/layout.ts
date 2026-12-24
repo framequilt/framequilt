@@ -15,6 +15,8 @@ export type LayoutInput = {
   align: TextLayer['align'];
   uppercase: boolean;
   measure: (text: string, style: RunStyle, fontSize: number) => number;
+  /** Font ascent and descent as fractions of the font size; without them the baseline sits 0.8 em below the em box top. */
+  metrics?: { ascent: number; descent: number };
 };
 /** `x` is the left edge and `y` the alphabetic baseline, relative to the box's top-left corner. */
 export type LayoutSegment = { x: number; y: number; width: number; text: string; style: RunStyle };
@@ -23,8 +25,7 @@ export type LayoutResult = { lines: LayoutSegment[][]; fontSize: number; overflo
 // A fixed locale keeps line breaks independent of the host; dictionary-based word breaks do not depend on it.
 const words = new Intl.Segmenter('und', { granularity: 'word' });
 const graphemes = new Intl.Segmenter('und', { granularity: 'grapheme' });
-// Without font metrics the baseline sits 0.8 em below the top of the em box, centred in the line box.
-const ascent = 0.8;
+const defaultMetrics = { ascent: 0.8, descent: 0.2 };
 const fitStep = 0.5;
 const minimumScale = 0.4;
 
@@ -46,9 +47,19 @@ const toParagraphs = (runs: readonly Run[], uppercase: boolean): Paragraph[] => 
   return paragraphs;
 };
 
-// shortcut: every word-like segment may start a line, so an opening bracket can end one; add pair rules if users hit it.
+const opening = /^[\p{Ps}\p{Pi}]+$/u;
+
+// A line may start at any word; opening brackets and quotes right before it move with it.
 const breakUnits = (text: string): Span[] => {
-  const starts = [...words.segment(text)].filter((segment, i) => i === 0 || segment.isWordLike).map((segment) => segment.index);
+  const segments = [...words.segment(text)];
+  const starts: number[] = [];
+  segments.forEach((segment, i) => {
+    if (i > 0 && !segment.isWordLike) return;
+    let first = i;
+    while (first > 0 && opening.test(segments[first - 1]?.segment ?? '')) first -= 1;
+    const start = segments[first]?.index ?? 0;
+    if (start > (starts.at(-1) ?? -1)) starts.push(start);
+  });
   return starts.map((start, i) => ({ start, end: starts[i + 1] ?? text.length }));
 };
 
@@ -108,7 +119,8 @@ const lineStart = (input: LayoutInput, width: number): number => {
 const position = (pieces: readonly Piece[], index: number, input: LayoutInput, fontSize: number): LayoutSegment[] => {
   const spacing = input.letterSpacing * fontSize;
   const lineBox = input.lineHeight * fontSize;
-  const y = index * lineBox + (lineBox - fontSize) / 2 + ascent * fontSize;
+  const { ascent, descent } = input.metrics ?? defaultMetrics;
+  const y = index * lineBox + (lineBox - (ascent + descent) * fontSize) / 2 + ascent * fontSize;
   const width = lineWidth(pieces, spacing);
   const rtl = input.direction === 'rtl';
   let cursor = lineStart(input, width) + (rtl ? width : 0);

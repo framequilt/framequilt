@@ -9,3 +9,6 @@ playwright-report/
 # Local-only files
 internal/
 docs/
+
+# Render harness build
+tests/render/dist/

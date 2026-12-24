@@ -18,7 +18,7 @@ const literalMessage = 'Put user-visible text in src/shared/locales/en.json and 
 const textAttributes = '/^(aria-label|aria-description|aria-roledescription|aria-placeholder|aria-valuetext|title|alt|placeholder|label)$/';
 
 export default defineConfig(
-  globalIgnores(['out/', 'release/', 'test-results/', 'playwright-report/']),
+  globalIgnores(['out/', 'release/', 'test-results/', 'playwright-report/', 'tests/render/dist/']),
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   {

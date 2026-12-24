@@ -1,0 +1,760 @@
+{
+  "id": "7e62aa0a-1df9-4d78-9c65-39382b0537e6",
+  "name": "Kestrel Budget",
+  "schemaVersion": 1,
+  "createdAt": "2026-03-02T09:00:00.000Z",
+  "updatedAt": "2026-03-02T09:00:00.000Z",
+  "locales": [
+    {
+      "code": "en",
+      "label": "English",
+      "dir": "ltr",
+      "isDefault": true
+    }
+  ],
+  "sizeGroups": [
+    {
+      "id": "6513270e-269e-4d37-b2a7-4de452e6b438",
+      "label": "Phone portrait",
+      "designSpace": {
+        "width": 1320,
+        "height": 2868
+      },
+      "targetSizeIds": [
+        "iphone-6.9",
+        "android-phone"
+      ]
+    }
+  ],
+  "slides": [
+    {
+      "id": "0cb1e29c-658c-4a14-95e6-0af593bd04cf",
+      "groupId": "6513270e-269e-4d37-b2a7-4de452e6b438",
+      "name": "Solid",
+      "background": {
+        "type": "solid",
+        "colour": "#1D2B53"
+      },
+      "layers": [
+        {
+          "id": "d23f0824-128b-4f33-8c5c-7fd0a6a3a450",
+          "name": "Card",
+          "x": 160,
+          "y": 1500,
+          "w": 1000,
+          "h": 900,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#FFFFFF2E",
+          "stroke": {
+            "colour": "#FFFFFF",
+            "width": 6
+          },
+          "cornerRadius": 80
+        },
+        {
+          "id": "9531985d-5d9d-49f8-9818-e811892f902b",
+          "name": "Sun",
+          "x": 760,
+          "y": 420,
+          "w": 420,
+          "h": 420,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "ellipse",
+          "fill": "#FFB347",
+          "shadow": {
+            "colour": "#00000080",
+            "blur": 60,
+            "offsetX": 0,
+            "offsetY": 30
+          }
+        },
+        {
+          "id": "36f675cc-81e7-4ef5-a8e2-5d940ed90475",
+          "name": "Rule",
+          "x": 200,
+          "y": 1300,
+          "w": 920,
+          "h": 12,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "line",
+          "stroke": {
+            "colour": "#F7F4EC",
+            "width": 10
+          }
+        },
+        {
+          "id": "6b0d549b-6f03-475a-9600-a35a099950d8",
+          "name": "Tilted",
+          "x": 220,
+          "y": 2500,
+          "w": 380,
+          "h": 220,
+          "rotation": -14,
+          "opacity": 0.7,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#7FD1C7",
+          "blendMode": "screen",
+          "cornerRadius": 30
+        },
+        {
+          "id": "8d116ece-1738-47d9-bd9c-172411e20b8f",
+          "name": "Dot one",
+          "x": 760,
+          "y": 2480,
+          "w": 160,
+          "h": 160,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "ellipse",
+          "fill": "#FF6B6B"
+        },
+        {
+          "id": "90c192cf-d3ac-44af-8f21-ddb66cad4a26",
+          "name": "Dot two",
+          "x": 960,
+          "y": 2480,
+          "w": 160,
+          "h": 160,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#4D96FF",
+          "cornerRadius": 24
+        },
+        {
+          "id": "a170b338-3926-4059-b28c-105d1fb17c23",
+          "name": "Dots",
+          "x": 760,
+          "y": 2480,
+          "w": 360,
+          "h": 160,
+          "rotation": 12,
+          "opacity": 0.9,
+          "locked": false,
+          "hidden": false,
+          "type": "group",
+          "children": [
+            "8d116ece-1738-47d9-bd9c-172411e20b8f",
+            "90c192cf-d3ac-44af-8f21-ddb66cad4a26"
+          ]
+        },
+        {
+          "id": "0fd630f1-f29d-4da9-953f-48f1a09f76b5",
+          "name": "Hidden",
+          "x": 0,
+          "y": 0,
+          "w": 1320,
+          "h": 2868,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": true,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#FF0000"
+        }
+      ]
+    },
+    {
+      "id": "c6f87718-6d76-407e-881e-d162ae2eb154",
+      "groupId": "6513270e-269e-4d37-b2a7-4de452e6b438",
+      "name": "Linear",
+      "background": {
+        "type": "gradient",
+        "kind": "linear",
+        "angle": 160,
+        "stops": [
+          {
+            "colour": "#2B1055",
+            "position": 0
+          },
+          {
+            "colour": "#7597DE",
+            "position": 0.55
+          },
+          {
+            "colour": "#F9C58D",
+            "position": 1
+          }
+        ],
+        "grain": 0.3
+      },
+      "layers": [
+        {
+          "id": "8e81973e-0bec-47b0-b898-d190f9ebdacc",
+          "name": "Card",
+          "x": 160,
+          "y": 1500,
+          "w": 1000,
+          "h": 900,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#FFFFFF2E",
+          "stroke": {
+            "colour": "#FFFFFF",
+            "width": 6
+          },
+          "cornerRadius": 80
+        },
+        {
+          "id": "6b4cb242-4a23-4596-a217-beaddbc496cb",
+          "name": "Sun",
+          "x": 760,
+          "y": 420,
+          "w": 420,
+          "h": 420,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "ellipse",
+          "fill": "#FFB347",
+          "shadow": {
+            "colour": "#00000080",
+            "blur": 60,
+            "offsetX": 0,
+            "offsetY": 30
+          }
+        },
+        {
+          "id": "92276658-1e27-41c0-8a6a-63ec24ede6a4",
+          "name": "Rule",
+          "x": 200,
+          "y": 1300,
+          "w": 920,
+          "h": 12,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "line",
+          "stroke": {
+            "colour": "#F7F4EC",
+            "width": 10
+          }
+        },
+        {
+          "id": "ae97ba94-d0ed-482f-8f6d-05584ef8aa38",
+          "name": "Tilted",
+          "x": 220,
+          "y": 2500,
+          "w": 380,
+          "h": 220,
+          "rotation": -14,
+          "opacity": 0.7,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#7FD1C7",
+          "blendMode": "screen",
+          "cornerRadius": 30
+        },
+        {
+          "id": "923a7369-94e3-4f91-9a61-dbe22e44158b",
+          "name": "Dot one",
+          "x": 760,
+          "y": 2480,
+          "w": 160,
+          "h": 160,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "ellipse",
+          "fill": "#FF6B6B"
+        },
+        {
+          "id": "18f135d2-5f55-4203-b018-50c5a38fd547",
+          "name": "Dot two",
+          "x": 960,
+          "y": 2480,
+          "w": 160,
+          "h": 160,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#4D96FF",
+          "cornerRadius": 24
+        },
+        {
+          "id": "907a70c3-1012-4037-b64c-e4228c38fb29",
+          "name": "Dots",
+          "x": 760,
+          "y": 2480,
+          "w": 360,
+          "h": 160,
+          "rotation": 12,
+          "opacity": 0.9,
+          "locked": false,
+          "hidden": false,
+          "type": "group",
+          "children": [
+            "923a7369-94e3-4f91-9a61-dbe22e44158b",
+            "18f135d2-5f55-4203-b018-50c5a38fd547"
+          ]
+        },
+        {
+          "id": "7f150524-34b9-45df-9e77-69b10f4205b4",
+          "name": "Hidden",
+          "x": 0,
+          "y": 0,
+          "w": 1320,
+          "h": 2868,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": true,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#FF0000"
+        }
+      ]
+    },
+    {
+      "id": "6bf46c69-7d2c-4f82-aeea-cbe226e87555",
+      "groupId": "6513270e-269e-4d37-b2a7-4de452e6b438",
+      "name": "Radial",
+      "background": {
+        "type": "gradient",
+        "kind": "radial",
+        "x": 0.3,
+        "y": 0.25,
+        "radius": 0.9,
+        "stops": [
+          {
+            "colour": "#FDE68A",
+            "position": 0
+          },
+          {
+            "colour": "#F472B6",
+            "position": 0.5
+          },
+          {
+            "colour": "#312E81",
+            "position": 1
+          }
+        ]
+      },
+      "layers": [
+        {
+          "id": "ec66a787-95e7-41d1-b731-af10506bf2ef",
+          "name": "Card",
+          "x": 160,
+          "y": 1500,
+          "w": 1000,
+          "h": 900,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#FFFFFF2E",
+          "stroke": {
+            "colour": "#FFFFFF",
+            "width": 6
+          },
+          "cornerRadius": 80
+        },
+        {
+          "id": "3f98e277-4cbd-47ad-9c90-a9587403e430",
+          "name": "Sun",
+          "x": 760,
+          "y": 420,
+          "w": 420,
+          "h": 420,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "ellipse",
+          "fill": "#FFB347",
+          "shadow": {
+            "colour": "#00000080",
+            "blur": 60,
+            "offsetX": 0,
+            "offsetY": 30
+          }
+        },
+        {
+          "id": "c7a2ea20-b2f1-4c94-ae05-319acb5c7427",
+          "name": "Rule",
+          "x": 200,
+          "y": 1300,
+          "w": 920,
+          "h": 12,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "line",
+          "stroke": {
+            "colour": "#F7F4EC",
+            "width": 10
+          }
+        },
+        {
+          "id": "4cdd2055-930d-4eaf-94f4-733f3e7d1bfb",
+          "name": "Tilted",
+          "x": 220,
+          "y": 2500,
+          "w": 380,
+          "h": 220,
+          "rotation": -14,
+          "opacity": 0.7,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#7FD1C7",
+          "blendMode": "screen",
+          "cornerRadius": 30
+        },
+        {
+          "id": "57ee05cd-e009-42c7-bebf-f20686734721",
+          "name": "Dot one",
+          "x": 760,
+          "y": 2480,
+          "w": 160,
+          "h": 160,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "ellipse",
+          "fill": "#FF6B6B"
+        },
+        {
+          "id": "9be4bcfc-49b6-4a08-b2e6-cc3ababced20",
+          "name": "Dot two",
+          "x": 960,
+          "y": 2480,
+          "w": 160,
+          "h": 160,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#4D96FF",
+          "cornerRadius": 24
+        },
+        {
+          "id": "830e07bc-1e39-4f10-92bd-4acefaecbd38",
+          "name": "Dots",
+          "x": 760,
+          "y": 2480,
+          "w": 360,
+          "h": 160,
+          "rotation": 12,
+          "opacity": 0.9,
+          "locked": false,
+          "hidden": false,
+          "type": "group",
+          "children": [
+            "57ee05cd-e009-42c7-bebf-f20686734721",
+            "9be4bcfc-49b6-4a08-b2e6-cc3ababced20"
+          ]
+        },
+        {
+          "id": "5790f82e-c1d3-4cff-aa3a-f4d46b0a18e8",
+          "name": "Hidden",
+          "x": 0,
+          "y": 0,
+          "w": 1320,
+          "h": 2868,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": true,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#FF0000"
+        }
+      ]
+    },
+    {
+      "id": "ae658f33-fe3b-490b-93f4-48b3a5aa3c81",
+      "groupId": "6513270e-269e-4d37-b2a7-4de452e6b438",
+      "name": "Mesh",
+      "background": {
+        "type": "mesh",
+        "base": "#0F172A",
+        "glows": [
+          {
+            "colour": "#22D3EE",
+            "x": 0.15,
+            "y": 0.2,
+            "radius": 0.7,
+            "opacity": 0.8
+          },
+          {
+            "colour": "#A78BFA",
+            "x": 0.9,
+            "y": 0.45,
+            "radius": 0.6,
+            "opacity": 0.7
+          },
+          {
+            "colour": "#F97316",
+            "x": 0.4,
+            "y": 0.95,
+            "radius": 0.5,
+            "opacity": 0.6
+          }
+        ]
+      },
+      "layers": [
+        {
+          "id": "13deef86-ab10-41d0-b646-e1f40a097c97",
+          "name": "Card",
+          "x": 160,
+          "y": 1500,
+          "w": 1000,
+          "h": 900,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#FFFFFF2E",
+          "stroke": {
+            "colour": "#FFFFFF",
+            "width": 6
+          },
+          "cornerRadius": 80
+        },
+        {
+          "id": "ca02135e-92b1-43f2-8ede-0d7ac3baea9e",
+          "name": "Sun",
+          "x": 760,
+          "y": 420,
+          "w": 420,
+          "h": 420,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "ellipse",
+          "fill": "#FFB347",
+          "shadow": {
+            "colour": "#00000080",
+            "blur": 60,
+            "offsetX": 0,
+            "offsetY": 30
+          }
+        },
+        {
+          "id": "57124242-5051-41cc-917f-9acae01f5057",
+          "name": "Rule",
+          "x": 200,
+          "y": 1300,
+          "w": 920,
+          "h": 12,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "line",
+          "stroke": {
+            "colour": "#F7F4EC",
+            "width": 10
+          }
+        },
+        {
+          "id": "7f26144b-9828-4fcd-99a5-4a7bb1fee08f",
+          "name": "Tilted",
+          "x": 220,
+          "y": 2500,
+          "w": 380,
+          "h": 220,
+          "rotation": -14,
+          "opacity": 0.7,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#7FD1C7",
+          "blendMode": "screen",
+          "cornerRadius": 30
+        },
+        {
+          "id": "119a72d1-74c9-4f6a-8c01-1cdd9474031b",
+          "name": "Dot one",
+          "x": 760,
+          "y": 2480,
+          "w": 160,
+          "h": 160,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "ellipse",
+          "fill": "#FF6B6B"
+        },
+        {
+          "id": "451abd81-f1d6-4ed6-97f5-e837d70820fe",
+          "name": "Dot two",
+          "x": 960,
+          "y": 2480,
+          "w": 160,
+          "h": 160,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#4D96FF",
+          "cornerRadius": 24
+        },
+        {
+          "id": "10a3d6b2-aa05-411a-b271-5945795e8229",
+          "name": "Dots",
+          "x": 760,
+          "y": 2480,
+          "w": 360,
+          "h": 160,
+          "rotation": 12,
+          "opacity": 0.9,
+          "locked": false,
+          "hidden": false,
+          "type": "group",
+          "children": [
+            "119a72d1-74c9-4f6a-8c01-1cdd9474031b",
+            "451abd81-f1d6-4ed6-97f5-e837d70820fe"
+          ]
+        },
+        {
+          "id": "4f426dcb-b394-4b36-bb2d-420f0f88080b",
+          "name": "Hidden",
+          "x": 0,
+          "y": 0,
+          "w": 1320,
+          "h": 2868,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": true,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#FF0000"
+        }
+      ]
+    },
+    {
+      "id": "5affb229-7631-4992-b0ce-583505c6af07",
+      "groupId": "6513270e-269e-4d37-b2a7-4de452e6b438",
+      "name": "Image",
+      "background": {
+        "type": "image",
+        "asset": "5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e",
+        "blur": 14,
+        "darken": 0.3,
+        "position": {
+          "x": 0.35,
+          "y": 0.5
+        },
+        "scale": 1.3,
+        "grain": 0.15
+      },
+      "layers": [
+        {
+          "id": "b774eb52-48db-40af-b215-8370d269a9a5",
+          "name": "Photo contain",
+          "x": 160,
+          "y": 300,
+          "w": 1000,
+          "h": 700,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "image",
+          "asset": "5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e",
+          "fit": "contain"
+        },
+        {
+          "id": "58d5563d-ab2c-431e-a315-128862c33a4f",
+          "name": "Photo cover",
+          "x": 260,
+          "y": 1200,
+          "w": 800,
+          "h": 1300,
+          "rotation": 4,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "shadow": {
+            "colour": "#000000A0",
+            "blur": 50,
+            "offsetX": 0,
+            "offsetY": 24
+          },
+          "type": "image",
+          "asset": "5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e",
+          "fit": "cover"
+        }
+      ],
+      "focalPoint": {
+        "x": 0.5,
+        "y": 0.4
+      }
+    }
+  ],
+  "panoramas": [],
+  "assets": [
+    {
+      "sha256": "5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e",
+      "ext": "png",
+      "kind": "image",
+      "width": 640,
+      "height": 400
+    }
+  ],
+  "settings": {
+    "format": "png",
+    "namingTemplate": "{locale}/{store}/{size}/{index}-{slide}"
+  }
+}
