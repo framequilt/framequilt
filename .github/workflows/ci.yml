@@ -51,6 +51,23 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run --auto-servernum pnpm test:e2e
 
+      - name: Render tests
+        id: render
+        if: runner.os != 'Linux'
+        run: pnpm test:render
+      - name: Render tests (virtual display)
+        id: render-xvfb
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum pnpm test:render
+
+      # Holds the actual and diff images of each golden case that failed.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && (steps.render.outcome == 'failure' || steps.render-xvfb.outcome == 'failure')
+        with:
+          name: render-results-${{ runner.os }}
+          if-no-files-found: ignore
+          path: tests/render/results/
+
       - run: pnpm dist
 
       - name: Check the macOS app is universal
