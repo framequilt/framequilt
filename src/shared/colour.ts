@@ -38,11 +38,12 @@ export const parseColour = (hex: string): ColourResult => {
   return { ok: true, value: { ...rgb, a: withAlpha?.[2] ? Number.parseInt(withAlpha[2], 16) / 255 : 1 } };
 };
 
-const channel = (value: number): number => Math.round(Math.min(255, Math.max(0, value)));
+const finite = (value: number): number => (Number.isFinite(value) ? value : 0);
+const channel = (value: number): number => Math.round(Math.min(255, Math.max(0, finite(value))));
 
 // Alpha keeps three decimals; Number#toString output is fixed by the language spec, so it matches on every platform.
 export const formatCss = ({ r, g, b, a }: Rgba): string => {
   const rgb = `${String(channel(r))}, ${String(channel(g))}, ${String(channel(b))}`;
-  const alpha = Number(Math.min(1, Math.max(0, a)).toFixed(3));
+  const alpha = Number(Math.min(1, Math.max(0, finite(a))).toFixed(3));
   return alpha === 1 ? `rgb(${rgb})` : `rgba(${rgb}, ${String(alpha)})`;
 };

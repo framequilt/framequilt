@@ -74,6 +74,8 @@ describe('formatCss', () => {
     [{ r: 12.6, g: -4, b: 300, a: 0.25 }, 'rgba(13, 0, 255, 0.25)'],
     [{ r: 1, g: 2, b: 3, a: 1.5 }, 'rgb(1, 2, 3)'],
     [{ r: 1, g: 2, b: 3, a: 0.0001 }, 'rgba(1, 2, 3, 0)'],
+    [{ r: Number.NaN, g: Infinity, b: -Infinity, a: 0.5 }, 'rgba(0, 0, 0, 0.5)'],
+    [{ r: 1, g: 2, b: 3, a: Number.NaN }, 'rgba(1, 2, 3, 0)'],
   ])('writes %o as %s', (colour, css) => {
     expect(formatCss(colour)).toBe(css);
   });
