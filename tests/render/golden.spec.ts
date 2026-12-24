@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { encodePng } from '../../src/renderer/engine/png';
@@ -42,6 +42,15 @@ test.describe('golden comparison', () => {
     const { different, diff } = compareRgb({ ...expected, pixels }, expected, deltaEThreshold);
     expect(different).toBe(1);
     expect([...diff.subarray(12, 16)]).toEqual([255, 0, 0, 255]);
+  });
+});
+
+test.describe('golden files', () => {
+  test('every per-platform golden overrides a shared golden', async () => {
+    const files = await readdir(goldensDir);
+    const overrides = files.filter((file) => /\.(darwin|linux|win32)\.png$/.test(file));
+    const orphans = overrides.filter((file) => !files.includes(file.replace(/\.(darwin|linux|win32)\.png$/, '.png')));
+    expect(orphans).toEqual([]);
   });
 });
 

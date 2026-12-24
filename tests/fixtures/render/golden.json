@@ -53,35 +53,6 @@
       },
       "layers": [
         {
-          "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c02",
-          "name": "Title",
-          "x": 120,
-          "y": 320,
-          "w": 1080,
-          "h": 420,
-          "rotation": 0,
-          "opacity": 1,
-          "locked": false,
-          "hidden": false,
-          "type": "text",
-          "content": {
-            "en": "Notes that *find you* when you need them"
-          },
-          "fontId": "inter",
-          "weight": 700,
-          "size": 120,
-          "lineHeight": 1.15,
-          "letterSpacing": 0,
-          "align": "center",
-          "colours": {
-            "base": "#FFFFFF",
-            "highlight": "#FFC857",
-            "accent": "#7FD1C7"
-          },
-          "autoFit": true,
-          "maxLines": 3
-        },
-        {
           "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c03",
           "name": "Card",
           "x": 160,
@@ -278,34 +249,6 @@
           "kind": "rect",
           "fill": "#FBF8F2",
           "cornerRadius": 90
-        },
-        {
-          "id": "b2d4f6a8-1c3e-4a5b-9c7d-0e2f4a6b8c42",
-          "name": "Caption",
-          "x": 120,
-          "y": 420,
-          "w": 1080,
-          "h": 300,
-          "rotation": 0,
-          "opacity": 1,
-          "locked": false,
-          "hidden": false,
-          "type": "text",
-          "content": {
-            "en": "Your trips, in one place"
-          },
-          "fontId": "inter",
-          "weight": 700,
-          "size": 96,
-          "lineHeight": 1.15,
-          "letterSpacing": 0,
-          "align": "center",
-          "colours": {
-            "base": "#1D2B4F",
-            "highlight": "#E4572E",
-            "accent": "#137177"
-          },
-          "autoFit": false
         }
       ]
     }
