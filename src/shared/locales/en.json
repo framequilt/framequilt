@@ -131,6 +131,8 @@
   "strip.slideName": "{{name}}, slide {{number}} of {{total}}",
   "strip.addSlide": "Add slide",
   "slide.defaultName": "Slide {{number}}",
+  "slide.copyName": "{{name}} copy",
+  "slide.copyNameNumbered": "{{name}} copy {{number}}",
   "layer.textName": "Text",
   "layer.textPlaceholder": "Say what your app does best",
   "layer.rectangleName": "Rectangle",

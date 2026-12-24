@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dropSlot, reorderMoves, reorderedSlides } from '../../../src/renderer/slide-order';
+import { copyName, dropSlot, reorderMoves, reorderedSlides } from '../../../src/renderer/slide-order';
 
 describe('dropSlot', () => {
   const boxes = [0, 120, 240].map((x) => ({ x, width: 100 }));
@@ -43,5 +43,21 @@ describe('reorderMoves', () => {
     const moves = reorderMoves(from, to);
     expect(replay(from, moves)).toEqual(to);
     if (from.join() === to.join()) expect(moves).toEqual([]);
+  });
+});
+
+describe('copyName', () => {
+  const format = (name: string, number: number) => (number === 1 ? `${name} copy` : `${name} copy ${String(number)}`);
+  it.each<[string, string[], string]>([
+    ['the first copy', ['Slide 1'], 'Slide 1 copy'],
+    ['a further copy', ['Slide 1', 'Slide 1 copy'], 'Slide 1 copy 2'],
+    ['the lowest free number', ['Slide 1', 'Slide 1 copy', 'Slide 1 copy 2', 'Slide 1 copy 4'], 'Slide 1 copy 3'],
+  ])('names %s', (_case, taken, expected) => {
+    expect(copyName('Slide 1', taken, format, 200)).toBe(expected);
+  });
+
+  it('shortens a long source name so the copy stays within the limit', () => {
+    const long = 'x'.repeat(200);
+    expect(copyName(long, [long], format, 200)).toBe(`${'x'.repeat(195)} copy`);
   });
 });

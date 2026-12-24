@@ -55,7 +55,7 @@ export type EditCommand =
   | { type: 'copyLayersToSlide'; layerIds: Id[]; slideId: Id }
   | { type: 'addSlide'; name: string }
   | { type: 'addSizeGroup'; group: Omit<SizeGroup, 'id'>; slideName: string }
-  | { type: 'duplicateSlide'; slideId: Id }
+  | { type: 'duplicateSlide'; slideId: Id; name: string }
   | { type: 'deleteSlide'; slideId: Id }
   | { type: 'reorderSlide'; slideId: Id; index: number }
   | { type: 'renameSlide'; slideId: Id; name: string }
@@ -415,7 +415,7 @@ const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): 
     case 'duplicateSlide': {
       const source = slideOf(project, command.slideId);
       if (!source) return null;
-      const slide: Slide = { ...source, id: deps.newId(), layers: remapIds(source.layers, deps.newId) };
+      const slide: Slide = { ...source, id: deps.newId(), name: command.name, layers: remapIds(source.layers, deps.newId) };
       return { project: { ...project, slides: insertAt(project.slides, project.slides.indexOf(source) + 1, slide) }, slideId: slide.id, selection: [] };
     }
     case 'deleteSlide': {

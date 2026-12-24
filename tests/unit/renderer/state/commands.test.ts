@@ -476,9 +476,10 @@ describe('slide commands', () => {
 
   it('duplicates a slide with new ids for the slide and every layer, remapping group children', () => {
     const start = stateWith([shape('a'), group('g', ['a'])], []);
-    const after = run(start, { type: 'duplicateSlide', slideId: 'slide-0' });
+    const after = run(start, { type: 'duplicateSlide', slideId: 'slide-0', name: 'Slide 1 copy' });
     const copy = after.project.slides[1];
     expect(after.slideId).toBe(copy?.id);
+    expect(copy?.name).toBe('Slide 1 copy');
     expect(copy?.id).not.toBe('slide-0');
     const [child, copiedGroup] = copy?.layers ?? [];
     expect(copiedGroup).toMatchObject({ type: 'group', children: [child?.id] });

@@ -19,7 +19,7 @@ import type { RenderWarning } from '../engine/render';
 import { announce } from '../announce';
 import { useEditorState, useEditorStore } from '../editor';
 import { runLayerAction } from '../layer-actions';
-import { dropSlot, reorderedSlides, reorderMoves } from '../slide-order';
+import { copyName, dropSlot, reorderedSlides, reorderMoves } from '../slide-order';
 import { alignCommand, distributeCommand, nudgeCommand, selectionBounds, type NudgeDirection } from '../state/selection';
 import { slideCorners } from '../state/tree';
 import { canAct, type LayerAction } from './actions';
@@ -413,7 +413,13 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
 
   const duplicateSlides = (ids: readonly Id[]): void => {
     const gestureId = crypto.randomUUID();
-    for (const id of ids) store.dispatch({ type: 'duplicateSlide', slideId: id, gestureId });
+    const format = (name: string, number: number): string => (number === 1 ? t('slide.copyName', { name }) : t('slide.copyNameNumbered', { name, number }));
+    for (const id of ids) {
+      const all = store.getState().project.slides;
+      const source = all.find((slide) => slide.id === id)?.name ?? '';
+      const name = copyName(source, all.map((slide) => slide.name), format, 200);
+      store.dispatch({ type: 'duplicateSlide', slideId: id, name, gestureId });
+    }
     setPicked([]);
   };
 

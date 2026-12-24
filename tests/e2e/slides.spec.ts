@@ -36,6 +36,7 @@ test('adds, duplicates, renames and deletes slides from the slide menu, each one
   await expect(undo(page)).toHaveAccessibleName('Undo Add slide');
   await slideMenu(page, 0, 'Duplicate slide');
   expect(await slideNames(page)).toHaveLength(3);
+  expect(await slideNames(page)).toEqual(['Slide 1', 'Slide 1 copy', 'Slide 2']);
   await expect(undo(page)).toHaveAccessibleName('Undo Duplicate slide');
   await slideMenu(page, 0, 'Rename slide');
   await page.getByRole('textbox', { name: 'New name for Slide 1' }).fill('Welcome');
@@ -128,6 +129,7 @@ test('picks several slides with Shift and Ctrl or Cmd, then duplicates, moves an
   await pickThree();
   await page.getByRole('menuitem', { name: 'Duplicate 3 slides' }).click();
   expect(await slideNames(page)).toHaveLength(7);
+  expect(await slideNames(page)).toEqual(['Slide 1', 'Slide 1 copy', 'Slide 2', 'Slide 2 copy', 'Slide 3', 'Slide 3 copy', 'Slide 4']);
   await undo(page).click();
   await pickThree();
   await page.getByRole('menuitem', { name: 'Move 3 slides right' }).click();

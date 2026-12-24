@@ -164,7 +164,7 @@ describe('random command sequences', () => {
         { type: 'ungroupLayer', layerId: groupIds.length > 0 ? pick(groupIds) : anyId },
         { type: 'copyLayersToSlide', layerIds: someIds, slideId: pick(slideIds) },
         { type: 'addSlide', name: 'Added' },
-        { type: 'duplicateSlide', slideId: pick(slideIds) },
+        { type: 'duplicateSlide', slideId: pick(slideIds), name: 'Copy' },
         { type: 'deleteSlide', slideId: pick(slideIds) },
         { type: 'reorderSlide', slideId: pick(slideIds), index: Math.floor(random() * slideIds.length) },
         { type: 'renameSlide', slideId: pick(slideIds), name: `Slide ${String(index)}` },

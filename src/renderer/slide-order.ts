@@ -28,3 +28,11 @@ export const reorderMoves = (from: readonly Id[], to: readonly Id[]): { id: Id; 
   });
   return moves;
 };
+
+/** The first name `format` gives for copy 1, 2, 3 and so on of `name` that is not in `taken`, shortening `name` to keep it within `max` characters. */
+export const copyName = (name: string, taken: readonly string[], format: (name: string, number: number) => string, max: number): string => {
+  for (let number = 1; ; number += 1) {
+    const candidate = format(name.slice(0, Math.max(0, max - format('', number).length)), number);
+    if (!taken.includes(candidate)) return candidate;
+  }
+};
