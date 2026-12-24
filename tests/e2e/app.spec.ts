@@ -36,6 +36,11 @@ test('runs the page isolated and sandboxed without Node integration', async () =
   expect(prefs).toEqual({ contextIsolation: true, sandbox: true, nodeIntegration: false });
 });
 
+test('starts without disabling the Chromium sandbox', async () => {
+  launched = await launch();
+  expect(await launched.app.evaluate(({ app: electronApp }) => electronApp.commandLine.hasSwitch('no-sandbox'))).toBe(false);
+});
+
 test('exposes neither require nor process to the page', async () => {
   launched = await launch();
   const globals = await launched.page.evaluate(() => [typeof Reflect.get(window, 'require'), typeof Reflect.get(window, 'process')]);

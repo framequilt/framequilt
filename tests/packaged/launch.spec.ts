@@ -28,11 +28,13 @@ test('the packaged app opens a window with the product name', async () => {
   if (executablePath === undefined) throw new Error(`No build in ${release}; run pnpm pack:dir or pnpm dist first`);
 
   const userData = await realpath(await mkdtemp(join(tmpdir(), 'framequilt-packaged-')));
-  const app = await electron.launch({ executablePath, args: [`--user-data-dir=${userData}`] });
+  // Without chromiumSandbox, Playwright adds --no-sandbox on Linux.
+  const app = await electron.launch({ executablePath, args: [`--user-data-dir=${userData}`], chromiumSandbox: true });
   try {
     const page = await app.firstWindow();
     await expect(page).toHaveTitle('Framequilt');
     await expect(page.getByRole('heading', { name: 'Framequilt' })).toBeVisible();
+    expect(await app.evaluate(({ app: electronApp }) => electronApp.commandLine.hasSwitch('no-sandbox'))).toBe(false);
   } finally {
     await app.close();
     await rm(userData, { recursive: true, force: true });

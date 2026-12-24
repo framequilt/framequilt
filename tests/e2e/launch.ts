@@ -15,7 +15,8 @@ export type Bridge = { framequilt: FramequiltApi };
 export const launch = async (extraArgs: string[] = [], userData?: string): Promise<Launched> => {
   // realpath because the macOS temp dir sits behind the /var -> /private/var symlink.
   const dir = userData ?? (await realpath(await mkdtemp(join(tmpdir(), 'framequilt-e2e-'))));
-  const app = await electron.launch({ args: [root, `--user-data-dir=${dir}`, ...extraArgs] });
+  // Without chromiumSandbox, Playwright adds --no-sandbox on Linux.
+  const app = await electron.launch({ args: [root, `--user-data-dir=${dir}`, ...extraArgs], chromiumSandbox: true });
   const page = await app.firstWindow();
   return { app, page, userData: dir };
 };
