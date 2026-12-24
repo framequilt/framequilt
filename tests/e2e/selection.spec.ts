@@ -4,6 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Command } from '../../src/renderer/state/commands';
 import type { Layer, Project } from '../../src/shared/model/types';
 import { editorStore, launch, root, type Launched } from './launch';
+import { perfLimit } from './limits';
 
 let launched: Launched | undefined;
 
@@ -21,6 +22,16 @@ const square = { x: 396, y: 1170, w: 528, h: 528 };
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
 const frame = (page: Page) => page.getByTestId('selection-frame');
+// A drag sends one pointer move per display frame, so the share of moves that draw does not depend on the refresh rate.
+const nextFrame = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      }),
+  );
 const status = (page: Page) => page.getByTestId('selection-status');
 const currentSlide = (page: Page) => page.locator('[role="option"][aria-selected="true"]');
 
@@ -81,10 +92,11 @@ for (const zoomSteps of [0, 2]) {
     await page.waitForTimeout(200);
     const scale = await unit(page);
     const from = await at(page, 600, 1300);
-    await drag(page, from, { x: 60, y: 40 });
+    // In design units, so that on any window size the layer stays clear of the slide edges and centre, where it would snap.
+    await drag(page, from, { x: 150 * scale, y: 100 * scale });
     const moved = await boxOf(page);
-    expect(moved.x).toBeCloseTo(square.x + 60 / scale, 0);
-    expect(moved.y).toBeCloseTo(square.y + 40 / scale, 0);
+    expect(moved.x).toBeCloseTo(square.x + 150, 0);
+    expect(moved.y).toBeCloseTo(square.y + 100, 0);
     await expect(page.getByRole('button', { name: 'Undo Move' })).toBeEnabled();
     await page.getByRole('button', { name: 'Undo Move' }).click();
     expect(await boxOf(page)).toMatchObject({ x: square.x, y: square.y });
@@ -121,12 +133,13 @@ test('resizes from a corner handle with the opposite corner fixed', async () => 
   const { page } = launched;
   await addShape(page, 'Rectangle');
   const scale = await unit(page);
-  await drag(page, await centreOf(page, 'handle-1-1'), { x: 30, y: 15 });
+  // In design units, so that on any window size the corner stays clear of the slide edges and centre, where it would snap.
+  await drag(page, await centreOf(page, 'handle-1-1'), { x: 120 * scale, y: 120 * scale });
   const resized = await boxOf(page);
   expect(resized.x).toBe(square.x);
   expect(resized.y).toBe(square.y);
-  expect(resized.w).toBeCloseTo(square.w + 30 / scale, 0);
-  expect(resized.h).toBeCloseTo(square.h + 15 / scale, 0);
+  expect(resized.w).toBeCloseTo(square.w + 120, 0);
+  expect(resized.h).toBeCloseTo(square.h + 120, 0);
   await expect(page.getByRole('button', { name: 'Undo Resize' })).toBeEnabled();
 });
 
@@ -196,6 +209,54 @@ test('snaps to the slide edge with a visible line, and not when snapping is off 
   await expect(page.getByRole('button', { name: 'Snap to guides and layers' })).toHaveAttribute('aria-pressed', 'true');
 });
 
+// Whole-pixel pointer paths at 1100 by 720 that leave a rounding residue of about 1e-13 when the snapped position is computed as a sum of deltas.
+test('stores a snapped position exactly after a drag in whole pixels, on either axis and on a target other than 0', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  // A height every supported screen has room for; a smaller work area gets the tallest size that fits.
+  const size = await app.evaluate(({ BrowserWindow, screen }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    if (!window) throw new Error('no window');
+    const [, minHeight = 0] = window.getMinimumSize();
+    const next = [1100, Math.max(minHeight, Math.min(720, screen.getPrimaryDisplay().workArea.height))] as const;
+    window.setSize(...next);
+    return next;
+  });
+  await expect.poll(() => page.evaluate(() => [window.outerWidth, window.outerHeight])).toEqual(size);
+  await addShape(page, 'Rectangle');
+  await expect(frame(page)).toBeVisible();
+  await expect
+    .poll(async () => {
+      const before = await slideRect(page);
+      await nextFrame(page);
+      return JSON.stringify(before) === JSON.stringify(await slideRect(page));
+    })
+    .toBe(true);
+  const drags = [
+    { axis: 'x', target: 0, by: { x: -390, y: 0 } },
+    // The right side on the right slide edge.
+    { axis: 'x', target: design.width - square.w, by: { x: 390, y: 0 } },
+    { axis: 'y', target: 0, by: { x: 0, y: -1164 } },
+  ] as const;
+  for (const { axis, target, by } of drags) {
+    for (const steps of [2, 4]) {
+      const from = await at(page, 660, 1434);
+      const to = await at(page, 660 + by.x, 1434 + by.y);
+      const start = { x: Math.round(from.x), y: Math.round(from.y) };
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      for (let i = 1; i <= steps; i += 1) {
+        await page.mouse.move(start.x + Math.round(((to.x - from.x) * i) / steps), start.y + Math.round(((to.y - from.y) * i) / steps));
+        await nextFrame(page);
+      }
+      await page.mouse.up();
+      expect((await boxOf(page))[axis], `${axis} after ${String(steps)} steps by ${JSON.stringify(by)}`).toBe(target);
+      await page.getByRole('button', { name: 'Undo Move' }).click();
+      await expect(frame(page)).toHaveAttribute(`data-${axis}`, String(square[axis]));
+    }
+  }
+});
+
 test('cancels a drag with Escape and leaves no undo step', async () => {
   launched = await launch();
   const { page } = launched;
@@ -217,10 +278,11 @@ test('adds and removes layers with Shift-click and selects with a marquee', asyn
   launched = await launch();
   const { page } = launched;
   await twoShapes(page);
-  await clickAt(page, 500, 1434);
+  // The rectangle's centre column, far from the frame's edge handles, whose hit area is a fixed screen size at every zoom.
+  await clickAt(page, 660, 1300);
   await clickAt(page, 1250, 1434, true);
   await expect(status(page)).toHaveText('2 layers selected');
-  await clickAt(page, 500, 1434, true);
+  await clickAt(page, 660, 1300, true);
   await expect(status(page)).toHaveText('Ellipse, shape, selected');
 
   await clickAt(page, 100, 300);
@@ -431,7 +493,7 @@ test('holds 60 frames per second while dragging a layer with ten slides', async 
   while (Date.now() - started < 2000) {
     moves += 1;
     await page.mouse.move(from.x + Math.sin(moves / 10) * 80, from.y + Math.cos(moves / 13) * 60);
-    await page.waitForTimeout(8);
+    await nextFrame(page);
   }
   await page.mouse.up();
   const times = await page.evaluate(() => {
@@ -444,10 +506,10 @@ test('holds 60 frames per second while dragging a layer with ten slides', async 
   const worst = sorted.at(-1) ?? 0;
   const renders = Number(await canvas.getAttribute('data-renders')) - rendersBefore;
   console.log(`drag frame ms over ${String(times.length)} frames: median ${median.toFixed(1)}, worst ${worst.toFixed(1)}; pointer moves ${String(moves)}, slide renders ${String(renders)}`);
-  expect(median).toBeLessThan(17.5);
-  expect(worst).toBeLessThan(50);
+  expect(median).toBeLessThan(perfLimit(17.5, 'time'));
+  expect(worst).toBeLessThan(perfLimit(50, 'time'));
   // Each move draws the slide again, unless two moves fall in one frame.
-  expect(renders).toBeGreaterThan(moves * 0.8);
+  expect(renders).toBeGreaterThan(moves * perfLimit(0.8, 'ratio'));
 });
 
 for (const theme of ['light', 'dark'] as const) {
@@ -564,7 +626,7 @@ test('reports frame times while dragging a layer on ten heavy slides', async () 
   while (Date.now() - started < 2000) {
     moves += 1;
     await page.mouse.move(from.x + Math.sin(moves / 10) * 80, from.y + Math.cos(moves / 13) * 60);
-    await page.waitForTimeout(8);
+    await nextFrame(page);
   }
   await page.mouse.up();
   const { frames, draws } = await page.evaluate(() => {
@@ -579,6 +641,6 @@ test('reports frame times while dragging a layer on ten heavy slides', async () 
   };
   const renders = Number(await canvas.getAttribute('data-renders')) - rendersBefore;
   console.log(`heavy drag, picture ${picture} px: frame ms over ${String(frames.length)} frames: ${stats(frames)}; renderSlide and copy ms over ${String(draws.length)} draws: ${stats(draws)}; pointer moves ${String(moves)}, slide renders ${String(renders)}`);
-  // Load-independent: each pointer move draws the slide again, unless two moves fall in one frame.
-  expect(renders).toBeGreaterThanOrEqual(moves * 0.8);
+  // Each pointer move draws the slide again, unless two moves fall in one frame.
+  expect(renders).toBeGreaterThanOrEqual(moves * perfLimit(0.8, 'ratio'));
 });

@@ -93,7 +93,8 @@ test('leaves the clipboard and bare keys to a text field', async () => {
   // Copying the field's own text first keeps the paste independent of what the clipboard held before.
   await name.selectText();
   await page.keyboard.press(`${mod}+c`);
-  await page.keyboard.press('End');
+  // ArrowRight collapses the selection to its end on every platform; End on macOS scrolls a scrollable panel instead.
+  await page.keyboard.press('ArrowRight');
   await page.keyboard.press(`${mod}+v`);
   await page.keyboard.press(`${mod}+d`);
   for (const key of ['[', ']', '?', 'ArrowLeft', 'Delete', 'Backspace']) await page.keyboard.press(key);

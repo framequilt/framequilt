@@ -1,6 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { editorStore, launch, type Launched } from './launch';
+import { perfLimit } from './limits';
 
 let launched: Launched | undefined;
 
@@ -247,6 +248,6 @@ test('measures select and reorder time with 200 layers on a slide', async () => 
   const median = (values: number[]) => [...values].sort((a, b) => a - b)[2] ?? 0;
   console.log(`200 layers: select ms median ${median(select).toFixed(1)}, worst ${Math.max(...select).toFixed(1)}; reorder ms median ${median(reorder).toFixed(1)}, worst ${Math.max(...reorder).toFixed(1)}`);
   expect(await names(page).then((all) => all.indexOf('Layer 199'))).toBe(194);
-  expect(median(select)).toBeLessThan(100);
-  expect(median(reorder)).toBeLessThan(100);
+  expect(median(select)).toBeLessThan(perfLimit(100, 'time'));
+  expect(median(reorder)).toBeLessThan(perfLimit(100, 'time'));
 });

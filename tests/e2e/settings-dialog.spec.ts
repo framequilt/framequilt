@@ -110,11 +110,21 @@ test('ignores the editor shortcuts while Settings is open', async () => {
   await page.keyboard.press(`${mod}+z`);
   await page.keyboard.press('Delete');
   await page.keyboard.press(`${mod}+a`);
+  // The reply to an invoke can overtake a message main sent earlier, so the page itself reports the menu message. Its listeners
+  // run in the order they were added, so once this one has run, the editor's own listener has handled the message.
+  // Wrapped in an object because evaluateHandle would wait for a promise it is given.
+  const delivered = await page.evaluateHandle(() => ({
+    done: new Promise<void>((resolve) => {
+      const stop = (window as unknown as Bridge).framequilt.onMenuAction(() => {
+        stop();
+        resolve();
+      });
+    }),
+  }));
   await app.evaluate(({ Menu }) => {
     Menu.getApplicationMenu()?.getMenuItemById('edit.undo')?.click();
   });
-  // Main answers this call after the menu message it already sent, so the page has handled that message before Escape closes the dialog.
-  await page.evaluate(() => (window as unknown as Bridge).framequilt.getVersion());
+  await delivered.evaluate((handle) => handle.done);
   await page.keyboard.press('Escape');
   await expect(settingsDialog(page)).toBeHidden();
   await expect(page.getByRole('button', { name: 'Undo Add layer' })).toBeEnabled();
