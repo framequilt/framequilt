@@ -1,0 +1,591 @@
+import { mkdir, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import type { Command } from '../../src/renderer/state/commands';
+import type { EditorStore } from '../../src/renderer/state/store';
+import type { Layer, Project } from '../../src/shared/model/types';
+import { launch, root, type Launched } from './launch';
+
+let launched: Launched | undefined;
+
+test.afterEach(async () => {
+  if (!launched) return;
+  await launched.app.close();
+  await rm(launched.userData, { recursive: true, force: true });
+  launched = undefined;
+});
+
+// The blank project's phone slide, in design units.
+const design = { width: 1320, height: 2868 };
+// A new rectangle or ellipse is a centred square of 0.4 times the shorter side.
+const square = { x: 396, y: 1170, w: 528, h: 528 };
+
+const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+const frame = (page: Page) => page.getByTestId('selection-frame');
+const status = (page: Page) => page.getByTestId('selection-status');
+const currentSlide = (page: Page) => page.locator('[role="option"][aria-selected="true"]');
+
+const slideRect = async (page: Page) => {
+  const box = await currentSlide(page).locator('.slide-frame').boundingBox();
+  if (!box) throw new Error('no slide frame');
+  return box;
+};
+
+/** Viewport CSS px of a design point on the current slide. */
+const at = async (page: Page, x: number, y: number) => {
+  const box = await slideRect(page);
+  return { x: box.x + (x * box.width) / design.width, y: box.y + (y * box.height) / design.height };
+};
+
+/** CSS px per design unit at the current zoom. */
+const unit = async (page: Page) => (await slideRect(page)).width / design.width;
+
+const boxOf = async (page: Page) => {
+  const node = frame(page);
+  const read = async (name: string) => Number(await node.getAttribute(`data-${name}`));
+  return { x: await read('x'), y: await read('y'), w: await read('w'), h: await read('h'), rotation: await read('rotation') };
+};
+
+const addShape = async (page: Page, name: 'Rectangle' | 'Ellipse') => {
+  await page.getByRole('tab', { name: 'Elements' }).click();
+  await page.getByRole('button', { name }).click();
+};
+
+const drag = async (page: Page, from: { x: number; y: number }, by: { x: number; y: number }, steps = 8) => {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + by.x, from.y + by.y, { steps });
+  await page.mouse.up();
+};
+
+test('selects a layer by click and clears the selection on empty slide area', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShape(page, 'Rectangle');
+  const empty = await at(page, 100, 100);
+  await page.mouse.click(empty.x, empty.y);
+  await expect(frame(page)).toHaveCount(0);
+  await expect(status(page)).toHaveText('Selection cleared');
+  const middle = await at(page, 660, 1434);
+  await page.mouse.click(middle.x, middle.y);
+  await expect(frame(page)).toBeVisible();
+  await expect(status(page)).toHaveText('Rectangle, shape, selected');
+  expect(await boxOf(page)).toEqual({ ...square, rotation: 0 });
+});
+
+for (const zoomSteps of [0, 2]) {
+  test(`moves a layer by the dragged design units in one undo step (zoom steps: ${String(zoomSteps)})`, async () => {
+    launched = await launch();
+    const { page } = launched;
+    await addShape(page, 'Rectangle');
+    for (let i = 0; i < zoomSteps; i += 1) await page.getByRole('button', { name: 'Zoom in' }).click();
+    await page.waitForTimeout(200);
+    const scale = await unit(page);
+    const from = await at(page, 600, 1300);
+    await drag(page, from, { x: 60, y: 40 });
+    const moved = await boxOf(page);
+    expect(moved.x).toBeCloseTo(square.x + 60 / scale, 0);
+    expect(moved.y).toBeCloseTo(square.y + 40 / scale, 0);
+    await expect(page.getByRole('button', { name: 'Undo Move' })).toBeEnabled();
+    await page.getByRole('button', { name: 'Undo Move' }).click();
+    expect(await boxOf(page)).toMatchObject({ x: square.x, y: square.y });
+    await expect(page.getByRole('button', { name: 'Undo Add layer' })).toBeEnabled();
+  });
+}
+
+const centreOf = async (page: Page, testId: string) => {
+  const box = await page.getByTestId(testId).boundingBox();
+  if (!box) throw new Error(`no ${testId}`);
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+};
+
+// A rectangle and an ellipse side by side: the ellipse is dragged 600 design units to the right, clear of every snap target.
+const twoShapes = async (page: Page) => {
+  await addShape(page, 'Rectangle');
+  await addShape(page, 'Ellipse');
+  const scale = await unit(page);
+  await drag(page, await at(page, 660, 1434), { x: 600 * scale, y: 0 });
+  const empty = await at(page, 100, 300);
+  await page.mouse.click(empty.x, empty.y);
+  await expect(status(page)).toHaveText('Selection cleared');
+};
+
+const clickAt = async (page: Page, x: number, y: number, shift = false) => {
+  const point = await at(page, x, y);
+  if (shift) await page.keyboard.down('Shift');
+  await page.mouse.click(point.x, point.y);
+  if (shift) await page.keyboard.up('Shift');
+};
+
+test('resizes from a corner handle with the opposite corner fixed', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShape(page, 'Rectangle');
+  const scale = await unit(page);
+  await drag(page, await centreOf(page, 'handle-1-1'), { x: 30, y: 15 });
+  const resized = await boxOf(page);
+  expect(resized.x).toBe(square.x);
+  expect(resized.y).toBe(square.y);
+  expect(resized.w).toBeCloseTo(square.w + 30 / scale, 0);
+  expect(resized.h).toBeCloseTo(square.h + 15 / scale, 0);
+  await expect(page.getByRole('button', { name: 'Undo Resize' })).toBeEnabled();
+});
+
+test('rotates with the rotate handle, snapping to 15 degree steps with Shift', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShape(page, 'Rectangle');
+  const knob = await centreOf(page, 'rotate-handle');
+  const centre = await at(page, 660, 1434);
+  await page.keyboard.down('Shift');
+  await page.mouse.move(knob.x, knob.y);
+  await page.mouse.down();
+  await page.mouse.move(centre.x + 60, centre.y + 4, { steps: 10 });
+  await expect(page.locator('.angle-readout')).toHaveText('90°');
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  expect(await boxOf(page)).toEqual({ ...square, rotation: 90 });
+  await expect(page.locator('.angle-readout')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Undo Rotate' })).toBeEnabled();
+});
+
+test('moves a duplicate with Alt and leaves the original', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShape(page, 'Rectangle');
+  const scale = await unit(page);
+  await page.keyboard.down('Alt');
+  await drag(page, await at(page, 660, 1434), { x: 100 * scale, y: 0 });
+  await page.keyboard.up('Alt');
+  expect((await boxOf(page)).x).toBeCloseTo(square.x + 100, 0);
+  await expect(page.getByRole('button', { name: 'Undo Duplicate' })).toBeEnabled();
+  await page.keyboard.press(`${mod}+a`);
+  await expect(status(page)).toHaveText('2 layers selected');
+});
+
+test('snaps to the slide edge with a visible line, and not when snapping is off or Ctrl or Cmd is held', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  await addShape(page, 'Rectangle');
+  const scale = await unit(page);
+  const from = await at(page, 660, 1434);
+  // 392 units left puts the left edge 4 units from the slide edge, inside the 6 unit threshold.
+  const by = { x: -392 * scale, y: 0 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + by.x, from.y, { steps: 10 });
+  // A snap line along one axis has no width or no height, so its presence is what can be checked.
+  await expect(page.getByTestId('snap-line')).not.toHaveCount(0);
+  await page.mouse.up();
+  await expect(page.getByTestId('snap-line')).toHaveCount(0);
+  expect((await boxOf(page)).x).toBe(0);
+
+  await page.getByRole('button', { name: /^Undo/ }).click();
+  await page.keyboard.down(mod);
+  await drag(page, from, by, 10);
+  await page.keyboard.up(mod);
+  expect((await boxOf(page)).x).toBeCloseTo(4, 0);
+
+  await page.getByRole('button', { name: /^Undo/ }).click();
+  await app.evaluate(({ Menu }) => {
+    Menu.getApplicationMenu()?.getMenuItemById('view.toggleSnap')?.click();
+  });
+  await expect(page.getByRole('button', { name: 'Snap to guides and layers' })).toHaveAttribute('aria-pressed', 'false');
+  await drag(page, from, by, 10);
+  expect((await boxOf(page)).x).toBeCloseTo(4, 0);
+  await page.getByRole('button', { name: 'Snap to guides and layers' }).click();
+  await expect(page.getByRole('button', { name: 'Snap to guides and layers' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('cancels a drag with Escape and leaves no undo step', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShape(page, 'Rectangle');
+  const from = await at(page, 660, 1434);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 80, from.y + 50, { steps: 5 });
+  expect((await boxOf(page)).x).not.toBe(square.x);
+  await page.keyboard.press('Escape');
+  await page.mouse.move(from.x + 120, from.y + 50, { steps: 3 });
+  await page.mouse.up();
+  expect(await boxOf(page)).toEqual({ ...square, rotation: 0 });
+  await expect(page.getByRole('button', { name: 'Undo Add layer' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /^Redo/ })).toBeDisabled();
+});
+
+test('adds and removes layers with Shift-click and selects with a marquee', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await twoShapes(page);
+  await clickAt(page, 500, 1434);
+  await clickAt(page, 1250, 1434, true);
+  await expect(status(page)).toHaveText('2 layers selected');
+  await clickAt(page, 500, 1434, true);
+  await expect(status(page)).toHaveText('Ellipse, shape, selected');
+
+  await clickAt(page, 100, 300);
+  const from = await at(page, 50, 300);
+  const to = await at(page, 1300, 1300);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 6 });
+  await expect(page.getByTestId('marquee')).toBeVisible();
+  await page.mouse.up();
+  await expect(page.getByTestId('marquee')).toHaveCount(0);
+  await expect(status(page)).toHaveText('2 layers selected');
+});
+
+test('aligns two layers in one undo step and a single layer to the slide', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await twoShapes(page);
+  await page.keyboard.press(`${mod}+a`);
+  await expect(status(page)).toHaveText('2 layers selected');
+  const toolbar = page.getByRole('toolbar', { name: 'Align and distribute' });
+  await expect(toolbar.getByRole('button', { name: 'Distribute horizontally' })).toBeDisabled();
+  await toolbar.getByRole('button', { name: 'Align left edges' }).click();
+  await expect(page.getByRole('button', { name: 'Undo Align left' })).toBeEnabled();
+  await clickAt(page, 660, 1434);
+  await expect(status(page)).toHaveText('Ellipse, shape, selected');
+  expect((await boxOf(page)).x).toBe(square.x);
+  await toolbar.getByRole('button', { name: 'Align to slide right' }).click();
+  expect((await boxOf(page)).x).toBe(design.width - square.w);
+});
+
+test('nudges by 1 and 10 design units and folds a quick run into one undo step', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShape(page, 'Rectangle');
+  await clickAt(page, 660, 1434);
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Shift+ArrowDown');
+  expect(await boxOf(page)).toMatchObject({ x: square.x + 3, y: square.y + 10 });
+  await page.getByRole('button', { name: 'Undo Move' }).click();
+  expect(await boxOf(page)).toMatchObject({ x: square.x, y: square.y });
+  await expect(page.getByRole('button', { name: 'Undo Add layer' })).toBeEnabled();
+});
+
+test('opens the context menu by keyboard, moves through it, and returns focus to the canvas', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShape(page, 'Rectangle');
+  await clickAt(page, 660, 1434);
+  await page.keyboard.press('Shift+F10');
+  const menu = page.getByRole('menu', { name: 'Layer actions' });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Duplicate' })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(menu.getByRole('menuitem', { name: 'Delete' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(currentSlide(page)).toBeFocused();
+  await expect(frame(page)).toBeVisible();
+
+  await page.keyboard.press('ContextMenu');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(menu).toHaveCount(0);
+  await expect(frame(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Undo Delete' })).toBeEnabled();
+
+  const empty = await at(page, 100, 300);
+  await page.mouse.click(empty.x, empty.y, { button: 'right' });
+  const slideMenu = page.getByRole('menu', { name: 'Slide actions' });
+  await expect(slideMenu.getByRole('menuitem', { name: 'Paste' })).toHaveAttribute('aria-disabled', 'true');
+  await expect(slideMenu.getByRole('menuitem', { name: 'Select all' })).toBeFocused();
+  await page.keyboard.press('Escape');
+});
+
+test('walks the layers with Tab, then leaves the canvas', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await twoShapes(page);
+  await expect(currentSlide(page)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(status(page)).toHaveText('Rectangle, shape, selected');
+  await page.keyboard.press('Tab');
+  await expect(status(page)).toHaveText('Ellipse, shape, selected');
+  await page.keyboard.press('Shift+Tab');
+  await expect(status(page)).toHaveText('Rectangle, shape, selected');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(status(page)).toHaveText('Selection cleared');
+  await expect(page.getByRole('button', { name: 'Add slide', exact: true })).toBeFocused();
+});
+
+test('deletes with Delete, reorders with brackets, clears with Escape, and ignores bare keys in a text field', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await twoShapes(page);
+  await clickAt(page, 500, 1434);
+  await page.keyboard.press(']');
+  await expect(page.getByRole('button', { name: 'Undo Reorder' })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(status(page)).toHaveText('Selection cleared');
+  await clickAt(page, 500, 1434);
+  const name = page.getByRole('textbox', { name: 'Project name' });
+  await name.focus();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Escape');
+  await expect(frame(page)).toBeVisible();
+  await clickAt(page, 500, 1434);
+  await page.keyboard.press('Delete');
+  await expect(frame(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Undo Delete' })).toBeEnabled();
+  await clickAt(page, 1250, 1434);
+  await page.keyboard.press('Backspace');
+  await expect(frame(page)).toHaveCount(0);
+});
+
+test('selects all layers from the Edit menu, or all text when a text field has focus', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  await twoShapes(page);
+  const selectAll = () =>
+    app.evaluate(({ Menu }) => {
+      Menu.getApplicationMenu()?.getMenuItemById('edit.selectAll')?.click();
+    });
+  await selectAll();
+  await expect(status(page)).toHaveText('2 layers selected');
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? '')).toBe('');
+  await clickAt(page, 100, 300);
+  await expect(status(page)).toHaveText('Selection cleared');
+  const name = page.getByRole('textbox', { name: 'Project name' });
+  await name.focus();
+  await page.keyboard.press('End');
+  await selectAll();
+  await expect.poll(() => name.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd, input.value.length])).toEqual([0, 16, 16]);
+  // The field's text is selected, the page's own text is not.
+  expect(await page.evaluate(() => window.getSelection()?.containsNode(document.querySelector('h1') ?? document.body, true))).toBe(false);
+  await expect(status(page)).toHaveText('Selection cleared');
+});
+
+test('enters a group with a double-click and selects the child', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await twoShapes(page);
+  await page.keyboard.press(`${mod}+a`);
+  await page.keyboard.press('Shift+F10');
+  await page.getByRole('menuitem', { name: 'Group', exact: true }).click();
+  await expect(status(page)).toHaveText('Group, group, selected');
+  await clickAt(page, 100, 300);
+  await clickAt(page, 500, 1434);
+  await expect(status(page)).toHaveText('Group, group, selected');
+  const point = await at(page, 500, 1434);
+  await page.mouse.dblclick(point.x, point.y);
+  await expect(status(page)).toHaveText('Rectangle, shape, selected');
+  await clickAt(page, 1250, 1434);
+  await expect(status(page)).toHaveText('Ellipse, shape, selected');
+});
+
+test('keeps the selection across sections, the inspector and zoom, and clears it on a slide switch', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShape(page, 'Rectangle');
+  await page.getByRole('tab', { name: 'Text' }).click();
+  await page.getByRole('button', { name: 'Hide inspector' }).click();
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(frame(page)).toBeVisible();
+  expect(await boxOf(page)).toEqual({ ...square, rotation: 0 });
+  await page.getByRole('button', { name: 'Add slide', exact: true }).click();
+  await expect(frame(page)).toHaveCount(0);
+  await page.keyboard.press(`${mod}+a`);
+  await expect(frame(page)).toHaveCount(0);
+  await currentSlide(page).focus();
+  await page.keyboard.press('Home');
+  await expect(page.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press(`${mod}+a`);
+  await expect(frame(page)).toBeVisible();
+  await page.keyboard.press('End');
+  await expect(page.getByRole('option').last()).toHaveAttribute('aria-selected', 'true');
+  await expect(frame(page)).toHaveCount(0);
+});
+
+test('holds 60 frames per second while dragging a layer with ten slides', async () => {
+  launched = await launch();
+  const { page } = launched;
+  const addSlide = page.getByRole('button', { name: 'Add slide', exact: true });
+  for (let i = 0; i < 9; i += 1) await addSlide.click();
+  await expect(page.getByRole('option')).toHaveCount(10);
+  await addShape(page, 'Rectangle');
+  await page.waitForTimeout(300);
+  const canvas = currentSlide(page).locator('canvas');
+  const rendersBefore = Number(await canvas.getAttribute('data-renders'));
+  await page.evaluate(() => {
+    const record = window as unknown as { frameTimes: number[]; recording: boolean };
+    record.frameTimes = [];
+    record.recording = true;
+    const loop = (time: number): void => {
+      record.frameTimes.push(time);
+      if (record.recording) requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  });
+  const from = await at(page, 660, 1434);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  const started = Date.now();
+  let moves = 0;
+  while (Date.now() - started < 2000) {
+    moves += 1;
+    await page.mouse.move(from.x + Math.sin(moves / 10) * 80, from.y + Math.cos(moves / 13) * 60);
+    await page.waitForTimeout(8);
+  }
+  await page.mouse.up();
+  const times = await page.evaluate(() => {
+    const record = window as unknown as { frameTimes: number[]; recording: boolean };
+    record.recording = false;
+    return record.frameTimes.slice(1).map((time, index) => time - (record.frameTimes[index] ?? time));
+  });
+  const sorted = [...times].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)] ?? 0;
+  const worst = sorted.at(-1) ?? 0;
+  const renders = Number(await canvas.getAttribute('data-renders')) - rendersBefore;
+  console.log(`drag frame ms over ${String(times.length)} frames: median ${median.toFixed(1)}, worst ${worst.toFixed(1)}; pointer moves ${String(moves)}, slide renders ${String(renders)}`);
+  expect(median).toBeLessThan(17.5);
+  expect(worst).toBeLessThan(50);
+  // Each move draws the slide again, unless two moves fall in one frame.
+  expect(renders).toBeGreaterThan(moves * 0.8);
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`draws the selection instruments in ${theme}`, async () => {
+    launched = await launch();
+    const { app, page } = launched;
+    await app.evaluate(({ nativeTheme }, source) => {
+      nativeTheme.themeSource = source;
+    }, theme);
+    await page.emulateMedia({ colorScheme: theme });
+    const shots = join(root, 'test-results/selection-shots');
+    await mkdir(shots, { recursive: true });
+    await twoShapes(page);
+
+    await clickAt(page, 500, 1434);
+    const knob = await centreOf(page, 'rotate-handle');
+    await page.keyboard.down('Shift');
+    await drag(page, knob, { x: 60, y: 10 }, 6);
+    await page.keyboard.up('Shift');
+    await expect(page.getByTestId('handle-1-1')).toBeVisible();
+    await page.screenshot({ path: join(shots, `frame-${theme}.png`) });
+    await page.getByRole('button', { name: 'Undo Rotate' }).click();
+
+    await clickAt(page, 1250, 1434);
+    const from = await at(page, 1250, 1434);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x - 20, from.y + 12, { steps: 4 });
+    await page.mouse.move(from.x, from.y + 1, { steps: 4 });
+    await expect(page.getByTestId('snap-line')).not.toHaveCount(0);
+    await page.screenshot({ path: join(shots, `snap-${theme}.png`) });
+    await page.mouse.up();
+
+    await page.keyboard.press(`${mod}+a`);
+    await expect(page.getByRole('toolbar', { name: 'Align and distribute' })).toBeVisible();
+    await page.screenshot({ path: join(shots, `toolbar-${theme}.png`) });
+
+    await page.keyboard.press('Shift+F10');
+    await expect(page.getByRole('menu', { name: 'Layer actions' })).toBeVisible();
+    await page.screenshot({ path: join(shots, `menu-${theme}.png`) });
+  });
+}
+
+const fixtureLayer = async (fixture: string, slide: string, layer: string): Promise<Layer> => {
+  const project = JSON.parse(await readFile(join(root, 'tests/fixtures/render', `${fixture}.json`), 'utf8')) as Project;
+  const found = project.slides.find((candidate) => candidate.name === slide)?.layers.find((candidate) => candidate.name === layer);
+  if (!found) throw new Error(`no ${layer} in ${fixture}.json`);
+  return found;
+};
+
+test('reports frame times while dragging a layer on ten heavy slides', async () => {
+  launched = await launch();
+  const { page } = launched;
+  const device = await fixtureLayer('golden', 'Tilted', 'Phone');
+  const headline = await fixtureLayer('text', 'Headline', 'Headline');
+  // No command adds an image asset yet and the preview draws no images, so the device has no screenshot and grain sits on a solid background.
+  const base = { rotation: 0, opacity: 1, locked: false, hidden: false, type: 'shape' } as const;
+  const layers: Layer[] = [
+    { ...device, screenshotAsset: null } as Layer,
+    { ...headline, shadow: { colour: '#0000006B', blur: 30, offsetX: 0, offsetY: 16 } },
+    { ...base, id: headline.id, name: 'Card', kind: 'rect', x: 140, y: 2300, w: 1040, h: 360, fill: '#FFFFFFCC', cornerRadius: 48 },
+    { ...base, id: headline.id, name: 'Dot', kind: 'ellipse', x: 980, y: 160, w: 220, h: 220, fill: '#E8590C' },
+  ];
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await page.evaluate((added) => {
+    // Test-only: the editor store is the value React holds for the provider above the app.
+    const node = document.getElementById('root')?.firstElementChild as (Element & Record<string, unknown>) | null;
+    const key = Object.keys(node ?? {}).find((name) => name.startsWith('__reactFiber$')) ?? '';
+    type Fiber = { memoizedProps?: { store?: EditorStore }; return: Fiber | null };
+    let fiber = (node?.[key] ?? null) as Fiber | null;
+    while (fiber && !fiber.memoizedProps?.store) fiber = fiber.return;
+    const store = fiber?.memoizedProps?.store;
+    if (!store) throw new Error('no store');
+    for (let i = 0; i < 9; i += 1) store.dispatch({ type: 'addSlide', name: `Slide ${String(i + 2)}` });
+    for (const slide of store.getState().project.slides) {
+      store.dispatch({ type: 'setCurrentSlide', slideId: slide.id });
+      store.dispatch({ type: 'setSlideBackground', slideId: slide.id, background: { type: 'solid', colour: '#E9EEF3', grain: 0.12 } });
+      for (const layer of added) store.dispatch({ type: 'addLayer', layer } as Command);
+    }
+    const middle = store.getState().project.slides[4];
+    if (middle) store.dispatch({ type: 'setCurrentSlide', slideId: middle.id });
+  }, layers);
+  await expect(page.getByRole('option')).toHaveCount(10);
+  await expect.poll(async () => currentSlide(page).locator('canvas').getAttribute('data-renders')).not.toBeNull();
+  await page.waitForTimeout(500);
+  const canvas = currentSlide(page).locator('canvas');
+  const picture = await canvas.evaluate((node: HTMLCanvasElement) => `${String(node.width)} x ${String(node.height)}`);
+  const rendersBefore = Number(await canvas.getAttribute('data-renders'));
+
+  // Frame intervals, and for each preview frame the time from the frame callback to the copy onto the visible canvas.
+  await page.evaluate(() => {
+    const record = window as unknown as { frameTimes: number[]; drawTimes: number[]; recording: boolean };
+    record.frameTimes = [];
+    record.drawTimes = [];
+    record.recording = true;
+    let frameStart = 0;
+    const request = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) =>
+      request((time) => {
+        frameStart = performance.now();
+        callback(time);
+      });
+    const put = Reflect.get(CanvasRenderingContext2D.prototype, 'putImageData');
+    CanvasRenderingContext2D.prototype.putImageData = function (this: CanvasRenderingContext2D, ...args: Parameters<typeof put>) {
+      put.apply(this, args);
+      if (record.recording) record.drawTimes.push(performance.now() - frameStart);
+    } as typeof put;
+    const loop = (time: number): void => {
+      record.frameTimes.push(time);
+      if (record.recording) request(loop);
+    };
+    request(loop);
+  });
+  // The text layer sits near the top of the slide, clear of the device.
+  const from = await at(page, 300, 400);
+  await page.mouse.click(from.x, from.y);
+  await expect(status(page)).toHaveText('Headline, text, selected');
+  await page.mouse.down();
+  const started = Date.now();
+  let moves = 0;
+  while (Date.now() - started < 2000) {
+    moves += 1;
+    await page.mouse.move(from.x + Math.sin(moves / 10) * 80, from.y + Math.cos(moves / 13) * 60);
+    await page.waitForTimeout(8);
+  }
+  await page.mouse.up();
+  const { frames, draws } = await page.evaluate(() => {
+    const record = window as unknown as { frameTimes: number[]; drawTimes: number[]; recording: boolean };
+    record.recording = false;
+    return { frames: record.frameTimes.slice(1).map((time, index) => time - (record.frameTimes[index] ?? time)), draws: record.drawTimes };
+  });
+  const stats = (values: number[]) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const pick = (share: number) => (sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? 0).toFixed(1);
+    return `median ${pick(0.5)}, 95th percentile ${pick(0.95)}, worst ${(sorted.at(-1) ?? 0).toFixed(1)}`;
+  };
+  const renders = Number(await canvas.getAttribute('data-renders')) - rendersBefore;
+  console.log(`heavy drag, picture ${picture} px: frame ms over ${String(frames.length)} frames: ${stats(frames)}; renderSlide and copy ms over ${String(draws.length)} draws: ${stats(draws)}; pointer moves ${String(moves)}, slide renders ${String(renders)}`);
+  expect(renders).toBeGreaterThan(0);
+});

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyCommand } from '../../../../src/renderer/state/commands';
 import type { EditorState } from '../../../../src/renderer/state/editor';
 import { alignCommand, distributeCommand, nudgeCommand, selectionBounds } from '../../../../src/renderer/state/selection';
+import catalog from '../../../../src/shared/locales/en.json';
 import { deps, group, layer, run, shape, stateWith } from './fixtures';
 
 const selected = (state: EditorState, layerIds: string[]): EditorState => applyCommand(state, { type: 'select', layerIds }, deps());
@@ -51,6 +52,30 @@ describe('alignCommand', () => {
 
   it('gives no command for an empty selection', () => {
     expect(alignCommand(stateWith([shape('a')]), 'left')).toBeNull();
+  });
+
+  it.each([
+    ['left', 'x', 0],
+    ['centre', 'x', 1320 / 2 - 100],
+    ['right', 'x', 1320 - 200],
+    ['top', 'y', 0],
+    ['middle', 'y', 2868 / 2 - 50],
+    ['bottom', 'y', 2868 - 100],
+  ] as const)('aligns a single layer to the %s of the slide', (edge, axis, expected) => {
+    const state = selected(stateWith([shape('a', { x: 100, y: 100, w: 200, h: 100 })]), ['a']);
+    const command = alignCommand(state, edge);
+    if (!command) throw new Error('no command');
+    expect(layer(run(state, command), 'a')[axis]).toBeCloseTo(expected, 9);
+  });
+
+  it('labels each align and distribute action on its own', () => {
+    const labels = [
+      ...(['left', 'centre', 'right', 'top', 'middle', 'bottom'] as const).map((edge) => alignCommand(three(), edge)?.label),
+      distributeCommand(three(), 'horizontal')?.label,
+      distributeCommand(three(), 'vertical')?.label,
+    ];
+    expect(new Set(labels).size).toBe(8);
+    for (const label of labels) expect(catalog).toHaveProperty([label ?? 'missing']);
   });
 });
 

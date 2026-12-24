@@ -2,7 +2,7 @@ import { MousePointer2, PanelRightClose, PanelRightOpen, Settings as SettingsIco
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { IpcErrorCode, Result, Settings, SettingsPatch } from '../shared/ipc';
-import { pageShortcut, type MenuActionId } from '../shared/menu';
+import { pageShortcut, type MenuActionId, type PageShortcut } from '../shared/menu';
 import { Canvas, type CanvasHandle } from './canvas/Canvas';
 import { textDirection } from './direction';
 import { useEditorState, useEditorStore } from './editor';
@@ -14,11 +14,14 @@ import { SectionPanel } from './SectionPanel';
 import { SettingsDialog } from './SettingsDialog';
 
 // Only actions whose feature exists are enabled; main forgets this on reload, so it is sent on every load.
-const supportedActions: MenuActionId[] = ['settings.open', 'view.zoomIn', 'view.zoomOut', 'view.zoomFit', 'view.toggleGuides'];
+const supportedActions: MenuActionId[] = ['settings.open', 'view.zoomIn', 'view.zoomOut', 'view.zoomFit', 'view.toggleGuides', 'view.toggleSnap', 'edit.selectAll'];
 
 const isTextField = (element: Element | null): boolean => element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
 
 const isMac = navigator.userAgent.includes('Macintosh');
+
+// While a modal dialog is open the editor behind it takes no shortcuts.
+const modalOpen = (): boolean => document.querySelector('dialog:modal') !== null;
 
 const errorKeys = { 'invalid-payload': 'error.invalidPayload', internal: 'error.internal' } as const satisfies Record<IpcErrorCode, string>;
 
@@ -50,7 +53,7 @@ export const App = () => {
   }, [applySettings]);
 
   const store = useEditorStore();
-  useEditorState();
+  const { selection } = useEditorState();
   const canvas = useRef<CanvasHandle>(null);
   const historyNames = useHistoryNames();
   const canUndo = store.canUndo();
@@ -75,26 +78,34 @@ export const App = () => {
 
   // A text field keeps its own undo, so the items stay enabled and plain while one has focus.
   useEffect(() => {
-    const enabled = [...supportedActions, ...(canUndo || typing ? ['edit.undo' as const] : []), ...(canRedo || typing ? ['edit.redo' as const] : [])];
+    const enabled: MenuActionId[] = [
+      ...supportedActions,
+      ...(canUndo || typing ? ['edit.undo' as const] : []),
+      ...(canRedo || typing ? ['edit.redo' as const] : []),
+      ...(selection.length > 0 ? ['edit.duplicate' as const, 'edit.delete' as const] : []),
+      ...(selection.length > 1 ? ['edit.group' as const] : []),
+    ];
     const labels = typing ? {} : { 'edit.undo': historyNames.undo, 'edit.redo': historyNames.redo };
     void window.framequilt.setMenuState({ enabled, labels });
-  }, [canUndo, canRedo, typing, historyNames.undo, historyNames.redo]);
+  }, [canUndo, canRedo, typing, historyNames.undo, historyNames.redo, selection.length]);
 
   useEffect(() => {
-    const run = (command: 'undo' | 'redo'): void => {
+    const run = (command: Exclude<PageShortcut, 'delete'>): void => {
       if (isTextField(document.activeElement)) {
         // Typing has its own undo; the platform offers no other way to ask a field for it.
         // eslint-disable-next-line @typescript-eslint/no-deprecated
         document.execCommand(command);
         return;
       }
+      if (modalOpen()) return;
       if (command === 'undo') store.undo();
-      else store.redo();
+      else if (command === 'redo') store.redo();
+      else store.dispatch({ type: 'selectAll' });
     };
-    // Main tells the menu to ignore these keys, so this handler is the one path for them.
+    // Main tells the menu to ignore these keys, so this handler is the one path for them; Delete belongs to the canvas.
     const onKeyDown = (event: KeyboardEvent): void => {
       const command = pageShortcut({ key: event.key, control: event.ctrlKey, meta: event.metaKey, alt: event.altKey, shift: event.shiftKey }, isMac);
-      if (!command) return;
+      if (!command || command === 'delete') return;
       event.preventDefault();
       run(command);
     };
@@ -103,6 +114,12 @@ export const App = () => {
       if (id === 'settings.open') setSettingsOpen(true);
       if (id === 'edit.undo') run('undo');
       if (id === 'edit.redo') run('redo');
+      if (id === 'edit.selectAll') run('selectAll');
+      if (modalOpen()) return;
+      if (id === 'edit.duplicate') canvas.current?.act('duplicate');
+      if (id === 'edit.delete') canvas.current?.act('delete');
+      if (id === 'edit.group') canvas.current?.act('group');
+      if (id === 'view.toggleSnap') canvas.current?.toggleSnap();
       if (id === 'view.zoomIn') canvas.current?.zoomIn();
       if (id === 'view.zoomOut') canvas.current?.zoomOut();
       if (id === 'view.zoomFit') canvas.current?.zoomFit();

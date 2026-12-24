@@ -13,7 +13,7 @@ export type Preview = {
   /** Device pixels the slide should be drawn at; the canvas keeps its old bitmap until the new one is ready. */
   setSize: (slideId: Id, width: number, height: number) => void;
   update: (scene: PreviewScene) => void;
-  /** Only these slides are drawn; the others keep their last picture until they come into view. */
+  /** Only these slides are drawn; the others give up their picture, showing the frame's placeholder colour until they come back into view. */
   setVisible: (slideIds: readonly Id[]) => void;
 };
 
@@ -94,6 +94,14 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
     },
     setVisible: (slideIds) => {
       visible = new Set(slideIds);
+      for (const [id, entry] of entries) {
+        if (visible.has(id) || entry.canvas.width === 0) continue;
+        // A zero-size canvas releases its backing store; the newest draw for it is dropped by the token.
+        entry.canvas.width = 0;
+        entry.canvas.height = 0;
+        entry.token += 1;
+        entry.stale = true;
+      }
       request(slideIds.filter((id) => entries.get(id)?.stale === true));
     },
     update: (next) => {

@@ -59,7 +59,7 @@ export const buildMenuTemplate = ({ isMac, isDev, appName, onAction }: MenuOptio
         { role: 'cut' },
         { role: 'copy' },
         { role: 'paste' },
-        { role: 'selectAll' },
+        ...items('select'),
         separator,
         ...items('edit'),
       ],

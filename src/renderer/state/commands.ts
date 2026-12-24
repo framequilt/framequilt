@@ -66,8 +66,8 @@ export type ViewCommand =
   | { type: 'setLocale'; code: string }
   | { type: 'setSizeGroup'; groupId: Id };
 
-/** Edits that share a `gestureId` merge into one undo step. */
-export type Command = (EditCommand | ViewCommand) & { gestureId?: string };
+/** Edits that share a `gestureId` merge into one undo step; `label` is a catalog key that names the step instead of the command type's. */
+export type Command = (EditCommand | ViewCommand) & { gestureId?: string; label?: string };
 
 /** String catalog key naming each kind of undo step. */
 export const historyLabels: Record<EditCommand['type'], string> = {

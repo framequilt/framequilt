@@ -23,11 +23,23 @@ const union = (rects: readonly Rect[]): Rect | null =>
 /** Slide-space bounds of the selected layers' rotated boxes, or null when nothing is selected. */
 export const selectionBounds = (state: EditorState): Rect | null => union(selected(state).map((placed) => placed.bounds));
 
-const moveCommand = (moves: LayerMove[]): Command | null => (moves.length === 0 ? null : { type: 'moveLayers', moves });
+const moveCommand = (moves: LayerMove[], label?: string): Command | null =>
+  moves.length === 0 ? null : { type: 'moveLayers', moves, ...(label === undefined ? {} : { label }) };
 
+const alignLabels: Record<AlignEdge, string> = {
+  left: 'history.alignLeft',
+  centre: 'history.alignCentre',
+  right: 'history.alignRight',
+  top: 'history.alignTop',
+  middle: 'history.alignMiddle',
+  bottom: 'history.alignBottom',
+};
+
+/** Aligns the selected layers to the edge of their common bounds, or a single layer to the edge of the slide. */
 export const alignCommand = (state: EditorState, edge: AlignEdge): Command | null => {
   const placed = selected(state);
-  const all = union(placed.map((item) => item.bounds));
+  const design = state.project.sizeGroups.find((group) => group.id === state.sizeGroupId)?.designSpace;
+  const all = placed.length === 1 && design ? { x: 0, y: 0, ...design } : union(placed.map((item) => item.bounds));
   if (!all) return null;
   const offset = ({ x, y, width, height }: Rect): { dx: number; dy: number } => {
     switch (edge) {
@@ -45,7 +57,7 @@ export const alignCommand = (state: EditorState, edge: AlignEdge): Command | nul
         return { dx: 0, dy: all.y + all.height - (y + height) };
     }
   };
-  return moveCommand(placed.map(({ layer, bounds }) => ({ id: layer.id, ...offset(bounds) })));
+  return moveCommand(placed.map(({ layer, bounds }) => ({ id: layer.id, ...offset(bounds) })), alignLabels[edge]);
 };
 
 /** Equal gaps between the selected layers along an axis; the outermost two stay put. Needs three or more layers. */
@@ -67,6 +79,7 @@ export const distributeCommand = (state: EditorState, axis: 'horizontal' | 'vert
       cursor += size(bounds) + gap;
       return { id: layer.id, dx: axis === 'horizontal' ? delta : 0, dy: axis === 'vertical' ? delta : 0 };
     }),
+    axis === 'horizontal' ? 'history.distributeHorizontal' : 'history.distributeVertical',
   );
 };
 

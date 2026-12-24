@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
-import { launch, type Launched } from './launch';
+import { launch, type Bridge, type Launched } from './launch';
 
 let launched: Launched | undefined;
 
@@ -96,4 +96,27 @@ test('opens Settings, changes appearance and closes with Escape using only the k
 
   await page.keyboard.press('Escape');
   await expect(settingsDialog(page)).toBeHidden();
+});
+
+test('ignores the editor shortcuts while Settings is open', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  await page.getByRole('tab', { name: 'Elements' }).click();
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+  await expect(page.getByRole('button', { name: 'Undo Add layer' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await expect(settingsDialog(page)).toBeVisible();
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+  await page.keyboard.press(`${mod}+z`);
+  await page.keyboard.press('Delete');
+  await page.keyboard.press(`${mod}+a`);
+  await app.evaluate(({ Menu }) => {
+    Menu.getApplicationMenu()?.getMenuItemById('edit.undo')?.click();
+  });
+  // Main answers this call after the menu message it already sent, so the page has handled that message before Escape closes the dialog.
+  await page.evaluate(() => (window as unknown as Bridge).framequilt.getVersion());
+  await page.keyboard.press('Escape');
+  await expect(settingsDialog(page)).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Undo Add layer' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /^Redo/ })).toBeDisabled();
 });

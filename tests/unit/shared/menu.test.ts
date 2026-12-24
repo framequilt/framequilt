@@ -18,6 +18,14 @@ describe('pageShortcut', () => {
     ['Cmd+Ctrl+Z on macOS', key({ key: 'z', meta: true, control: true }), true, null],
     ['plain Z', key({ key: 'z' }), false, null],
     ['Ctrl+S', key({ key: 's', control: true }), false, null],
+    ['Cmd+A on macOS', key({ key: 'a', meta: true }), true, 'selectAll'],
+    ['Ctrl+A on Windows and Linux', key({ key: 'A', control: true }), false, 'selectAll'],
+    ['Cmd+Shift+A on macOS', key({ key: 'A', meta: true, shift: true }), true, null],
+    ['plain A', key({ key: 'a' }), true, null],
+    ['Delete', key({ key: 'Delete' }), false, 'delete'],
+    ['Backspace on macOS', key({ key: 'Backspace' }), true, 'delete'],
+    ['Cmd+Backspace on macOS', key({ key: 'Backspace', meta: true }), true, null],
+    ['Shift+Delete', key({ key: 'Delete', shift: true }), false, null],
   ])('maps %s', (_name, input, isMac, expected) => {
     expect(pageShortcut(input, isMac)).toBe(expected);
   });

@@ -9,8 +9,11 @@ export const boundsOfPoints = (points: readonly Point[]): Rect => {
   return { x, y, width: Math.max(...points.map((point) => point.x)) - x, height: Math.max(...points.map((point) => point.y)) - y };
 };
 
-/** Keeps degrees inside the schema range of plus or minus 360. */
-export const normaliseRotation = (degrees: number): number => degrees % 360 || 0;
+/** Maps degrees into (-180, 180], well inside the schema range of plus or minus 360. */
+export const normaliseRotation = (degrees: number): number => {
+  const turned = ((((degrees % 360) + 540) % 360) - 180) || 0;
+  return turned === -180 ? 180 : turned;
+};
 
 export const translate = <L extends Layer>(layer: L, dx: number, dy: number): L => ({ ...layer, x: layer.x + dx, y: layer.y + dy });
 

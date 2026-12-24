@@ -28,6 +28,8 @@ describe('buildMenuTemplate', () => {
     ['edit.undo', 'CmdOrCtrl+Z', 'Edit'],
     ['edit.redo', 'Shift+CmdOrCtrl+Z', 'Edit'],
     ['view.toggleGuides', 'CmdOrCtrl+;', 'View'],
+    ['view.toggleSnap', 'CmdOrCtrl+Shift+;', 'View'],
+    ['edit.selectAll', 'CmdOrCtrl+A', 'Edit'],
   ])('puts %s with %s in the %s menu', (id, accelerator, menuLabel) => {
     const menu = build(false, false).find((candidate) => candidate.label === menuLabel);
     const items = Array.isArray(menu?.submenu) ? flatten(menu.submenu) : [];
@@ -49,10 +51,11 @@ describe('buildMenuTemplate', () => {
 
   it.each([false, true])('uses roles for text editing and quit (macOS: %s)', (isMac) => {
     const roles = flatten(build(isMac, false)).map((item) => item.role);
-    expect(roles).toEqual(expect.arrayContaining(['cut', 'copy', 'paste', 'selectAll', 'togglefullscreen', 'quit', 'about']));
-    // Undo and redo are app actions that also reach text fields, so the plain roles would steal their shortcut.
+    expect(roles).toEqual(expect.arrayContaining(['cut', 'copy', 'paste', 'togglefullscreen', 'quit', 'about']));
+    // Undo, redo and select all are app actions that also reach text fields, so the plain roles would steal their shortcut.
     expect(roles).not.toContain('undo');
     expect(roles).not.toContain('redo');
+    expect(roles).not.toContain('selectAll');
   });
 
   it.each([false, true])('shows reload and developer tools only in development (macOS: %s)', (isMac) => {

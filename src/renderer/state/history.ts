@@ -13,6 +13,8 @@ export type Session = {
   future: Step[];
   /** The gesture the newest step belongs to; cleared by undo and redo so a gesture never reopens an older step. */
   gestureId: string | null;
+  /** The session as it was before the open gesture's first edit, so the gesture can be cancelled. */
+  gestureBase: Session | null;
   saved: Project;
 };
 
@@ -25,7 +27,7 @@ const restore = (session: Session, view: View): EditorState => {
   return { ...session.state, ...view, sizeGroupId: groupId, dirty: view.project !== session.saved };
 };
 
-export const createSession = (project: Project): Session => ({ state: createEditorState(project), past: [], future: [], gestureId: null, saved: project });
+export const createSession = (project: Project): Session => ({ state: createEditorState(project), past: [], future: [], gestureId: null, gestureBase: null, saved: project });
 
 /** Returns the same session when the command changes nothing. */
 export const dispatch = (session: Session, command: Command, deps: EditorDeps): Session => {
@@ -37,21 +39,28 @@ export const dispatch = (session: Session, command: Command, deps: EditorDeps): 
   if (last && command.gestureId !== undefined && command.gestureId === session.gestureId) {
     return { ...session, state, past: [...session.past.slice(0, -1), { ...last, after: viewOf(state) }], future: [] };
   }
-  const step = { label: historyLabels[command.type as EditCommand['type']], before: viewOf(session.state), after: viewOf(state) };
-  return { ...session, state, past: [...session.past, step].slice(-historyLimit), future: [], gestureId: command.gestureId ?? null };
+  const step = { label: command.label ?? historyLabels[command.type as EditCommand['type']], before: viewOf(session.state), after: viewOf(state) };
+  const gestureId = command.gestureId ?? null;
+  // The base drops its own base, so cancelled gestures never chain older sessions past the history limit.
+  const gestureBase = gestureId === null ? null : { ...session, gestureBase: null };
+  return { ...session, state, past: [...session.past, step].slice(-historyLimit), future: [], gestureId, gestureBase };
 };
 
 export const undo = (session: Session): Session => {
   const step = session.past.at(-1);
   if (!step) return session;
-  return { ...session, state: restore(session, step.before), past: session.past.slice(0, -1), future: [...session.future, step], gestureId: null };
+  return { ...session, state: restore(session, step.before), past: session.past.slice(0, -1), future: [...session.future, step], gestureId: null, gestureBase: null };
 };
 
 export const redo = (session: Session): Session => {
   const step = session.future.at(-1);
   if (!step) return session;
-  return { ...session, state: restore(session, step.after), past: [...session.past, step], future: session.future.slice(0, -1), gestureId: null };
+  return { ...session, state: restore(session, step.after), past: [...session.past, step], future: session.future.slice(0, -1), gestureId: null, gestureBase: null };
 };
+
+/** Returns to the session before the gesture's first edit, leaving no step; does nothing unless that gesture is the newest step. */
+export const cancelGesture = (session: Session, gestureId: string): Session =>
+  session.gestureId === gestureId && session.gestureBase ? session.gestureBase : session;
 
 export const markSaved = (session: Session): Session =>
   session.saved === session.state.project && !session.state.dirty ? session : { ...session, saved: session.state.project, state: { ...session.state, dirty: false } };

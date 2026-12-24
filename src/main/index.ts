@@ -45,7 +45,7 @@ const createWindow = (store: SettingsStore): void => {
   });
   mainWindow = window;
   if (saved?.maximized) window.maximize();
-  // The page handles undo and redo itself (text fields included), so the menu must not act on the same press as well.
+  // The page handles these keys itself (text fields included), so the menu must not act on the same press as well.
   window.webContents.on('before-input-event', (_event, input) => {
     window.webContents.setIgnoreMenuShortcuts(input.type === 'keyDown' && pageShortcut(input, process.platform === 'darwin') !== null);
   });

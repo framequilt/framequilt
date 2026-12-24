@@ -550,3 +550,60 @@ for (const theme of ['light', 'dark'] as const) {
     await page.screenshot({ path: join(shotsDir, `canvas-large-${String(area.width)}x${String(area.height)}-${theme}.png`) });
   });
 }
+
+test('frees the pictures of slides far from view at 200 percent with ten slides', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  await rendered(page);
+  const addSlide = page.getByRole('button', { name: 'Add slide', exact: true });
+  for (let i = 0; i < 9; i += 1) await addSlide.click();
+  await expect(slides(page)).toHaveCount(10);
+  for (let i = 0; i < 6; i += 1) await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(page.locator('[data-testid="strip"]')).toHaveAttribute('data-zoom', '2');
+  // Visiting every slide draws each one at 200% once.
+  await slides(page).nth(9).focus();
+  for (let i = 9; i >= 0; i -= 1) {
+    await page.keyboard.press(i === 9 ? 'End' : 'ArrowLeft');
+    await rendered(page, i);
+    await page.waitForTimeout(150);
+  }
+  await page.waitForTimeout(500);
+  const widths = await page.locator('canvas.slide-canvas').evaluateAll((canvases) => canvases.map((canvas) => (canvas as HTMLCanvasElement).width));
+  const megabytes = await app.evaluate(({ app: electronApp }) => electronApp.getAppMetrics().reduce((sum, metric) => sum + metric.memory.workingSetSize, 0) / 1024);
+  console.log(`backing widths with ten slides at 200%: ${widths.join(', ')}; memory over all app processes: ${megabytes.toFixed(0)} MB`);
+  expect(widths.slice(3)).toEqual(widths.slice(3).map(() => 0));
+  expect(megabytes).toBeLessThan(600);
+});
+
+test('fits again when the canvas changes size while fitted, and leaves a hand-set view alone', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  await rendered(page);
+  // Horizontal offset of the current slide's centre from the centre of the area right of the vertical ruler.
+  const offCentre = () =>
+    page.evaluate(() => {
+      const viewport = document.querySelector('.canvas-viewport')?.getBoundingClientRect();
+      const frame = document.querySelector('[role="option"][aria-selected="true"] .slide-frame')?.getBoundingClientRect();
+      if (!viewport || !frame) throw new Error('missing elements');
+      return Math.abs(frame.left + frame.width / 2 - (viewport.left + 20 + (viewport.width - 20) / 2));
+    });
+  expect(await offCentre()).toBeLessThan(2);
+  await page.getByRole('button', { name: 'Hide inspector' }).click();
+  await expect.poll(offCentre).toBeLessThan(2);
+  await page.getByRole('button', { name: 'Show inspector' }).click();
+  await expect.poll(offCentre).toBeLessThan(2);
+  await app.evaluate(({ BrowserWindow }) => {
+    const [window] = BrowserWindow.getAllWindows();
+    window?.setSize(1250, 760);
+  });
+  await expect.poll(() => page.evaluate(() => window.outerWidth)).toBe(1250);
+  await expect.poll(offCentre).toBeLessThan(2);
+
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  const strip = page.getByTestId('strip');
+  const handSet = await strip.getAttribute('style');
+  await page.getByRole('button', { name: 'Hide inspector' }).click();
+  await settle(page);
+  await page.waitForTimeout(100);
+  expect(await strip.getAttribute('style')).toBe(handSet);
+});

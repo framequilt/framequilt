@@ -151,6 +151,10 @@ describe('layer commands', () => {
     [450, 90],
     [-400, -40],
     [720, 0],
+    [270, -90],
+    [-270, 90],
+    [180, 180],
+    [-180, 180],
   ])('rotates to %d and stores %d', (rotation, stored) => {
     const after = run(stateWith([shape('a')]), { type: 'rotateLayers', layerIds: ['a'], rotation });
     expect(layer(after, 'a').rotation).toBe(stored);

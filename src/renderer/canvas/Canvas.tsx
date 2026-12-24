@@ -14,10 +14,20 @@ import {
 import { useTranslation } from 'react-i18next';
 import { getSize } from '../../shared/model/sizes';
 import type { Id } from '../../shared/model/types';
+import { pageShortcut } from '../../shared/menu';
 import { safeAreaFor, type Size } from '../engine/mapping';
 import type { RenderWarning } from '../engine/render';
 import { useEditorState, useEditorStore } from '../editor';
+import { alignCommand, distributeCommand, nudgeCommand, selectionBounds, type NudgeDirection } from '../state/selection';
+import { slideCorners } from '../state/tree';
+import { actionCommands, canAct, type LayerAction } from './actions';
+import { AlignToolbar } from './AlignToolbar';
 import { CanvasControls } from './CanvasControls';
+import { ContextMenu, type MenuItem } from './ContextMenu';
+import { scopeLayers } from './hit';
+import { SelectionOverlay, type OverlayLine } from './SelectionOverlay';
+import { layerFrame, rectFrame, type Frame } from './transform';
+import { scopeOf, useLayerGestures } from './useLayerGestures';
 import { placeholderColour } from './dirty';
 import { createPreview } from './preview';
 import { previewProviders } from './providers';
@@ -26,7 +36,14 @@ import { SlideView } from './SlideView';
 import { fitView, pixelSize, slideBox, slidesInView, stepZoom, zoomAbout, type View } from './view';
 import { Warnings } from './Warnings';
 
-export type CanvasHandle = { zoomIn: () => void; zoomOut: () => void; zoomFit: () => void; toggleGuides: () => void };
+export type CanvasHandle = {
+  zoomIn: () => void;
+  zoomOut: () => void;
+  zoomFit: () => void;
+  toggleGuides: () => void;
+  toggleSnap: () => void;
+  act: (action: LayerAction) => void;
+};
 
 // CSS px kept clear below the slides for their captions and the floating controls when fitting.
 const captionSpace = 44;
@@ -37,6 +54,24 @@ const zoomSettleMs = 120;
 
 const isTextEntry = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target.tagName));
+
+const nudgeKeys: Partial<Record<string, NudgeDirection>> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+// Nudges closer together than this fold into one undo step.
+const nudgeRunMs = 500;
+const isMac = navigator.userAgent.includes('Macintosh');
+
+const layerMenu: { id: LayerAction; separatorBefore?: boolean }[] = [
+  { id: 'duplicate' },
+  { id: 'delete' },
+  { id: 'forward', separatorBefore: true },
+  { id: 'backward' },
+  { id: 'front' },
+  { id: 'back' },
+  { id: 'group', separatorBefore: true },
+  { id: 'ungroup' },
+  { id: 'lock', separatorBefore: true },
+  { id: 'hide' },
+];
 
 const stepKeys: Partial<Record<string, (index: number, count: number) => number>> = {
   ArrowRight: (index, count) => Math.min(count - 1, index + 1),
@@ -51,7 +86,7 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
   const { t } = useTranslation();
   const store = useEditorStore();
   const state = useEditorState();
-  const { project, locale, sizeGroupId, slideId } = state;
+  const { project, locale, sizeGroupId, slideId, selection } = state;
   const viewport = useRef<HTMLDivElement>(null);
   const options = useRef(new Map<Id, HTMLDivElement>());
   const [size, setSize] = useState<Size | null>(null);
@@ -61,6 +96,10 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
   const [panReady, setPanReady] = useState(false);
   const [renderZoom, setRenderZoom] = useState<number | null>(null);
   const [dpr, setDpr] = useState(window.devicePixelRatio);
+  const [snap, setSnap] = useState(true);
+  const [menu, setMenu] = useState<{ at: { x: number; y: number }; onLayer: boolean } | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  const nudgeRun = useRef<{ id: string; at: number } | null>(null);
   const drag = useRef<{ pointerId: number; x: number; y: number; moved: boolean } | null>(null);
   const panned = useRef(false);
 
@@ -137,9 +176,21 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
     [currentBox],
   );
 
+  // The view the last fit produced; while it is still the current view, a change of the canvas size fits again.
+  const fitted = useRef<View | null>(null);
+  const fitTo = useCallback(
+    (viewportSize: Size): void => {
+      const next = fit(viewportSize);
+      fitted.current = next;
+      setView(next);
+    },
+    [fit],
+  );
+
   useLayoutEffect(() => {
-    if (size && !view) setView(fit(size));
-  }, [size, view, fit]);
+    if (size && (!view || view === fitted.current)) fitTo(size);
+    // Only a new canvas size or the first layout fits; the view and fit are read, not listened to.
+  }, [size]);
 
   // Keep the current slide on screen when it changes from the keyboard or after adding a slide; a layout effect, so the
   // slides in view are known before the next frame draws any picture.
@@ -163,12 +214,21 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
     setView((current) => current && stepZoom(current, -1, centre()));
   }, [centre]);
   const zoomFit = useCallback(() => {
-    if (size) setView(fit(size));
-  }, [size, fit]);
+    if (size) fitTo(size);
+  }, [size, fitTo]);
   const toggleGuides = useCallback(() => {
     setGuides((value) => !value);
   }, []);
-  useImperativeHandle(ref, () => ({ zoomIn, zoomOut, zoomFit, toggleGuides }), [zoomIn, zoomOut, zoomFit, toggleGuides]);
+  const toggleSnap = useCallback(() => {
+    setSnap((value) => !value);
+  }, []);
+  const act = useCallback(
+    (action: LayerAction) => {
+      for (const command of actionCommands(store.getState(), action, t('layer.groupName'))) store.dispatch(command);
+    },
+    [store, t],
+  );
+  useImperativeHandle(ref, () => ({ zoomIn, zoomOut, zoomFit, toggleGuides, toggleSnap, act }), [zoomIn, zoomOut, zoomFit, toggleGuides, toggleSnap, act]);
 
   useEffect(() => {
     const node = viewport.current;
@@ -216,14 +276,66 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
     };
   }, []);
 
+  const spec = sizeId === undefined ? undefined : getSize(sizeId);
+  const insets = safeAreaFor(spec, design);
+  const focusSlide = useCallback((id: Id) => {
+    options.current.get(id)?.focus({ preventScroll: true });
+  }, []);
+  const closeMenu = useCallback(() => {
+    setMenu(null);
+    focusSlide(slideId);
+  }, [focusSlide, slideId]);
+  const openMenu = useCallback((at: { x: number; y: number }, onLayer: boolean) => {
+    setMenu({ at, onLayer });
+  }, []);
+  const gestures = useLayerGestures({ store, viewport, view, design, slides, insets, snap, onFocusSlide: focusSlide, onMenu: openMenu });
+
+  const layersHere = project.slides.find((slide) => slide.id === slideId)?.layers ?? [];
+  const selectedLayers = layersHere.filter((layer) => selection.includes(layer.id));
+  const single = selectedLayers.length === 1 ? selectedLayers[0] : undefined;
+  const bounds = selectionBounds(state);
+  const designFrame: Frame | null = single ? layerFrame(layersHere, single) : bounds && rectFrame(bounds);
+  const unitPx = (view?.zoom ?? 1) * (currentBox.width / design.width);
+  const toScreen = (point: { x: number; y: number }) =>
+    view ? { x: view.x + view.zoom * currentBox.x + point.x * unitPx, y: view.y + view.zoom * currentBox.y + point.y * unitPx } : point;
+  const selectionFrame: Frame | null = designFrame && {
+    ...designFrame,
+    cx: toScreen({ x: designFrame.cx, y: designFrame.cy }).x,
+    cy: toScreen({ x: designFrame.cx, y: designFrame.cy }).y,
+    w: designFrame.w * unitPx,
+    h: designFrame.h * unitPx,
+  };
+
+  const selectionKey = selection.join(' ');
+  const announced = useRef('');
+  useEffect(() => {
+    if (selectionKey === announced.current) return;
+    const ids = selectionKey === '' ? [] : selectionKey.split(' ');
+    const layer = layersHere.find((candidate) => candidate.id === ids[0]);
+    setAnnouncement(
+      ids.length === 0
+        ? t('selection.cleared')
+        : ids.length === 1 && layer
+          ? t('selection.one', { name: layer.name, kind: t(`layer.kind.${layer.type}`) })
+          : t('selection.many', { count: ids.length }),
+    );
+    announced.current = selectionKey;
+    // Announced once per change of the selected ids; the layer list is read, not listened to.
+  }, [selectionKey, t]);
+
   const onPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
     panned.current = false;
+    if (event.button === 0 && !panReady) {
+      gestures.onPointerDown(event);
+      return;
+    }
     if (event.button !== 1 && !(event.button === 0 && panReady)) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
+    if (gestures.onPointerMove(event)) return;
     const start = drag.current;
     if (start?.pointerId !== event.pointerId) return;
     const dx = event.clientX - start.x;
@@ -232,6 +344,7 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
     setView((current) => current && { ...current, x: current.x + dx, y: current.y + dy });
   };
   const onPointerUp = (event: PointerEvent<HTMLDivElement>): void => {
+    if (gestures.onPointerUp(event)) return;
     if (drag.current?.pointerId !== event.pointerId) return;
     panned.current = drag.current.moved;
     drag.current = null;
@@ -241,7 +354,61 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
     store.dispatch({ type: 'setCurrentSlide', slideId: id });
   };
 
+  const nudge = (direction: NudgeDirection, large: boolean): void => {
+    const command = nudgeCommand(store.getState(), direction, large);
+    if (!command) return;
+    const now = performance.now();
+    const run = nudgeRun.current && now - nudgeRun.current.at < nudgeRunMs ? nudgeRun.current.id : crypto.randomUUID();
+    nudgeRun.current = { id: run, at: now };
+    store.dispatch({ ...command, gestureId: run });
+  };
+
+  // Tab walks the layers of the slide, or of the entered group, in stacking order; past either end focus leaves the canvas.
+  const cycle = (back: boolean): boolean => {
+    const current = store.getState();
+    const layers = scopeLayers(current.project.slides.find((slide) => slide.id === current.slideId)?.layers ?? [], scopeOf(current));
+    const at = layers.findIndex((layer) => layer.id === current.selection[0]);
+    const next = layers[at === -1 ? (back ? -1 : 0) : at + (back ? -1 : 1)];
+    if (at === -1 && back) return false;
+    if (!next) {
+      store.dispatch({ type: 'clearSelection' });
+      return back;
+    }
+    store.dispatch({ type: 'select', layerIds: [next.id] });
+    return true;
+  };
+
   const onStripKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const hasSelection = store.getState().selection.length > 0;
+    const direction = nudgeKeys[event.key];
+    if (direction && hasSelection && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      nudge(direction, event.shiftKey);
+      return;
+    }
+    if (event.key === 'Tab' && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      if (cycle(event.shiftKey)) event.preventDefault();
+      return;
+    }
+    if (event.key === 'Escape' && hasSelection) {
+      event.preventDefault();
+      store.dispatch({ type: 'clearSelection' });
+      return;
+    }
+    const shortcut = pageShortcut({ key: event.key, control: event.ctrlKey, meta: event.metaKey, alt: event.altKey, shift: event.shiftKey }, isMac);
+    if (shortcut === 'delete' || ((event.key === '[' || event.key === ']') && !event.metaKey && !event.ctrlKey && !event.altKey)) {
+      event.preventDefault();
+      act(shortcut === 'delete' ? 'delete' : event.key === ']' ? 'forward' : 'backward');
+      return;
+    }
+    if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+      event.preventDefault();
+      const rect = (options.current.get(slideId)?.querySelector('.slide-frame') ?? event.currentTarget).getBoundingClientRect();
+      const frame = selectionFrame && viewport.current ? viewport.current.getBoundingClientRect() : null;
+      const at = frame && selectionFrame ? { x: frame.left + selectionFrame.cx, y: frame.top + selectionFrame.cy } : { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      setMenu({ at, onLayer: hasSelection });
+      return;
+    }
     const step = stepKeys[event.key];
     if (!step) return;
     event.preventDefault();
@@ -255,8 +422,6 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
     store.dispatch({ type: 'addSlide', name: t('slide.defaultName', { number: slides.length + 1 }) });
   };
 
-  const spec = sizeId === undefined ? undefined : getSize(sizeId);
-  const insets = safeAreaFor(spec, design);
   const safeArea = guides
     ? { top: insets.top / design.height, right: insets.right / design.width, bottom: insets.bottom / design.height, left: insets.left / design.width }
     : null;
@@ -273,7 +438,11 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={(event) => {
+          if (!gestures.cancel()) onPointerUp(event);
+        }}
+        onDoubleClick={gestures.onDoubleClick}
+        onContextMenu={gestures.onContextMenu}
         onClickCapture={(event) => {
           // The click that ends a pan must not also pick a slide.
           if (panned.current) event.stopPropagation();
@@ -341,8 +510,78 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
             )}
           </div>
         )}
+        {view && (
+          <SelectionOverlay
+            frame={selectionFrame}
+            outlines={
+              selectedLayers.length > 1
+                ? selectedLayers.map((layer) => {
+                    const [a, b, c, d] = slideCorners(layersHere, layer);
+                    return [a, b, d, c].flatMap((corner) => (corner ? [toScreen(corner)] : []));
+                  })
+                : []
+            }
+            handles={selectedLayers.every((layer) => !layer.locked)}
+            lines={[
+              ...gestures.overlay.lines.x.map((x): OverlayLine => ({ from: toScreen({ x, y: 0 }), to: toScreen({ x, y: design.height }) })),
+              ...gestures.overlay.lines.y.map((y): OverlayLine => ({ from: toScreen({ x: 0, y }), to: toScreen({ x: design.width, y }) })),
+            ]}
+            marquee={
+              gestures.overlay.marquee && {
+                ...toScreen(gestures.overlay.marquee),
+                width: gestures.overlay.marquee.width * unitPx,
+                height: gestures.overlay.marquee.height * unitPx,
+              }
+            }
+            angle={gestures.overlay.angle && { at: gestures.overlay.angle.at, text: t('canvas.angle', { degrees: Math.round(gestures.overlay.angle.degrees) }) }}
+            box={single ? { x: single.x, y: single.y, w: single.w, h: single.h, rotation: single.rotation } : bounds && { x: bounds.x, y: bounds.y, w: bounds.width, h: bounds.height, rotation: 0 }}
+            onHandleDown={gestures.onHandleDown}
+          />
+        )}
         {view && size && guides && <Rulers view={view} box={currentBox} design={design} viewport={size} />}
       </div>
+      {selection.length > 0 && (
+        <AlignToolbar
+          count={selection.length}
+          onAlign={(edge) => {
+            const command = alignCommand(store.getState(), edge);
+            if (command) store.dispatch(command);
+          }}
+          onDistribute={(axis) => {
+            const command = distributeCommand(store.getState(), axis);
+            if (command) store.dispatch(command);
+          }}
+        />
+      )}
+      {menu && (
+        <ContextMenu
+          label={t(menu.onLayer ? 'contextMenu.layer' : 'contextMenu.slide')}
+          at={menu.at}
+          items={
+            menu.onLayer
+              ? layerMenu.map(({ id, separatorBefore }): MenuItem => {
+                  const flag = id === 'lock' ? 'locked' : id === 'hide' ? 'hidden' : null;
+                  const undo = flag !== null && selectedLayers.length > 0 && selectedLayers.every((layer) => layer[flag]);
+                  const name = !undo ? id : id === 'lock' ? 'unlock' : 'unhide';
+                  return { id, label: t(`contextMenu.${name}`), disabled: !canAct(state, id), ...(separatorBefore ? { separatorBefore } : {}) };
+                })
+              : [
+                  { id: 'paste', label: t('contextMenu.paste'), disabled: true },
+                  { id: 'selectAll', label: t('contextMenu.selectAll') },
+                ]
+          }
+          onSelect={(id) => {
+            setMenu(null);
+            focusSlide(slideId);
+            if (id === 'selectAll') store.dispatch({ type: 'selectAll' });
+            else if (id !== 'paste') act(id as LayerAction);
+          }}
+          onClose={closeMenu}
+        />
+      )}
+      <span className="visually-hidden" role="status" data-testid="selection-status">
+        {announcement}
+      </span>
       {view && (
         <CanvasControls
           zoom={view.zoom}
@@ -354,6 +593,8 @@ export const Canvas = ({ ref }: { ref?: Ref<CanvasHandle> }) => {
           }}
           onZoomFit={zoomFit}
           onToggleGuides={toggleGuides}
+          snap={snap}
+          onToggleSnap={toggleSnap}
         />
       )}
     </main>

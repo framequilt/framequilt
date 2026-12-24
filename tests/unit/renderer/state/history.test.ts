@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { historyLabels, type Command } from '../../../../src/renderer/state/commands';
-import { canRedo, canUndo, createSession, dispatch, markSaved, redo, redoLabel, undo, undoLabel, type Session } from '../../../../src/renderer/state/history';
+import { cancelGesture, canRedo, canUndo, createSession, dispatch, markSaved, redo, redoLabel, undo, undoLabel, type Session } from '../../../../src/renderer/state/history';
 import { checkIntegrity } from '../../../../src/shared/model/integrity';
 import catalog from '../../../../src/shared/locales/en.json';
 import { deps, group, layer, projectWith, shape } from './fixtures';
@@ -83,6 +83,31 @@ describe('history', () => {
     expect(redoLabel(session)).toBeNull();
     expect(redoLabel(undo(session))).toBe('history.moveLayers');
     for (const key of Object.values(historyLabels)) expect(catalog).toHaveProperty([key]);
+  });
+
+  it('labels a step with the catalog key its command carries', () => {
+    const session = dispatch(start(), { ...move(5), label: 'history.alignLeft' }, editorDeps);
+    expect(undoLabel(session)).toBe('history.alignLeft');
+  });
+
+  it('cancels an open gesture back to the session before it, keeping the redo list', () => {
+    const undone = undo(dispatch(start(), move(3), editorDeps));
+    const selected = dispatch(undone, { type: 'select', layerIds: ['a'] }, editorDeps);
+    let dragging = selected;
+    for (let index = 0; index < 5; index += 1) dragging = dispatch(dragging, move(1, 'drag-1'), editorDeps);
+    const cancelled = cancelGesture(dragging, 'drag-1');
+    expect(cancelled.state).toEqual(selected.state);
+    expect(steps(cancelled)).toBe(0);
+    expect(canRedo(cancelled)).toBe(true);
+  });
+
+  it('cancels nothing for a gesture that is no longer the newest step', () => {
+    const dragged = dispatch(start(), move(1, 'drag-1'), editorDeps);
+    const undone = undo(dragged);
+    expect(cancelGesture(undone, 'drag-1')).toBe(undone);
+    const later = dispatch(dragged, move(1), editorDeps);
+    expect(cancelGesture(later, 'drag-1')).toBe(later);
+    expect(cancelGesture(start(), 'drag-1')).toEqual(start());
   });
 
   it('is dirty after an edit until marked saved, and clean again when undone to the saved project', () => {
