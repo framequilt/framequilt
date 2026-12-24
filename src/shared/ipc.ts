@@ -1,5 +1,5 @@
 import type { SchemaObject } from 'ajv';
-import { menuActions, type MenuActionId } from './menu';
+import { labelledMenuActions, menuActions, type MenuActionId } from './menu';
 
 export type Appearance = 'system' | 'dark' | 'light';
 
@@ -9,7 +9,10 @@ export type Settings = { appearance: Appearance; language: string; window?: Wind
 
 export type SettingsPatch = Partial<Settings>;
 
-export type MenuState = { enabled: MenuActionId[] };
+export type MenuLabels = Partial<Record<(typeof labelledMenuActions)[number], string>>;
+
+/** An action without a label in `labels` shows its default label. */
+export type MenuState = { enabled: MenuActionId[]; labels?: MenuLabels };
 
 export type IpcErrorCode = 'invalid-payload' | 'internal';
 
@@ -60,6 +63,11 @@ export const payloadSchemas = {
     required: ['enabled'],
     properties: {
       enabled: { type: 'array', uniqueItems: true, items: { enum: menuActions.map((action) => action.id) } },
+      labels: {
+        type: 'object',
+        additionalProperties: false,
+        properties: Object.fromEntries(labelledMenuActions.map((id) => [id, { type: 'string', minLength: 1, maxLength: 200 }])),
+      },
     },
   },
 } as const satisfies Record<InvokeChannel, SchemaObject>;

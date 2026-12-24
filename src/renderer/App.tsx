@@ -1,15 +1,24 @@
-import { LayoutGrid, MousePointer2, PanelRightClose, PanelRightOpen, Settings as SettingsIcon } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { MousePointer2, PanelRightClose, PanelRightOpen, Settings as SettingsIcon } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { IpcErrorCode, Result, Settings, SettingsPatch } from '../shared/ipc';
-import type { MenuActionId } from '../shared/menu';
+import { pageShortcut, type MenuActionId } from '../shared/menu';
+import { Canvas, type CanvasHandle } from './canvas/Canvas';
 import { textDirection } from './direction';
+import { useEditorState, useEditorStore } from './editor';
 import { EmptyState } from './EmptyState';
+import { HistoryControls } from './HistoryControls';
+import { useHistoryNames } from './history-names';
+import { ProjectTitle } from './ProjectTitle';
 import { SectionPanel } from './SectionPanel';
 import { SettingsDialog } from './SettingsDialog';
 
 // Only actions whose feature exists are enabled; main forgets this on reload, so it is sent on every load.
-const supportedActions: MenuActionId[] = ['settings.open'];
+const supportedActions: MenuActionId[] = ['settings.open', 'view.zoomIn', 'view.zoomOut', 'view.zoomFit', 'view.toggleGuides'];
+
+const isTextField = (element: Element | null): boolean => element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
+
+const isMac = navigator.userAgent.includes('Macintosh');
 
 const errorKeys = { 'invalid-payload': 'error.invalidPayload', internal: 'error.internal' } as const satisfies Record<IpcErrorCode, string>;
 
@@ -40,12 +49,70 @@ export const App = () => {
     void window.framequilt.getSettings().then(applySettings);
   }, [applySettings]);
 
+  const store = useEditorStore();
+  useEditorState();
+  const canvas = useRef<CanvasHandle>(null);
+  const historyNames = useHistoryNames();
+  const canUndo = store.canUndo();
+  const canRedo = store.canRedo();
+  const [typing, setTyping] = useState(() => isTextField(document.activeElement));
+
   useEffect(() => {
-    void window.framequilt.setMenuState({ enabled: supportedActions });
-    return window.framequilt.onMenuAction((id) => {
-      if (id === 'settings.open') setSettingsOpen(true);
-    });
+    const onFocus = (): void => {
+      setTyping(isTextField(document.activeElement));
+    };
+    // focusout fires before the next element takes focus, so wait for it.
+    const onBlur = (): void => {
+      queueMicrotask(onFocus);
+    };
+    document.addEventListener('focusin', onFocus);
+    document.addEventListener('focusout', onBlur);
+    return () => {
+      document.removeEventListener('focusin', onFocus);
+      document.removeEventListener('focusout', onBlur);
+    };
   }, []);
+
+  // A text field keeps its own undo, so the items stay enabled and plain while one has focus.
+  useEffect(() => {
+    const enabled = [...supportedActions, ...(canUndo || typing ? ['edit.undo' as const] : []), ...(canRedo || typing ? ['edit.redo' as const] : [])];
+    const labels = typing ? {} : { 'edit.undo': historyNames.undo, 'edit.redo': historyNames.redo };
+    void window.framequilt.setMenuState({ enabled, labels });
+  }, [canUndo, canRedo, typing, historyNames.undo, historyNames.redo]);
+
+  useEffect(() => {
+    const run = (command: 'undo' | 'redo'): void => {
+      if (isTextField(document.activeElement)) {
+        // Typing has its own undo; the platform offers no other way to ask a field for it.
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
+        document.execCommand(command);
+        return;
+      }
+      if (command === 'undo') store.undo();
+      else store.redo();
+    };
+    // Main tells the menu to ignore these keys, so this handler is the one path for them.
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const command = pageShortcut({ key: event.key, control: event.ctrlKey, meta: event.metaKey, alt: event.altKey, shift: event.shiftKey }, isMac);
+      if (!command) return;
+      event.preventDefault();
+      run(command);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const stopMenu = window.framequilt.onMenuAction((id) => {
+      if (id === 'settings.open') setSettingsOpen(true);
+      if (id === 'edit.undo') run('undo');
+      if (id === 'edit.redo') run('redo');
+      if (id === 'view.zoomIn') canvas.current?.zoomIn();
+      if (id === 'view.zoomOut') canvas.current?.zoomOut();
+      if (id === 'view.zoomFit') canvas.current?.zoomFit();
+      if (id === 'view.toggleGuides') canvas.current?.toggleGuides();
+    });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      stopMenu();
+    };
+  }, [store]);
 
   const language = settings?.language ?? 'en';
   useEffect(() => {
@@ -85,6 +152,8 @@ export const App = () => {
             </p>
           )}
         </div>
+        <ProjectTitle />
+        <HistoryControls />
         <div className="top-bar-actions">
           <button
             type="button"
@@ -112,16 +181,7 @@ export const App = () => {
         </div>
       </header>
       <SectionPanel />
-      <main className="canvas" aria-label={t('canvas.label')}>
-        <div className="canvas-empty">
-          <div className="stitch-strip" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </div>
-          <EmptyState icon={LayoutGrid} title={t('canvas.emptyTitle')} body={t('canvas.emptyBody')} />
-        </div>
-      </main>
+      <Canvas ref={canvas} />
       <aside id="inspector" className="inspector" aria-labelledby="inspector-title" hidden={!inspectorOpen}>
         <h2 id="inspector-title" className="section-label">
           {t('inspector.title')}

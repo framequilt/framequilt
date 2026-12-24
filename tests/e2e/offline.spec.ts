@@ -42,6 +42,11 @@ test('works with every host name failing to resolve and makes no network request
   await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
   await page.getByRole('button', { name: 'Close settings' }).click();
   await expect(page.getByRole('dialog', { name: 'Settings' })).toBeHidden();
+  // Text makes the preview load the bundled fonts, which must come from the app's own files.
+  await page.getByRole('tab', { name: 'Text' }).click();
+  await page.getByRole('button', { name: 'Add text' }).click();
+  await expect.poll(() => page.evaluate(() => [...document.fonts].some((face) => face.family === 'inter' && face.status === 'loaded'))).toBe(true);
+  await expect.poll(() => page.locator('canvas.slide-canvas').first().getAttribute('data-renders')).toBe('2');
   expect(await page.evaluate(() => (window as unknown as Violations).securityViolations)).toEqual([]);
   expect(await offlineRecord(app)).toEqual({ requests: [], connections: [] });
 });

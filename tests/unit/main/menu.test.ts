@@ -24,6 +24,16 @@ describe('buildMenuTemplate', () => {
     }
   });
 
+  it.each([
+    ['edit.undo', 'CmdOrCtrl+Z', 'Edit'],
+    ['edit.redo', 'Shift+CmdOrCtrl+Z', 'Edit'],
+    ['view.toggleGuides', 'CmdOrCtrl+;', 'View'],
+  ])('puts %s with %s in the %s menu', (id, accelerator, menuLabel) => {
+    const menu = build(false, false).find((candidate) => candidate.label === menuLabel);
+    const items = Array.isArray(menu?.submenu) ? flatten(menu.submenu) : [];
+    expect(items.find((item) => item.id === id)).toMatchObject({ accelerator });
+  });
+
   it('uses the open settings accelerator', () => {
     expect(menuActions.find((action) => action.id === 'settings.open')?.accelerator).toBe('CmdOrCtrl+,');
   });
@@ -39,7 +49,10 @@ describe('buildMenuTemplate', () => {
 
   it.each([false, true])('uses roles for text editing and quit (macOS: %s)', (isMac) => {
     const roles = flatten(build(isMac, false)).map((item) => item.role);
-    expect(roles).toEqual(expect.arrayContaining(['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'togglefullscreen', 'quit', 'about']));
+    expect(roles).toEqual(expect.arrayContaining(['cut', 'copy', 'paste', 'selectAll', 'togglefullscreen', 'quit', 'about']));
+    // Undo and redo are app actions that also reach text fields, so the plain roles would steal their shortcut.
+    expect(roles).not.toContain('undo');
+    expect(roles).not.toContain('redo');
   });
 
   it.each([false, true])('shows reload and developer tools only in development (macOS: %s)', (isMac) => {

@@ -13,6 +13,10 @@ describe('createHandler', () => {
     ['an unknown action id', { enabled: ['format.disk'] }],
     ['a wrong type', 'settings.open'],
     ['an extra key', { enabled: [], extra: true }],
+    ['a label for an action that takes none', { enabled: [], labels: { 'settings.open': 'Open' } }],
+    ['an empty label', { enabled: [], labels: { 'edit.undo': '' } }],
+    ['a label that is too long', { enabled: [], labels: { 'edit.undo': 'x'.repeat(201) } }],
+    ['a label that is not text', { enabled: [], labels: { 'edit.redo': 3 } }],
   ])('returns invalid-payload for %s without calling the handler', async (_name, payload) => {
     let called = false;
     const run = createHandler('menu:setState', () => {
@@ -22,6 +26,11 @@ describe('createHandler', () => {
     const result = await run(payload);
     expect(result).toEqual({ ok: false, error: { code: 'invalid-payload', message: expect.any(String) as string } });
     expect(called).toBe(false);
+  });
+
+  it('accepts undo and redo labels in the menu state', async () => {
+    const run = createHandler('menu:setState', () => null);
+    expect(await run({ enabled: ['edit.undo'], labels: { 'edit.undo': 'Undo Move', 'edit.redo': 'Redo' } })).toEqual({ ok: true, value: null });
   });
 
   it('accepts no payload only on channels that take none', async () => {

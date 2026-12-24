@@ -37,18 +37,18 @@ test('opens Settings from the native menu item', async () => {
   await expect(settingsDialog(page)).toBeVisible();
 });
 
-test('enables only the settings menu action', async () => {
+test('enables only the menu actions whose feature exists', async () => {
   launched = await launch();
   const { app } = launched;
   await expect
     .poll(() => app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('settings.open')?.enabled))
     .toBe(true);
   const enabled = await app.evaluate(({ Menu }) =>
-    ['project.new', 'project.save', 'export', 'edit.delete', 'view.zoomIn', 'help.shortcuts'].map(
+    ['project.new', 'project.save', 'export', 'edit.delete', 'edit.undo', 'edit.redo', 'help.shortcuts', 'view.zoomIn', 'view.zoomFit', 'view.toggleGuides'].map(
       (id) => Menu.getApplicationMenu()?.getMenuItemById(id)?.enabled,
     ),
   );
-  expect(enabled).toEqual([false, false, false, false, false, false]);
+  expect(enabled).toEqual([false, false, false, false, false, false, false, true, true, true]);
 });
 
 test('switches to the light colours at once and keeps them after a relaunch', async () => {

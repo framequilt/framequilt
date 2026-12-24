@@ -54,8 +54,7 @@ export const buildMenuTemplate = ({ isMac, isDev, appName, onAction }: MenuOptio
     {
       label: t('menu.edit'),
       submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
+        ...items('history'),
         separator,
         { role: 'cut' },
         { role: 'copy' },

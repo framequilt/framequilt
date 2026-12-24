@@ -2,7 +2,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, ipcMain, Menu, nativeTheme, screen, session, type IpcMainInvokeEvent } from 'electron';
 import { menuActionChannel } from '../shared/ipc';
-import { menuActions } from '../shared/menu';
+import { menuActions, pageShortcut, type MenuActionId } from '../shared/menu';
+import { t } from './i18n';
 import { registerHandler } from './ipc';
 import { buildMenuTemplate } from './menu';
 import { isAllowedNavigation } from './navigation';
@@ -44,6 +45,10 @@ const createWindow = (store: SettingsStore): void => {
   });
   mainWindow = window;
   if (saved?.maximized) window.maximize();
+  // The page handles undo and redo itself (text fields included), so the menu must not act on the same press as well.
+  window.webContents.on('before-input-event', (_event, input) => {
+    window.webContents.setIgnoreMenuShortcuts(input.type === 'keyDown' && pageShortcut(input, process.platform === 'darwin') !== null);
+  });
 
   let saveTimer: NodeJS.Timeout | undefined;
   const saveWindowState = (): void => {
@@ -112,11 +117,14 @@ const start = async (): Promise<void> => {
     nativeTheme.themeSource = next.appearance;
     return next;
   });
-  registerHandler(ipcMain, isTrustedSender, 'menu:setState', ({ enabled }) => {
+  registerHandler(ipcMain, isTrustedSender, 'menu:setState', ({ enabled, labels = {} }) => {
+    const named: Partial<Record<MenuActionId, string>> = labels;
     const menu = Menu.getApplicationMenu();
     for (const action of menuActions) {
       const item = menu?.getMenuItemById(action.id);
-      if (item) item.enabled = enabled.includes(action.id);
+      if (!item) continue;
+      item.enabled = enabled.includes(action.id);
+      item.label = named[action.id] ?? t(action.labelKey);
     }
     return null;
   });

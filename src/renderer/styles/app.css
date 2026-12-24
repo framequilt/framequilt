@@ -65,7 +65,6 @@ select {
   grid-area: top;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-2);
   padding-inline: var(--space-2) var(--space-1);
   background: var(--surface);
@@ -113,9 +112,75 @@ select {
   background: var(--text);
 }
 
-.top-bar-actions {
+.top-bar-actions,
+.history-controls {
   display: flex;
   gap: var(--space-half);
+}
+
+.history-controls {
+  padding-inline-end: var(--space-1);
+  border-inline-end: 1px solid var(--border);
+}
+
+.project-title {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+  padding-inline-start: var(--space-2);
+  border-inline-start: 1px solid var(--border);
+}
+
+.project-name {
+  field-sizing: content;
+  min-width: 8ch;
+  max-width: 100%;
+  height: 32px;
+  padding-inline: var(--space-1);
+  margin-inline-start: calc(-1 * var(--space-1));
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  font-size: var(--text-md);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  transition: border-color var(--motion-fast) var(--ease-out);
+}
+
+.project-name:hover {
+  border-color: var(--border);
+}
+
+.project-name:focus-visible {
+  border-color: var(--control-border);
+  background: var(--bg);
+}
+
+.save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* A filled dot plus the words, so the state does not rest on colour. */
+.save-state[data-dirty='true']::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.icon-button:disabled {
+  color: color-mix(in srgb, var(--text-muted) 45%, transparent);
+  background: transparent;
+  cursor: default;
 }
 
 .icon-button {
@@ -247,57 +312,352 @@ select {
 
 .canvas {
   grid-area: canvas;
-  display: grid;
-  place-items: center;
+  position: relative;
   min-width: 0;
   min-height: 0;
-  padding: var(--space-4);
-  overflow: auto;
+  overflow: hidden;
   background: var(--bg);
 }
 
-.canvas-empty {
+.canvas-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.canvas-viewport[data-pan='ready'] {
+  cursor: grab;
+}
+
+.canvas-viewport[data-pan='ready']:active {
+  cursor: grabbing;
+}
+
+.strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.strip-slide {
+  position: absolute;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  outline: none;
+  cursor: pointer;
+}
+
+.slide-frame {
+  position: relative;
+  transition: outline-color var(--motion-fast) var(--ease-out);
+  outline: 2px solid transparent;
+  outline-offset: 5px;
+}
+
+.slide-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* The current slide is marked by a ring with a gap and a heavier caption, not by colour alone. */
+.strip-slide[aria-selected='true'] .slide-frame {
+  outline-color: var(--text);
+}
+
+.strip-slide:hover .slide-frame {
+  outline-color: color-mix(in srgb, var(--text-muted) 45%, transparent);
+}
+
+.strip-slide[aria-selected='true']:hover .slide-frame {
+  outline-color: var(--text);
+}
+
+.strip-slide:focus-visible .slide-frame {
+  outline-color: var(--focus-ring);
+  outline-width: 3px;
+}
+
+.slide-caption {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.slide-number {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.slide-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.strip-slide[aria-selected='true'] .slide-caption {
+  color: var(--text);
+}
+
+.strip-slide[aria-selected='true'] .slide-name {
+  font-weight: 650;
+}
+
+.safe-area {
+  position: absolute;
+  pointer-events: none;
+  outline: 1px dashed color-mix(in srgb, var(--focus-ring) 80%, transparent);
+  outline-offset: -1px;
+}
+
+.add-slide {
+  position: absolute;
+  top: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-4);
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px dashed var(--control-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.add-slide:hover {
+  background: color-mix(in srgb, var(--surface-raised) 60%, transparent);
+  color: var(--text);
+}
+
+.add-slide span {
   text-align: center;
 }
 
-.canvas-empty .empty-state {
+.warnings-anchor {
+  position: absolute;
+}
+
+.slide-warnings {
+  position: relative;
+}
+
+.warnings-button {
+  display: inline-flex;
   align-items: center;
+  gap: var(--space-half);
+  height: 24px;
+  padding-inline: var(--space-1);
+  border: 1px solid var(--control-border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--warning);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
 }
 
-.canvas-empty .empty-state-title {
-  font-size: var(--text-xl);
-  font-weight: 650;
-  letter-spacing: -0.01em;
+.warnings-list {
+  position: absolute;
+  top: calc(100% + var(--space-half));
+  left: 0;
+  z-index: 1;
+  width: max-content;
+  max-width: 320px;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: var(--text-sm);
+  list-style: disc;
 }
 
-.canvas-empty .empty-state-body {
-  font-size: var(--text-md);
+.ruler {
+  position: absolute;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  z-index: 1;
 }
 
-/* Three stitched patches stand in for the slide strip until there are slides. */
-.stitch-strip {
+.ruler-x {
+  top: 0;
+  left: 20px;
+  right: 0;
+  height: 20px;
+  border-block-end: 1px solid var(--border);
+}
+
+.ruler-y {
+  top: 20px;
+  left: 0;
+  bottom: 0;
+  width: 20px;
+  border-inline-end: 1px solid var(--border);
+}
+
+/* Tick positions are viewport coordinates, so the ruler's own offset is taken back out. */
+.ruler-x > * {
+  margin-left: -20px;
+}
+
+.ruler-y > * {
+  margin-top: -20px;
+}
+
+.ruler-corner {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  width: 20px;
+  height: 20px;
+  background: var(--surface);
+  border-block-end: 1px solid var(--border);
+  border-inline-end: 1px solid var(--border);
+}
+
+.ruler-extent {
+  position: absolute;
+  background: var(--surface-raised);
+}
+
+.ruler-x .ruler-extent {
+  top: 0;
+  bottom: 0;
+}
+
+.ruler-y .ruler-extent {
+  left: 0;
+  right: 0;
+}
+
+.ruler-tick {
+  position: absolute;
+  background: currentColor;
+  opacity: 0.55;
+}
+
+.ruler-x .ruler-tick {
+  bottom: 0;
+  width: 1px;
+  height: 4px;
+}
+
+.ruler-y .ruler-tick {
+  right: 0;
+  width: 4px;
+  height: 1px;
+}
+
+.ruler-x .ruler-tick-major {
+  height: 8px;
+}
+
+.ruler-y .ruler-tick-major {
+  width: 8px;
+}
+
+.ruler-tick-major {
+  opacity: 1;
+}
+
+.ruler-label {
+  position: absolute;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.ruler-x .ruler-label {
+  bottom: 9px;
+  left: 3px;
+}
+
+.ruler-y .ruler-label {
+  right: 9px;
+  top: 3px;
+  transform: rotate(-90deg) translateX(-100%);
+  transform-origin: 100% 0;
+}
+
+.canvas-controls {
+  position: absolute;
+  right: var(--space-2);
+  bottom: var(--space-2);
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 2px;
+  padding: var(--space-half);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-muted);
 }
 
-.stitch-strip span {
-  width: 72px;
-  height: 148px;
-  border: 1.5px dashed color-mix(in srgb, var(--text-muted) 55%, transparent);
-  border-radius: var(--radius-lg);
+.instrument-button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
 }
 
-.stitch-strip span:nth-child(2) {
-  width: 88px;
-  height: 180px;
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-  transform: rotate(-3deg);
+.instrument-button:hover,
+.instrument-button:focus-visible {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.instrument-button[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.zoom-level {
+  min-width: 52px;
+}
+
+.instrument-divider {
+  width: 1px;
+  height: 20px;
+  margin-inline: var(--space-half);
+  background: var(--border);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .inspector {
@@ -449,4 +809,48 @@ select {
 .dialog-error {
   font-size: var(--text-sm);
   color: var(--danger);
+}
+
+.section-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.section-subhead {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.shape-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.action-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 36px;
+  padding-inline: 12px 14px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+
+.action-button:hover {
+  background: var(--border);
+}
+
+.section-hint {
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-muted);
 }
