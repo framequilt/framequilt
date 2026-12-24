@@ -5,22 +5,21 @@
   "private": true,
   "license": "PolyForm-Perimeter-1.0.0",
   "description": "Make App Store and Google Play screenshot sets offline.",
+  "author": "Framequilt contributors",
+  "packageManager": "pnpm@12.11.2",
   "main": "out/main/index.js",
   "type": "module",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.e2e.json --noEmit",
+    "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.e2e.json --noEmit && tsc -p tests/packaged/tsconfig.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
     "test:e2e": "electron-vite build && playwright test",
     "pack:dir": "electron-vite build && electron-builder --dir",
-    "dist": "electron-vite build && electron-builder"
-  },
-  "dependencies": {
-    "ajv": "^8.20.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "dist": "electron-vite build && electron-builder",
+    "test:packaged": "playwright test -c tests/packaged/playwright.config.ts",
+    "icon": "electron scripts/render-icon.js"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -29,10 +28,13 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "ajv": "^8.20.0",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "eslint": "^10.17.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.77.0",
     "vite": "^8.4.5",

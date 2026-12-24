@@ -22,5 +22,6 @@ export default defineConfig({
   },
   renderer: {
     plugins: [cspMeta(), react()],
+    build: { minify: true },
   },
 });

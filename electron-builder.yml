@@ -1,10 +1,38 @@
 appId: com.framequilt.app
 productName: Framequilt
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
 directories:
   output: release
+# Without this, electron-builder infers a GitHub update feed from the git remote.
+publish: null
 files:
   - out/**
   - package.json
 mac:
   # Local builds stay unsigned; do not pick up whatever identity the keychain holds.
   identity: null
+  category: public.app-category.graphics-design
+  target:
+    - target: dmg
+      arch: universal
+    - target: zip
+      arch: universal
+win:
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+    - target: portable
+      arch: [x64, arm64]
+nsis:
+  # One installer per architecture, so each file name carries its arch.
+  buildUniversalInstaller: false
+portable:
+  buildUniversalInstaller: false
+  artifactName: ${productName}-${version}-${os}-${arch}-portable.${ext}
+linux:
+  category: Graphics
+  target:
+    - target: AppImage
+      arch: x64
+    - target: deb
+      arch: x64
