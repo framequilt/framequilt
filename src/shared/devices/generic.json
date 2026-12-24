@@ -1,0 +1,32 @@
+{
+  "id": "dev.framequilt.generic-devices",
+  "name": "Generic devices",
+  "version": "1.0.0",
+  "license": "PolyForm-Perimeter-1.0.0",
+  "devices": [
+    {
+      "id": "generic-phone",
+      "label": "Generic phone",
+      "kind": "phone",
+      "body": { "w": 1000, "h": 2080, "cornerRadius": 150 },
+      "screen": { "x": 44, "y": 44, "w": 912, "h": 1992, "cornerRadius": 110 },
+      "finishes": [
+        { "id": "graphite", "label": "Graphite", "colour": "#2B2D31" },
+        { "id": "silver", "label": "Silver", "colour": "#D8DADD" },
+        { "id": "sage", "label": "Sage", "colour": "#8FA79A" }
+      ]
+    },
+    {
+      "id": "generic-tablet",
+      "label": "Generic tablet",
+      "kind": "tablet",
+      "body": { "w": 1720, "h": 2300, "cornerRadius": 110 },
+      "screen": { "x": 76, "y": 76, "w": 1568, "h": 2148, "cornerRadius": 44 },
+      "finishes": [
+        { "id": "graphite", "label": "Graphite", "colour": "#2B2D31" },
+        { "id": "silver", "label": "Silver", "colour": "#D8DADD" },
+        { "id": "sand", "label": "Sand", "colour": "#CDBA9C" }
+      ]
+    }
+  ]
+}
