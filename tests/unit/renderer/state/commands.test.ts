@@ -1,0 +1,491 @@
+import { describe, expect, it } from 'vitest';
+import { rotatePoint } from '../../../../src/renderer/engine/geometry';
+import { applyCommand, type Command, type LayerPatch, type UnsetKey } from '../../../../src/renderer/state/commands';
+import { createEditorState, type EditorState } from '../../../../src/renderer/state/editor';
+import type { Layer, Point, Project } from '../../../../src/shared/model/types';
+import { deps, group, layer, layersOf, projectWith, run, shape, stateWith } from './fixtures';
+
+const ids = (state: EditorState, slideIndex = 0): string[] => layersOf(state, slideIndex).map((candidate) => candidate.id);
+const box = (target: Layer) => ({ x: target.x, y: target.y, width: target.w, height: target.h });
+const select = (state: EditorState, layerIds: string[]): EditorState => applyCommand(state, { type: 'select', layerIds }, deps());
+
+// Where a corner of a layer lands on the slide once its own rotation and each enclosing group's rotation apply, as the engine draws it.
+const worldCorner = (state: EditorState, id: string, corner: Point = { x: 0, y: 0 }): Point => {
+  const target = layer(state, id);
+  let point = rotatePoint({ x: target.x + corner.x * target.w, y: target.y + corner.y * target.h }, box(target), target.rotation);
+  for (let child = target; ; ) {
+    const parent = layersOf(state).find((candidate) => candidate.type === 'group' && candidate.children.includes(child.id));
+    if (!parent) return point;
+    point = rotatePoint(point, box(parent), parent.rotation);
+    child = parent;
+  }
+};
+
+const expectSamePoint = (actual: Point, expected: Point): void => {
+  expect(actual.x).toBeCloseTo(expected.x, 9);
+  expect(actual.y).toBeCloseTo(expected.y, 9);
+};
+
+const unchanged = (state: EditorState, command: Command): void => {
+  expect(applyCommand(state, command, deps())).toBe(state);
+};
+
+describe('layer commands', () => {
+  it('adds a layer on top of the current slide with a new id and selects it', () => {
+    const after = run(stateWith([shape('a')]), { type: 'addLayer', layer: shape('ignored', { name: 'Box' }) });
+    const added = layersOf(after).at(-1);
+    expect(layersOf(after)).toHaveLength(2);
+    expect(added?.id).not.toBe('ignored');
+    expect(added?.name).toBe('Box');
+    expect(after.selection).toEqual([added?.id]);
+    expect(after.dirty).toBe(true);
+  });
+
+  it('refuses a layer that would pass the 500 layer limit', () => {
+    const full = stateWith(Array.from({ length: 500 }, (_, index) => shape(`l${String(index)}`)));
+    unchanged(full, { type: 'addLayer', layer: shape('x') });
+  });
+
+  it('refuses a layer that points at an asset the project does not hold', () => {
+    const image: Layer = { ...shape('i'), type: 'image', asset: 'f'.repeat(64), fit: 'cover' };
+    unchanged(stateWith([]), { type: 'addLayer', layer: image });
+  });
+
+  it('deletes layers, skips locked ones and prunes the selection', () => {
+    const start = select(stateWith([shape('a'), shape('b', { locked: true }), shape('c')]), ['a', 'b']);
+    const after = run(start, { type: 'deleteLayers', layerIds: ['a', 'b'] });
+    expect(ids(after)).toEqual(['b', 'c']);
+    expect(after.selection).toEqual(['b']);
+  });
+
+  it('removes a deleted layer from the group that lists it', () => {
+    const after = run(stateWith([shape('a'), shape('b'), group('g', ['a', 'b'])]), { type: 'deleteLayers', layerIds: ['a'] });
+    expect(layer(after, 'g')).toMatchObject({ children: ['b'] });
+  });
+
+  it('removes a group, and an outer group left empty by it, when its last child goes', () => {
+    const after = run(stateWith([shape('a'), group('g', ['a']), group('outer', ['g']), shape('z')]), { type: 'deleteLayers', layerIds: ['a'] });
+    expect(ids(after)).toEqual(['z']);
+  });
+
+  it('deletes the layers a deleted group holds', () => {
+    const after = run(stateWith([shape('a'), shape('b'), group('g', ['a', 'b']), shape('z')]), { type: 'deleteLayers', layerIds: ['g'] });
+    expect(ids(after)).toEqual(['z']);
+  });
+
+  it('duplicates a layer above the original, offset by 20 units, with a new id, and selects the copy', () => {
+    const after = run(stateWith([shape('a'), shape('b')]), { type: 'duplicateLayers', layerIds: ['a'] });
+    const copy = layersOf(after)[1];
+    expect(ids(after)).toEqual(['a', copy?.id, 'b']);
+    expect(copy).toMatchObject({ ...shape('a'), id: copy?.id, x: 120, y: 120 });
+    expect(after.selection).toEqual([copy?.id]);
+  });
+
+  it('duplicates a group with its children under new ids', () => {
+    const after = run(stateWith([shape('a'), shape('b'), group('g', ['a', 'b'])]), { type: 'duplicateLayers', layerIds: ['g'] });
+    expect(layersOf(after)).toHaveLength(6);
+    const copy = layersOf(after).find((candidate) => candidate.type === 'group' && candidate.id !== 'g');
+    if (copy?.type !== 'group') throw new Error('group not copied');
+    expect(copy.children).toHaveLength(2);
+    for (const child of copy.children) {
+      expect(['a', 'b']).not.toContain(child);
+      expect(layer(after, child)).toMatchObject({ x: 120, y: 120 });
+    }
+    expect(new Set(ids(after)).size).toBe(6);
+  });
+
+  it('adds the copy of a grouped layer to the same group', () => {
+    const after = run(stateWith([shape('a'), group('g', ['a'])]), { type: 'duplicateLayers', layerIds: ['a'] });
+    const copyId = ids(after)[1] ?? '';
+    expect(layer(after, 'g')).toMatchObject({ children: ['a', copyId] });
+  });
+
+  it('moves layers by their deltas and skips locked ones', () => {
+    const after = run(stateWith([shape('a'), shape('b', { locked: true })]), {
+      type: 'moveLayers',
+      moves: [
+        { id: 'a', dx: 5, dy: -7 },
+        { id: 'b', dx: 5, dy: -7 },
+      ],
+    });
+    expect(layer(after, 'a')).toMatchObject({ x: 105, y: 93 });
+    expect(layer(after, 'b')).toMatchObject({ x: 100, y: 100 });
+  });
+
+  it('moves the children of a moved group with it', () => {
+    const start = stateWith([shape('a', { rotation: 15 }), group('g', ['a'], { rotation: 30 })]);
+    const before = worldCorner(start, 'a');
+    const after = run(start, { type: 'moveLayers', moves: [{ id: 'g', dx: 40, dy: 10 }] });
+    expectSamePoint(worldCorner(after, 'a'), { x: before.x + 40, y: before.y + 10 });
+  });
+
+  it('moves a layer inside a rotated group by the delta as seen on the slide', () => {
+    const start = stateWith([shape('a'), group('g', ['a'], { rotation: 90 })]);
+    const before = worldCorner(start, 'a');
+    const after = run(start, { type: 'moveLayers', moves: [{ id: 'a', dx: 30, dy: 0 }] });
+    expectSamePoint(worldCorner(after, 'a'), { x: before.x + 30, y: before.y });
+  });
+
+  it('refuses a move that leaves the design range', () => {
+    unchanged(stateWith([shape('a')]), { type: 'moveLayers', moves: [{ id: 'a', dx: 200_000, dy: 0 }] });
+  });
+
+  it('resizes a layer to the given box', () => {
+    const after = run(stateWith([shape('a')]), { type: 'resizeLayer', layerId: 'a', x: 10, y: 20, w: 30, h: 40 });
+    expect(layer(after, 'a')).toMatchObject({ x: 10, y: 20, w: 30, h: 40 });
+  });
+
+  it('refuses a negative size and skips a locked layer', () => {
+    unchanged(stateWith([shape('a')]), { type: 'resizeLayer', layerId: 'a', x: 0, y: 0, w: -1, h: 10 });
+    unchanged(stateWith([shape('a', { locked: true })]), { type: 'resizeLayer', layerId: 'a', x: 0, y: 0, w: 1, h: 10 });
+  });
+
+  it('scales the children of a resized group with it', () => {
+    const start = stateWith([shape('a', { x: 100, y: 100, w: 200, h: 100 }), group('g', ['a'], { x: 0, y: 0, w: 1000, h: 1000 })]);
+    const after = run(start, { type: 'resizeLayer', layerId: 'g', x: 0, y: 0, w: 500, h: 2000 });
+    expect(layer(after, 'a')).toMatchObject({ x: 50, y: 200, w: 100, h: 200 });
+  });
+
+  it.each([
+    [90, 90],
+    [450, 90],
+    [-400, -40],
+    [720, 0],
+  ])('rotates to %d and stores %d', (rotation, stored) => {
+    const after = run(stateWith([shape('a')]), { type: 'rotateLayers', layerIds: ['a'], rotation });
+    expect(layer(after, 'a').rotation).toBe(stored);
+  });
+
+  it('skips locked layers when rotating', () => {
+    unchanged(stateWith([shape('a', { locked: true })]), { type: 'rotateLayers', layerIds: ['a'], rotation: 10 });
+  });
+
+  it('turns the children of a rotated group about the group centre', () => {
+    const start = stateWith([shape('a', { rotation: 10 }), group('g', ['a'], { x: 0, y: 0, w: 400, h: 400 })]);
+    const corners = [{ x: 0, y: 0 }, { x: 1, y: 1 }];
+    const before = corners.map((corner) => worldCorner(start, 'a', corner));
+    const after = run(start, { type: 'rotateLayers', layerIds: ['g'], rotation: 35 });
+    corners.forEach((corner, index) => {
+      expectSamePoint(worldCorner(after, 'a', corner), rotatePoint(before[index] ?? corner, { x: 0, y: 0, width: 400, height: 400 }, 35));
+    });
+  });
+
+  it('restores the children when a group is rotated and rotated back', () => {
+    const start = stateWith([shape('a', { rotation: 10 }), group('inner', ['a'], { rotation: -20 }), group('g', ['inner'], { rotation: 5 })]);
+    const turned = run(start, { type: 'rotateLayers', layerIds: ['g'], rotation: 77 });
+    const back = run(turned, { type: 'rotateLayers', layerIds: ['g'], rotation: 5 });
+    for (const id of ['a', 'inner', 'g']) {
+      for (const key of ['x', 'y', 'w', 'h', 'rotation'] as const) expect(layer(back, id)[key]).toBeCloseTo(layer(start, id)[key], 9);
+    }
+  });
+
+  it.each<[string, LayerPatch, Partial<Layer>]>([
+    ['name', { name: 'Hero' }, { name: 'Hero' }],
+    ['opacity', { opacity: 0.4 }, { opacity: 0.4 }],
+    ['hidden', { hidden: true }, { hidden: true }],
+    ['locked', { locked: true }, { locked: true }],
+  ])('sets the %s of a layer', (_field, patch, expected) => {
+    const after = run(stateWith([shape('a')]), { type: 'setLayerProps', layerIds: ['a'], patch });
+    expect(layer(after, 'a')).toMatchObject(expected);
+  });
+
+  it('unlocks a locked layer', () => {
+    const after = run(stateWith([shape('a', { locked: true })]), { type: 'setLayerProps', layerIds: ['a'], patch: { locked: false } });
+    expect(layer(after, 'a').locked).toBe(false);
+  });
+
+  it('clears optional fields listed in unset', () => {
+    const start = stateWith([shape('a', { shadow: { colour: '#000000', blur: 4, offsetX: 0, offsetY: 2 }, blendMode: 'multiply', cornerRadius: 8 })]);
+    const after = run(start, { type: 'setLayerProps', layerIds: ['a'], patch: { type: 'shape' }, unset: ['shadow', 'cornerRadius'] });
+    expect(layer(after, 'a')).not.toHaveProperty('shadow');
+    expect(layer(after, 'a')).not.toHaveProperty('cornerRadius');
+    expect(layer(after, 'a')).toMatchObject({ blendMode: 'multiply' });
+  });
+
+  it('does not accept a required field in unset', () => {
+    // @ts-expect-error name is required on every layer, so it cannot be unset
+    const key: UnsetKey = 'name';
+    expect(key).toBe('name');
+  });
+
+  it('changes nothing when the fields to unset are already absent', () => {
+    unchanged(stateWith([shape('a')]), { type: 'setLayerProps', layerIds: ['a'], patch: {}, unset: ['shadow'] });
+  });
+
+  it('applies a type-specific patch only to layers of that type', () => {
+    const text: Layer = {
+      ...shape('t'),
+      type: 'text',
+      content: { en: 'Hi' },
+      fontId: 'inter',
+      weight: 700,
+      size: 80,
+      lineHeight: 1.1,
+      letterSpacing: 0,
+      align: 'center',
+      colours: { base: '#000000', highlight: '#FF0000', accent: '#00FF00' },
+      autoFit: false,
+    };
+    const after = run(stateWith([shape('a'), text]), { type: 'setLayerProps', layerIds: ['a', 't'], patch: { type: 'shape', fill: '#00FF00' } });
+    expect(layer(after, 'a')).toMatchObject({ fill: '#00FF00' });
+    expect(layer(after, 't')).toEqual(text);
+  });
+
+  it.each<[string, LayerPatch]>([
+    ['an empty name', { name: '' }],
+    ['an opacity above 1', { opacity: 2 }],
+  ])('refuses %s', (_case, patch) => {
+    unchanged(stateWith([shape('a')]), { type: 'setLayerProps', layerIds: ['a'], patch });
+  });
+
+  it.each<[string, 'forward' | 'front' | number, string[]]>([
+    ['forward', 'forward', ['b', 'a', 'c']],
+    ['to the front', 'front', ['b', 'c', 'a']],
+    ['to index 2', 2, ['b', 'c', 'a']],
+  ])('brings a layer %s among its siblings', (_name, to, expected) => {
+    expect(ids(run(stateWith([shape('a'), shape('b'), shape('c')]), { type: 'reorderLayer', layerId: 'a', to }))).toEqual(expected);
+  });
+
+  it('returns the same state when sending the bottom layer to the back', () => {
+    unchanged(stateWith([shape('a'), shape('b')]), { type: 'reorderLayer', layerId: 'a', to: 'back' });
+  });
+
+  it('sends a layer to the back', () => {
+    expect(ids(run(stateWith([shape('a'), shape('b'), shape('c')]), { type: 'reorderLayer', layerId: 'c', to: 'back' }))).toEqual(['c', 'a', 'b']);
+  });
+
+  it('sends a layer backward', () => {
+    expect(ids(run(stateWith([shape('a'), shape('b'), shape('c')]), { type: 'reorderLayer', layerId: 'c', to: 'backward' }))).toEqual(['a', 'c', 'b']);
+  });
+
+  it('keeps a reorder among the siblings of a group, leaving other layers in place', () => {
+    const start = stateWith([shape('a'), shape('x'), shape('b'), group('g', ['a', 'b']), shape('y')]);
+    expect(ids(run(start, { type: 'reorderLayer', layerId: 'a', to: 'front' }))).toEqual(['b', 'x', 'a', 'g', 'y']);
+  });
+
+  it('groups layers into the bounds of the children, at the top child position, and selects the group', () => {
+    const start = stateWith([shape('a', { x: 0, y: 0, w: 100, h: 100 }), shape('z'), shape('b', { x: 300, y: 50, w: 100, h: 200, rotation: 90 }), shape('top')]);
+    const after = run(start, { type: 'groupLayers', layerIds: ['b', 'a'], name: 'Group' });
+    const created = layersOf(after)[3];
+    expect(ids(after)).toEqual(['a', 'z', 'b', created?.id, 'top']);
+    expect(created).toMatchObject({ type: 'group', name: 'Group', x: 0, y: 0, w: 450, h: 200, rotation: 0, children: ['a', 'b'] });
+    expect(after.selection).toEqual([created?.id]);
+  });
+
+  it('keeps a new group inside the group its children came from', () => {
+    const after = run(stateWith([shape('a'), shape('b'), group('g', ['a', 'b'])]), { type: 'groupLayers', layerIds: ['a'], name: 'Inner' });
+    const inner = layersOf(after).find((candidate) => candidate.name === 'Inner');
+    expect(layer(after, 'g')).toMatchObject({ children: ['b', inner?.id] });
+  });
+
+  it('refuses to group layers that sit in different groups', () => {
+    unchanged(stateWith([shape('a'), shape('b'), group('g', ['a'])]), { type: 'groupLayers', layerIds: ['a', 'b'], name: 'G' });
+  });
+
+  it('ungroups a rotated group without moving its children on the slide, and selects them', () => {
+    const start = stateWith([shape('a', { rotation: 10 }), shape('b'), group('inner', ['b'], { rotation: 20 }), group('g', ['a', 'inner'], { x: 0, y: 0, w: 400, h: 300, rotation: 30 })]);
+    const corners = ['a', 'b'].map((id) => worldCorner(start, id, { x: 1, y: 0 }));
+    const after = run(start, { type: 'ungroupLayer', layerId: 'g' });
+    expect(ids(after)).toEqual(['a', 'b', 'inner']);
+    expect(layer(after, 'a').rotation).toBeCloseTo(40, 9);
+    ['a', 'b'].forEach((id, index) => { expectSamePoint(worldCorner(after, id, { x: 1, y: 0 }), corners[index] ?? { x: 0, y: 0 }); });
+    expect(after.selection).toEqual(['a', 'inner']);
+  });
+
+  describe('group fit', () => {
+    const tilted = (): EditorState =>
+      stateWith([shape('a', { x: 100, y: 100, w: 200, h: 100, rotation: 10 }), shape('b', { x: 400, y: 300, w: 100, h: 150 }), group('g', ['a', 'b'], { x: 0, y: 0, w: 800, h: 600, rotation: 37 })]);
+    const corners = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }];
+    // Where the engine would draw a child box under the group as it stood before the command.
+    const drawnUnder = (target: Layer, under: Layer): Point[] =>
+      corners.map((corner) => rotatePoint(rotatePoint({ x: target.x + corner.x * target.w, y: target.y + corner.y * target.h }, box(target), target.rotation), box(under), under.rotation));
+    const expectFitted = (state: EditorState): void => {
+      const g = layer(state, 'g');
+      if (g.type !== 'group') throw new Error('not a group');
+      const points = g.children.flatMap((id) => {
+        const child = layer(state, id);
+        return corners.map((corner) => rotatePoint({ x: child.x + corner.x * child.w, y: child.y + corner.y * child.h }, box(child), child.rotation));
+      });
+      expect(g.x).toBeCloseTo(Math.min(...points.map((point) => point.x)), 9);
+      expect(g.y).toBeCloseTo(Math.min(...points.map((point) => point.y)), 9);
+      expect(g.x + g.w).toBeCloseTo(Math.max(...points.map((point) => point.x)), 9);
+      expect(g.y + g.h).toBeCloseTo(Math.max(...points.map((point) => point.y)), 9);
+    };
+
+    it('refits a rotated group to a moved child without moving any child on the slide', () => {
+      const start = tilted();
+      const expected = {
+        a: drawnUnder(layer(start, 'a'), layer(start, 'g')).map((point) => ({ x: point.x + 25, y: point.y - 40 })),
+        b: drawnUnder(layer(start, 'b'), layer(start, 'g')),
+      };
+      const after = run(start, { type: 'moveLayers', moves: [{ id: 'a', dx: 25, dy: -40 }] });
+      expectFitted(after);
+      for (const id of ['a', 'b'] as const) corners.forEach((corner, index) => { expectSamePoint(worldCorner(after, id, corner), expected[id][index] ?? corner); });
+    });
+
+    it('refits a rotated group to a resized child without moving any child on the slide', () => {
+      const start = tilted();
+      const resized = { ...layer(start, 'b'), x: 380, y: 280, w: 300, h: 50 };
+      const expected = { a: drawnUnder(layer(start, 'a'), layer(start, 'g')), b: drawnUnder(resized, layer(start, 'g')) };
+      const after = run(start, { type: 'resizeLayer', layerId: 'b', x: 380, y: 280, w: 300, h: 50 });
+      expectFitted(after);
+      for (const id of ['a', 'b'] as const) corners.forEach((corner, index) => { expectSamePoint(worldCorner(after, id, corner), expected[id][index] ?? corner); });
+    });
+
+    it('refits an unrotated group without changing its children', () => {
+      const after = run(stateWith([shape('a'), shape('b', { x: 400 }), group('g', ['a', 'b'])]), { type: 'deleteLayers', layerIds: ['b'] });
+      expect(layer(after, 'g')).toMatchObject({ x: 100, y: 100, w: 200, h: 100 });
+      expect(layer(after, 'a')).toEqual(shape('a'));
+    });
+
+    it('refits nested groups from the inside out', () => {
+      const start = stateWith([shape('a', { x: 0, y: 0, w: 100, h: 100 }), shape('b', { x: 200, y: 0, w: 100, h: 100 }), group('inner', ['a', 'b'], { x: 0, y: 0, w: 300, h: 100 }), shape('c', { x: 0, y: 200, w: 100, h: 100 }), group('outer', ['inner', 'c'], { x: 0, y: 0, w: 300, h: 300 })]);
+      const after = run(start, { type: 'moveLayers', moves: [{ id: 'b', dx: 500, dy: 0 }] });
+      expect(layer(after, 'inner')).toMatchObject({ x: 0, y: 0, w: 800, h: 100 });
+      expect(layer(after, 'outer')).toMatchObject({ x: 0, y: 0, w: 800, h: 300 });
+    });
+  });
+
+  it('copies layers to another slide with new ids, remapping group children', () => {
+    const start = stateWith([shape('a'), group('g', ['a'])], [shape('other')]);
+    const after = run(start, { type: 'copyLayersToSlide', layerIds: ['g'], slideId: 'slide-1' });
+    expect(layersOf(after, 0)).toBe(layersOf(start, 0));
+    const [other, child, copy] = layersOf(after, 1);
+    expect(other?.id).toBe('other');
+    expect(copy).toMatchObject({ type: 'group', children: [child?.id] });
+    expect([child?.id, copy?.id]).not.toContain('a');
+    expect([child?.id, copy?.id]).not.toContain('g');
+  });
+
+  it('copies a layer that uses an asset, sharing the asset by hash', () => {
+    const hash = 'a'.repeat(64);
+    const project: Project = { ...projectWith([{ ...shape('i'), type: 'image', asset: hash, fit: 'cover' }], []), assets: [{ sha256: hash, ext: 'png', kind: 'image' }] };
+    const after = run(createEditorState(project), { type: 'copyLayersToSlide', layerIds: ['i'], slideId: 'slide-1' });
+    expect(layersOf(after, 1)[0]).toMatchObject({ type: 'image', asset: hash });
+    expect(after.project.assets).toBe(project.assets);
+  });
+
+  it('copies a layer out of a rotated group to the same place on the slide', () => {
+    const start = stateWith([shape('a'), group('g', ['a'], { rotation: 45 })], []);
+    const after = run(start, { type: 'copyLayersToSlide', layerIds: ['a'], slideId: 'slide-1' });
+    const copy = layersOf(after, 1)[0];
+    expect(copy?.rotation).toBeCloseTo(45, 9);
+    const onSlide = createEditorState({ ...after.project, slides: [after.project.slides[1] ?? { ...after.project.slides[0], layers: [] }] } as Project);
+    expectSamePoint(worldCorner(onSlide, copy?.id ?? ''), worldCorner(start, 'a'));
+  });
+});
+
+describe('slide commands', () => {
+  const three = (): EditorState => stateWith([shape('a')], [shape('b')], [shape('c')]);
+
+  it('adds a blank slide after the current one and makes it current', () => {
+    const after = run(three(), { type: 'addSlide', name: 'New' });
+    const added = after.project.slides[1];
+    expect(after.project.slides.map((slide) => slide.id)).toEqual(['slide-0', added?.id, 'slide-1', 'slide-2']);
+    expect(added).toMatchObject({ name: 'New', layers: [], groupId: after.sizeGroupId });
+    expect(after.slideId).toBe(added?.id);
+  });
+
+  it('refuses a slide past the limit of 200', () => {
+    unchanged(stateWith(...Array.from({ length: 200 }, (): Layer[] => [])), { type: 'addSlide', name: 'New' });
+  });
+
+  it('duplicates a slide with new ids for the slide and every layer, remapping group children', () => {
+    const start = stateWith([shape('a'), group('g', ['a'])], []);
+    const after = run(start, { type: 'duplicateSlide', slideId: 'slide-0' });
+    const copy = after.project.slides[1];
+    expect(after.slideId).toBe(copy?.id);
+    expect(copy?.id).not.toBe('slide-0');
+    const [child, copiedGroup] = copy?.layers ?? [];
+    expect(copiedGroup).toMatchObject({ type: 'group', children: [child?.id] });
+    expect([child?.id, copiedGroup?.id]).not.toContain('a');
+    expect([child?.id, copiedGroup?.id]).not.toContain('g');
+  });
+
+  it.each([
+    ['the next slide', 'slide-1', 'slide-2'],
+    ['the previous slide when it was last', 'slide-2', 'slide-1'],
+  ])('moves the current slide to %s after deleting it', (_name, current, expected) => {
+    const start = applyCommand(three(), { type: 'setCurrentSlide', slideId: current }, deps());
+    const after = run(start, { type: 'deleteSlide', slideId: current });
+    expect(after.project.slides).toHaveLength(2);
+    expect(after.slideId).toBe(expected);
+  });
+
+  it('never deletes the last slide of a size group', () => {
+    unchanged(stateWith([shape('a')]), { type: 'deleteSlide', slideId: 'slide-0' });
+  });
+
+  it('reorders, renames and annotates slides', () => {
+    expect(run(three(), { type: 'reorderSlide', slideId: 'slide-0', index: 2 }).project.slides.map((slide) => slide.id)).toEqual(['slide-1', 'slide-2', 'slide-0']);
+    expect(run(three(), { type: 'renameSlide', slideId: 'slide-1', name: 'Intro' }).project.slides[1]?.name).toBe('Intro');
+    expect(run(three(), { type: 'setSlideNotes', slideId: 'slide-1', notes: 'Say hi' }).project.slides[1]?.notes).toBe('Say hi');
+  });
+
+  it('clears slide notes set to an empty string', () => {
+    const noted = run(three(), { type: 'setSlideNotes', slideId: 'slide-1', notes: 'Say hi' });
+    expect(run(noted, { type: 'setSlideNotes', slideId: 'slide-1', notes: '' }).project.slides[1]).not.toHaveProperty('notes');
+  });
+
+  it('refuses an empty slide name', () => {
+    unchanged(three(), { type: 'renameSlide', slideId: 'slide-1', name: '' });
+  });
+
+  it('sets a slide background and refuses one that points at a missing panorama', () => {
+    const after = run(three(), { type: 'setSlideBackground', slideId: 'slide-1', background: { type: 'solid', colour: '#123456' } });
+    expect(after.project.slides[1]?.background).toEqual({ type: 'solid', colour: '#123456' });
+    unchanged(three(), { type: 'setSlideBackground', slideId: 'slide-1', background: { type: 'panorama', panoramaId: 'missing' } });
+  });
+});
+
+describe('selection and view commands', () => {
+  const start = (): EditorState => stateWith([shape('a'), shape('b', { hidden: true }), shape('c'), group('g', ['c'])], [shape('d')]);
+  const apply = (state: EditorState, command: Command): EditorState => applyCommand(state, command, deps());
+
+  it('selects, adds to and toggles the selection in selection order', () => {
+    const selected = apply(start(), { type: 'select', layerIds: ['c', 'a'] });
+    expect(selected.selection).toEqual(['c', 'a']);
+    expect(apply(selected, { type: 'addToSelection', layerIds: ['a', 'b'] }).selection).toEqual(['c', 'a', 'b']);
+    expect(apply(selected, { type: 'toggleSelection', layerId: 'c' }).selection).toEqual(['a']);
+    expect(apply(selected, { type: 'toggleSelection', layerId: 'g' }).selection).toEqual(['c', 'a', 'g']);
+    expect(apply(selected, { type: 'clearSelection' }).selection).toEqual([]);
+  });
+
+  it('selects a hidden layer when asked by id', () => {
+    expect(apply(start(), { type: 'select', layerIds: ['b'] }).selection).toEqual(['b']);
+  });
+
+  it('ignores ids that are not on the current slide', () => {
+    expect(apply(start(), { type: 'select', layerIds: ['d', 'a'] }).selection).toEqual(['a']);
+  });
+
+  it('selects every visible top-level layer of the slide', () => {
+    expect(apply(start(), { type: 'selectAll' }).selection).toEqual(['a', 'g']);
+  });
+
+  it('returns the same state when the selection does not change', () => {
+    const selected = apply(start(), { type: 'select', layerIds: ['a'] });
+    expect(apply(selected, { type: 'select', layerIds: ['a'] })).toBe(selected);
+  });
+
+  it('clears the selection when the current slide changes', () => {
+    const after = apply(apply(start(), { type: 'select', layerIds: ['a'] }), { type: 'setCurrentSlide', slideId: 'slide-1' });
+    expect(after).toMatchObject({ slideId: 'slide-1', selection: [] });
+  });
+
+  it('sets a locale the project has and ignores one it does not', () => {
+    const withFrench: Project = { ...projectWith([]), locales: [{ code: 'en', label: 'English', dir: 'ltr', isDefault: true }, { code: 'fr', label: 'Français', dir: 'ltr', isDefault: false }] };
+    const state = createEditorState(withFrench);
+    expect(state.locale).toBe('en');
+    expect(apply(state, { type: 'setLocale', code: 'fr' }).locale).toBe('fr');
+    expect(apply(state, { type: 'setLocale', code: 'de' })).toBe(state);
+  });
+
+  it('switches size group to its first slide', () => {
+    const base = projectWith([shape('a')], [shape('b')]);
+    const tablet = { id: 'tablet', label: 'Tablet', designSpace: { width: 2048, height: 2732 }, targetSizeIds: ['ipad-13'] };
+    const project: Project = { ...base, sizeGroups: [...base.sizeGroups, tablet], slides: [...base.slides, { ...(base.slides[0] ?? ({} as never)), id: 'tab-0', groupId: 'tablet', layers: [] }] };
+    const after = apply(createEditorState(project), { type: 'setSizeGroup', groupId: 'tablet' });
+    expect(after).toMatchObject({ sizeGroupId: 'tablet', slideId: 'tab-0', selection: [] });
+  });
+});

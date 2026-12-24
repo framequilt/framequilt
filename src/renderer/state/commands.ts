@@ -1,0 +1,449 @@
+import { groupedIds } from '../engine/strip';
+import { rotatedBounds } from '../engine/geometry';
+import { checkIntegrity } from '../../shared/model/integrity';
+import type { Background, GroupLayer, Id, Layer, LayerBase, Project, Slide } from '../../shared/model/types';
+import type { EditorDeps, EditorState } from './editor';
+import {
+  ancestorsOf,
+  boundsOfPoints,
+  boxOf,
+  descendantsOf,
+  frameVector,
+  liftOut,
+  normaliseRotation,
+  parentOf,
+  pruneGroups,
+  refitGroups,
+  remapIds,
+  rootsOf,
+  translate,
+} from './tree';
+
+export type LayerMove = { id: Id; dx: number; dy: number };
+
+type Editable<L> = Partial<Omit<L, 'id' | 'type' | 'children' | 'x' | 'y' | 'w' | 'h' | 'rotation'>>;
+
+/** Without `type` a patch sets shared fields on every layer; with it, only layers of that type change. */
+export type LayerPatch = Editable<LayerBase> | { [T in Layer['type']]: Editable<Extract<Layer, { type: T }>> & { type: T } }[Layer['type']];
+
+type OptionalKeys<L> = { [K in keyof L]-?: object extends Pick<L, K> ? K : never }[keyof L];
+
+/** Optional layer fields a patch can remove; required fields cannot be listed. */
+export type UnsetKey = Layer extends infer L ? (L extends Layer ? OptionalKeys<L> : never) : never;
+
+export type ReorderTarget = 'forward' | 'backward' | 'front' | 'back' | number;
+
+/** Commands that change the project; each is one undo step. Layer commands act on the current slide. */
+export type EditCommand =
+  | { type: 'addLayer'; layer: Exclude<Layer, GroupLayer> }
+  | { type: 'deleteLayers'; layerIds: Id[] }
+  | { type: 'duplicateLayers'; layerIds: Id[] }
+  | { type: 'moveLayers'; moves: LayerMove[] }
+  | { type: 'resizeLayer'; layerId: Id; x: number; y: number; w: number; h: number }
+  | { type: 'rotateLayers'; layerIds: Id[]; rotation: number }
+  | { type: 'setLayerProps'; layerIds: Id[]; patch: LayerPatch; unset?: UnsetKey[] }
+  | { type: 'reorderLayer'; layerId: Id; to: ReorderTarget }
+  | { type: 'groupLayers'; layerIds: Id[]; name: string }
+  | { type: 'ungroupLayer'; layerId: Id }
+  | { type: 'copyLayersToSlide'; layerIds: Id[]; slideId: Id }
+  | { type: 'addSlide'; name: string }
+  | { type: 'duplicateSlide'; slideId: Id }
+  | { type: 'deleteSlide'; slideId: Id }
+  | { type: 'reorderSlide'; slideId: Id; index: number }
+  | { type: 'renameSlide'; slideId: Id; name: string }
+  | { type: 'setSlideNotes'; slideId: Id; notes: string }
+  | { type: 'setSlideBackground'; slideId: Id; background: Background };
+
+export type ViewCommand =
+  | { type: 'select'; layerIds: Id[] }
+  | { type: 'addToSelection'; layerIds: Id[] }
+  | { type: 'toggleSelection'; layerId: Id }
+  | { type: 'clearSelection' }
+  | { type: 'selectAll' }
+  | { type: 'setCurrentSlide'; slideId: Id }
+  | { type: 'setLocale'; code: string }
+  | { type: 'setSizeGroup'; groupId: Id };
+
+/** Edits that share a `gestureId` merge into one undo step. */
+export type Command = (EditCommand | ViewCommand) & { gestureId?: string };
+
+/** String catalog key naming each kind of undo step. */
+export const historyLabels: Record<EditCommand['type'], string> = {
+  addLayer: 'history.addLayer',
+  deleteLayers: 'history.deleteLayers',
+  duplicateLayers: 'history.duplicateLayers',
+  moveLayers: 'history.moveLayers',
+  resizeLayer: 'history.resizeLayer',
+  rotateLayers: 'history.rotateLayers',
+  setLayerProps: 'history.setLayerProps',
+  reorderLayer: 'history.reorderLayer',
+  groupLayers: 'history.groupLayers',
+  ungroupLayer: 'history.ungroupLayer',
+  copyLayersToSlide: 'history.copyLayersToSlide',
+  addSlide: 'history.addSlide',
+  duplicateSlide: 'history.duplicateSlide',
+  deleteSlide: 'history.deleteSlide',
+  reorderSlide: 'history.reorderSlide',
+  renameSlide: 'history.renameSlide',
+  setSlideNotes: 'history.setSlideNotes',
+  setSlideBackground: 'history.setSlideBackground',
+};
+
+const offsetOnDuplicate = 20;
+const maxSlides = 200;
+const maxLayers = 500;
+const coordinateLimit = 100_000;
+
+const between = (value: number, low: number, high: number): boolean => value >= low && value <= high;
+const nameOk = (name: string): boolean => between(name.length, 1, 200);
+
+const layerOk = (layer: Layer): boolean =>
+  nameOk(layer.name) &&
+  between(layer.x, -coordinateLimit, coordinateLimit) &&
+  between(layer.y, -coordinateLimit, coordinateLimit) &&
+  between(layer.w, 0, coordinateLimit) &&
+  between(layer.h, 0, coordinateLimit) &&
+  between(layer.rotation, -360, 360) &&
+  between(layer.opacity, 0, 1) &&
+  (layer.type !== 'group' || between(layer.children.length, 1, maxLayers));
+
+// Only slides the command replaced need checking; untouched ones passed before.
+const withinLimits = (before: Project, after: Project): boolean => {
+  const old = new Set(before.slides);
+  return (
+    after.slides.length <= maxSlides &&
+    after.slides.every(
+      (slide) => old.has(slide) || (nameOk(slide.name) && (slide.notes ?? '').length <= 20_000 && slide.layers.length <= maxLayers && slide.layers.every(layerOk)),
+    )
+  );
+};
+
+const slideOf = (project: Project, id: Id): Slide | undefined => project.slides.find((slide) => slide.id === id);
+
+const layerIn = (layers: readonly Layer[], id: Id): Layer | undefined => layers.find((layer) => layer.id === id);
+
+const replaceSlide = (project: Project, slide: Slide): Project => ({ ...project, slides: project.slides.map((candidate) => (candidate.id === slide.id ? slide : candidate)) });
+
+const insertAt = <T>(items: readonly T[], index: number, ...added: T[]): T[] => [...items.slice(0, index), ...added, ...items.slice(index)];
+
+/** What an edit produced: null when it changes nothing. */
+type Edit = { project: Project; slideId?: Id; selection?: Id[] } | null;
+
+const editLayers = (project: Project, slideId: Id, change: (layers: Layer[]) => Layer[] | null): Project | null => {
+  const slide = slideOf(project, slideId);
+  const layers = slide && change(slide.layers);
+  return slide && layers ? replaceSlide(project, { ...slide, layers }) : null;
+};
+
+const editSlide = (project: Project, slideId: Id, change: (slide: Slide) => Slide): Project | null => {
+  const slide = slideOf(project, slideId);
+  const next = slide && change(slide);
+  return next && next !== slide ? replaceSlide(project, next) : null;
+};
+
+const withProject = (project: Project | null, rest: Omit<NonNullable<Edit>, 'project'> = {}): Edit => (project ? { project, ...rest } : null);
+
+const unlocked = (layers: readonly Layer[], ids: readonly Id[]): Id[] => ids.filter((id) => layerIn(layers, id)?.locked === false);
+
+const deleteLayers = (layers: Layer[], ids: readonly Id[]): Layer[] | null => {
+  const targets = unlocked(layers, ids);
+  if (targets.length === 0) return null;
+  const gone = new Set(targets.flatMap((id) => [id, ...descendantsOf(layers, id)]));
+  return pruneGroups(layers.filter((layer) => !gone.has(layer.id)));
+};
+
+// A layer and what it holds, in slide order, under new ids and shifted by `offset`.
+const cloneTree = (layers: readonly Layer[], rootId: Id, newId: () => Id, offset: number): { layers: Layer[]; rootId: Id } => {
+  const inside = new Set([rootId, ...descendantsOf(layers, rootId)]);
+  const subtree = layers.filter((layer) => inside.has(layer.id));
+  const copies = remapIds(subtree, newId).map((layer) => translate(layer, offset, offset));
+  return { layers: copies, rootId: copies[subtree.findIndex((layer) => layer.id === rootId)]?.id ?? rootId };
+};
+
+const duplicateLayers = (layers: Layer[], ids: readonly Id[], newId: () => Id): { layers: Layer[]; copies: Id[] } | null => {
+  const roots = rootsOf(layers, ids);
+  if (roots.length === 0) return null;
+  let next = layers;
+  const copies: Id[] = [];
+  for (const root of roots) {
+    const clone = cloneTree(layers, root, newId, offsetOnDuplicate);
+    next = insertAt(next, next.findIndex((layer) => layer.id === root) + 1, ...clone.layers);
+    const parent = parentOf(next, root);
+    if (parent) {
+      const children = insertAt(parent.children, parent.children.indexOf(root) + 1, clone.rootId);
+      next = next.map((layer) => (layer === parent ? { ...parent, children } : layer));
+    }
+    copies.push(clone.rootId);
+  }
+  return { layers: next, copies };
+};
+
+const moveLayers = (layers: Layer[], moves: readonly LayerMove[]): Layer[] | null => {
+  const moved = new Set(moves.map((move) => move.id));
+  const updates = new Map<Id, Layer>();
+  for (const move of moves) {
+    const layer = layerIn(layers, move.id);
+    if (!layer || layer.locked || (move.dx === 0 && move.dy === 0)) continue;
+    // A group carries its children, so a child moved alongside its group would move twice.
+    if (ancestorsOf(layers, layer.id).some((group) => moved.has(group.id))) continue;
+    const { x, y } = frameVector(layers, layer.id, { x: move.dx, y: move.dy });
+    for (const id of [layer.id, ...descendantsOf(layers, layer.id)]) {
+      const current = updates.get(id) ?? layerIn(layers, id);
+      if (current) updates.set(id, translate(current, x, y));
+    }
+  }
+  return updates.size === 0 ? null : layers.map((layer) => updates.get(layer.id) ?? layer);
+};
+
+const resizeLayer = (layers: Layer[], command: Extract<EditCommand, { type: 'resizeLayer' }>): Layer[] | null => {
+  const layer = layerIn(layers, command.layerId);
+  const { x, y, w, h } = command;
+  if (!layer || layer.locked || (layer.x === x && layer.y === y && layer.w === w && layer.h === h)) return null;
+  const scaleX = layer.w === 0 ? 1 : w / layer.w;
+  const scaleY = layer.h === 0 ? 1 : h / layer.h;
+  // shortcut: children keep their own rotation, so a rotated child under a non-uniform scale is approximated by its scaled box.
+  const inside = new Set(descendantsOf(layers, layer.id));
+  return layers.map((current) => {
+    if (current === layer) return { ...layer, x, y, w, h };
+    if (!inside.has(current.id)) return current;
+    return { ...current, x: x + (current.x - layer.x) * scaleX, y: y + (current.y - layer.y) * scaleY, w: current.w * scaleX, h: current.h * scaleY };
+  });
+};
+
+const rotateLayers = (layers: Layer[], ids: readonly Id[], rotation: number): Layer[] | null => {
+  const degrees = normaliseRotation(rotation);
+  const targets = new Set(unlocked(layers, ids).filter((id) => layerIn(layers, id)?.rotation !== degrees));
+  // The engine draws a group's children turned with the group, so they need no rewrite.
+  return targets.size === 0 ? null : layers.map((layer) => (targets.has(layer.id) ? { ...layer, rotation: degrees } : layer));
+};
+
+const without = <T extends object>(value: T, keys: readonly string[]): T =>
+  Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key))) as T;
+
+const patchApplies = (layer: Layer, patch: LayerPatch, unset: readonly UnsetKey[]): boolean =>
+  ('type' in patch ? patch.type === layer.type : true) &&
+  (Object.entries(patch).some(([key, value]) => !Object.is((layer as Record<string, unknown>)[key], value)) || unset.some((key) => key in layer));
+
+const setLayerProps = (layers: Layer[], ids: readonly Id[], patch: LayerPatch, unset: readonly UnsetKey[]): Layer[] | null => {
+  const targets = new Set(ids.filter((id) => {
+    const layer = layerIn(layers, id);
+    return layer !== undefined && patchApplies(layer, patch, unset);
+  }));
+  if (targets.size === 0) return null;
+  return layers.map((layer) => {
+    if (!targets.has(layer.id)) return layer;
+    // patchApplies checked the type, so the spread keeps the layer's own variant.
+    return without({ ...layer, ...patch } as Layer, unset);
+  });
+};
+
+const reorderLayer = (layers: Layer[], id: Id, to: ReorderTarget): Layer[] | null => {
+  const layer = layerIn(layers, id);
+  if (!layer) return null;
+  const parent = parentOf(layers, id);
+  const grouped = groupedIds(layers);
+  const siblings = layers.filter((candidate) => (parent ? parent.children.includes(candidate.id) : !grouped.has(candidate.id)));
+  const from = siblings.indexOf(layer);
+  const last = siblings.length - 1;
+  const target = to === 'forward' ? from + 1 : to === 'backward' ? from - 1 : to === 'front' ? last : to === 'back' ? 0 : Math.min(Math.max(Math.trunc(to), 0), last);
+  if (target === from || target < 0 || target > last) return null;
+  const order = insertAt(siblings.filter((candidate) => candidate !== layer), target, layer);
+  // Siblings keep the slots they held in the slide list; only which sibling fills each slot changes.
+  const slots = new Set(siblings);
+  let next = 0;
+  return layers.map((candidate) => (slots.has(candidate) ? (order[next++] ?? candidate) : candidate));
+};
+
+const groupLayers = (layers: Layer[], ids: readonly Id[], name: string, id: Id): Layer[] | null => {
+  const wanted = new Set(ids);
+  const members = layers.filter((layer) => wanted.has(layer.id));
+  const parents = new Set(members.map((layer) => parentOf(layers, layer.id)));
+  const [parent] = parents;
+  const top = members.at(-1);
+  if (!top || parents.size !== 1) return null;
+  const bounds = boundsOfPoints(
+    members.flatMap((layer) => {
+      const box = rotatedBounds(boxOf(layer), layer.rotation);
+      return [{ x: box.x, y: box.y }, { x: box.x + box.width, y: box.y + box.height }];
+    }),
+  );
+  const children = members.map((layer) => layer.id);
+  const created: GroupLayer = { id, name, x: bounds.x, y: bounds.y, w: bounds.width, h: bounds.height, rotation: 0, opacity: 1, locked: false, hidden: false, type: 'group', children };
+  const next = insertAt(layers, layers.indexOf(top) + 1, created);
+  return parent ? next.map((layer) => (layer === parent ? { ...parent, children: [...parent.children.filter((child) => !wanted.has(child)), id] } : layer)) : next;
+};
+
+const ungroupLayer = (layers: Layer[], id: Id): Layer[] | null => {
+  const group = layerIn(layers, id);
+  if (group?.type !== 'group') return null;
+  const lifted = new Map(group.children.flatMap((child) => [...liftOut(layers, child, group)]));
+  const parent = parentOf(layers, id);
+  return layers.flatMap((layer): Layer[] => {
+    if (layer === group) return [];
+    if (layer === parent) return [{ ...parent, children: parent.children.flatMap((child) => (child === id ? group.children : [child])) }];
+    return [lifted.get(layer.id) ?? layer];
+  });
+};
+
+// Copies keep their place on the slide: each root is lifted out of the groups that enclose it before it is cloned.
+const copiesFor = (layers: readonly Layer[], ids: readonly Id[], newId: () => Id): Layer[] =>
+  rootsOf(layers, ids).flatMap((root) => {
+    const inside = new Set([root, ...descendantsOf(layers, root)]);
+    let subtree = layers.filter((layer) => inside.has(layer.id));
+    for (const group of ancestorsOf(layers, root)) {
+      const lifted = liftOut(subtree, root, group);
+      subtree = subtree.map((layer) => lifted.get(layer.id) ?? layer);
+    }
+    return cloneTree(subtree, root, newId, 0).layers;
+  });
+
+const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): Edit => {
+  const { project, slideId } = state;
+  const onSlide = (change: (layers: Layer[]) => Layer[] | null): Project | null => editLayers(project, slideId, change);
+  switch (command.type) {
+    case 'addLayer': {
+      const id = deps.newId();
+      return withProject(onSlide((layers) => [...layers, { ...command.layer, id }]), { selection: [id] });
+    }
+    case 'deleteLayers':
+      return withProject(onSlide((layers) => deleteLayers(layers, command.layerIds)));
+    case 'duplicateLayers': {
+      let copies: Id[] = [];
+      const next = onSlide((layers) => {
+        const result = duplicateLayers(layers, command.layerIds, deps.newId);
+        copies = result?.copies ?? [];
+        return result?.layers ?? null;
+      });
+      return withProject(next, { selection: copies });
+    }
+    case 'moveLayers':
+      return withProject(onSlide((layers) => moveLayers(layers, command.moves)));
+    case 'resizeLayer':
+      return withProject(onSlide((layers) => resizeLayer(layers, command)));
+    case 'rotateLayers':
+      return withProject(onSlide((layers) => rotateLayers(layers, command.layerIds, command.rotation)));
+    case 'setLayerProps':
+      return withProject(onSlide((layers) => setLayerProps(layers, command.layerIds, command.patch, command.unset ?? [])));
+    case 'reorderLayer':
+      return withProject(onSlide((layers) => reorderLayer(layers, command.layerId, command.to)));
+    case 'groupLayers': {
+      const id = deps.newId();
+      return withProject(onSlide((layers) => groupLayers(layers, command.layerIds, command.name, id)), { selection: [id] });
+    }
+    case 'ungroupLayer': {
+      const group = layerIn(slideOf(project, slideId)?.layers ?? [], command.layerId);
+      return withProject(onSlide((layers) => ungroupLayer(layers, command.layerId)), { selection: group?.type === 'group' ? group.children : [] });
+    }
+    case 'copyLayersToSlide': {
+      const copies = copiesFor(slideOf(project, slideId)?.layers ?? [], command.layerIds, deps.newId);
+      return copies.length === 0 ? null : withProject(editLayers(project, command.slideId, (layers) => [...layers, ...copies]));
+    }
+    case 'addSlide': {
+      const current = slideOf(project, slideId);
+      if (!current) return null;
+      const slide: Slide = { id: deps.newId(), groupId: current.groupId, name: command.name, background: { type: 'solid', colour: '#FFFFFF' }, layers: [] };
+      return { project: { ...project, slides: insertAt(project.slides, project.slides.indexOf(current) + 1, slide) }, slideId: slide.id, selection: [] };
+    }
+    case 'duplicateSlide': {
+      const source = slideOf(project, command.slideId);
+      if (!source) return null;
+      const slide: Slide = { ...source, id: deps.newId(), layers: remapIds(source.layers, deps.newId) };
+      return { project: { ...project, slides: insertAt(project.slides, project.slides.indexOf(source) + 1, slide) }, slideId: slide.id, selection: [] };
+    }
+    case 'deleteSlide': {
+      const slide = slideOf(project, command.slideId);
+      const siblings = project.slides.filter((candidate) => candidate.groupId === slide?.groupId);
+      if (!slide || siblings.length < 2) return null;
+      const at = siblings.indexOf(slide);
+      const neighbour = siblings[at + 1] ?? siblings[at - 1] ?? slide;
+      const slides = project.slides.filter((candidate) => candidate !== slide);
+      return slideId === slide.id ? { project: { ...project, slides }, slideId: neighbour.id, selection: [] } : { project: { ...project, slides } };
+    }
+    case 'reorderSlide': {
+      const slide = slideOf(project, command.slideId);
+      const from = slide ? project.slides.indexOf(slide) : -1;
+      const index = Math.trunc(command.index);
+      if (!slide || index === from || index < 0 || index >= project.slides.length) return null;
+      return { project: { ...project, slides: insertAt(project.slides.filter((candidate) => candidate !== slide), index, slide) } };
+    }
+    case 'renameSlide':
+      return withProject(editSlide(project, command.slideId, (slide) => (slide.name === command.name ? slide : { ...slide, name: command.name })));
+    case 'setSlideNotes':
+      return withProject(editSlide(project, command.slideId, (slide) => {
+        if (slide.notes === command.notes || (command.notes === '' && slide.notes === undefined)) return slide;
+        return command.notes === '' ? without(slide, ['notes']) : { ...slide, notes: command.notes };
+      }));
+    case 'setSlideBackground':
+      return withProject(editSlide(project, command.slideId, (slide) => ({ ...slide, background: command.background })));
+  }
+};
+
+// Only these edits take references (assets, panoramas, locale text) from the caller.
+const checksReferences = new Set<EditCommand['type']>(['addLayer', 'setLayerProps', 'setSlideBackground']);
+
+const isEdit = (command: Command): command is EditCommand & { gestureId?: string } => Object.hasOwn(historyLabels, command.type);
+
+const sameIds = (a: readonly Id[], b: readonly Id[]): boolean => a.length === b.length && a.every((id, index) => id === b[index]);
+
+const withSelection = (state: EditorState, ids: readonly Id[]): EditorState => {
+  const layers = slideOf(state.project, state.slideId)?.layers ?? [];
+  const selection = [...new Set(ids)].filter((id) => layerIn(layers, id));
+  return sameIds(selection, state.selection) ? state : { ...state, selection };
+};
+
+const applyView = (state: EditorState, command: ViewCommand): EditorState => {
+  switch (command.type) {
+    case 'select':
+      return withSelection(state, command.layerIds);
+    case 'addToSelection':
+      return withSelection(state, [...state.selection, ...command.layerIds]);
+    case 'toggleSelection':
+      return withSelection(
+        state,
+        state.selection.includes(command.layerId) ? state.selection.filter((id) => id !== command.layerId) : [...state.selection, command.layerId],
+      );
+    case 'clearSelection':
+      return withSelection(state, []);
+    case 'selectAll': {
+      const layers = slideOf(state.project, state.slideId)?.layers ?? [];
+      const grouped = groupedIds(layers);
+      return withSelection(state, layers.filter((layer) => !layer.hidden && !grouped.has(layer.id)).map((layer) => layer.id));
+    }
+    case 'setCurrentSlide': {
+      const slide = slideOf(state.project, command.slideId);
+      return !slide || slide.id === state.slideId ? state : { ...state, slideId: slide.id, sizeGroupId: slide.groupId, selection: [] };
+    }
+    case 'setLocale':
+      return command.code === state.locale || !state.project.locales.some((locale) => locale.code === command.code) ? state : { ...state, locale: command.code };
+    case 'setSizeGroup': {
+      const slide = state.project.slides.find((candidate) => candidate.groupId === command.groupId);
+      return !slide || command.groupId === state.sizeGroupId ? state : { ...state, slideId: slide.id, sizeGroupId: slide.groupId, selection: [] };
+    }
+  }
+};
+
+const refitChanged = (before: Project, after: Project): Project => {
+  const old = new Set(before.slides);
+  return {
+    ...after,
+    slides: after.slides.map((slide) => {
+      const previous = before.slides.find((candidate) => candidate.id === slide.id);
+      return old.has(slide) || !previous ? slide : { ...slide, layers: refitGroups(previous.layers, slide.layers) };
+    }),
+  };
+};
+
+/** Pure: returns the same state object when the command changes nothing or would break a schema limit. */
+export const applyCommand = (state: EditorState, command: Command, deps: EditorDeps): EditorState => {
+  if (!isEdit(command)) return applyView(state, command);
+  const applied = applyEdit(state, command, deps);
+  const edit = applied && { ...applied, project: refitChanged(state.project, applied.project) };
+  if (!edit || edit.project === state.project || !withinLimits(state.project, edit.project)) return state;
+  if (checksReferences.has(command.type) && checkIntegrity(edit.project).length > 0) return state;
+  const slideId = edit.slideId ?? state.slideId;
+  const slide = slideOf(edit.project, slideId);
+  if (!slide) return state;
+  const layers = new Set(slide.layers.map((layer) => layer.id));
+  const selection = (edit.selection ?? state.selection).filter((id) => layers.has(id));
+  return { ...state, project: edit.project, slideId, sizeGroupId: slide.groupId, selection, dirty: true };
+};

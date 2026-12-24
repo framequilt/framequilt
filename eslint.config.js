@@ -13,6 +13,7 @@ const uiLibraries = {
   group: ['react-*', '@react-*/*', 'scheduler', 'i18next', 'i18next/*', 'lucide-react', 'lucide-react/*'],
   message: 'The render engine stays framework-free so preview and export share it.',
 };
+const stateLibraries = { group: uiLibraries.group, message: 'Editor state stays framework-free so it can be tested and driven without a view.' };
 
 const literalMessage = 'Put user-visible text in src/shared/locales/en.json and render it with t().';
 const textAttributes = '/^(aria-label|aria-description|aria-roledescription|aria-placeholder|aria-valuetext|title|alt|placeholder|label)$/';
@@ -56,6 +57,10 @@ export default defineConfig(
     rules: {
       'no-restricted-imports': ['error', { paths: [electron], patterns: [...nodeBuiltins, react, uiLibraries] }],
     },
+  },
+  {
+    files: ['src/renderer/state/**'],
+    rules: { 'no-restricted-imports': ['error', { paths: [electron], patterns: [...nodeBuiltins, react, stateLibraries] }] },
   },
   {
     files: ['src/shared/**'],
