@@ -31,6 +31,8 @@ portable:
   artifactName: ${productName}-${version}-${os}-${arch}-portable.${ext}
 linux:
   category: Graphics
+  # The deb target needs a maintainer address. This one receives no mail.
+  maintainer: Framequilt contributors <framequilt@users.noreply.github.com>
   target:
     - target: AppImage
       arch: x64
