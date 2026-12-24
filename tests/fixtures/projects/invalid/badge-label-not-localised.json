@@ -1,0 +1,70 @@
+{
+  "id": "5d0c8a61-3f2e-4b7a-9c14-2e8f6b1d7a30",
+  "name": "Lantern",
+  "schemaVersion": 1,
+  "createdAt": "2026-01-10T08:00:00.000Z",
+  "updatedAt": "2026-01-10T08:00:00.000Z",
+  "locales": [
+    {
+      "code": "en",
+      "label": "English",
+      "dir": "ltr",
+      "isDefault": true
+    }
+  ],
+  "sizeGroups": [
+    {
+      "id": "9a7e2b04-6c1d-4f83-a5e9-0b3c7d2f8e61",
+      "label": "Phone portrait",
+      "designSpace": {
+        "width": 1320,
+        "height": 2868
+      },
+      "targetSizeIds": [
+        "iphone-6.9"
+      ]
+    }
+  ],
+  "slides": [
+    {
+      "id": "c3f19e57-8b2a-4d06-b7c4-5a1e9f0d3b28",
+      "groupId": "9a7e2b04-6c1d-4f83-a5e9-0b3c7d2f8e61",
+      "name": "Slide 1",
+      "background": {
+        "type": "solid",
+        "colour": "#FFFFFF"
+      },
+      "layers": [
+        {
+          "id": "7f2c9e14-5b3a-4d81-a6e0-1c8d4b2f9e57",
+          "name": "Award",
+          "x": 400,
+          "y": 2300,
+          "w": 520,
+          "h": 240,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "award",
+          "value": {
+            "en": "No. 1"
+          },
+          "label": "Top pick in Lifestyle",
+          "colours": {
+            "background": "#1D3557",
+            "foreground": "#F1FAEE"
+          },
+          "variant": "laurel"
+        }
+      ]
+    }
+  ],
+  "panoramas": [],
+  "assets": [],
+  "settings": {
+    "format": "png",
+    "namingTemplate": "{locale}/{store}/{size}/{index}-{slide}"
+  }
+}

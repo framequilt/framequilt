@@ -1,0 +1,90 @@
+{
+  "id": "5d0c8a61-3f2e-4b7a-9c14-2e8f6b1d7a30",
+  "name": "Lantern",
+  "schemaVersion": 1,
+  "createdAt": "2026-01-10T08:00:00.000Z",
+  "updatedAt": "2026-01-10T08:00:00.000Z",
+  "locales": [
+    {
+      "code": "en",
+      "label": "English",
+      "dir": "ltr",
+      "isDefault": true
+    }
+  ],
+  "sizeGroups": [
+    {
+      "id": "9a7e2b04-6c1d-4f83-a5e9-0b3c7d2f8e61",
+      "label": "Phone portrait",
+      "designSpace": {
+        "width": 1320,
+        "height": 2868
+      },
+      "targetSizeIds": [
+        "iphone-6.9"
+      ]
+    }
+  ],
+  "slides": [
+    {
+      "id": "c3f19e57-8b2a-4d06-b7c4-5a1e9f0d3b28",
+      "groupId": "9a7e2b04-6c1d-4f83-a5e9-0b3c7d2f8e61",
+      "name": "Slide 1",
+      "background": {
+        "type": "mesh",
+        "base": "#101820",
+        "glows": [
+          {
+            "colour": "#F2AA4C",
+            "x": 0.0,
+            "y": 0.5,
+            "radius": 0.4,
+            "opacity": 0.6
+          },
+          {
+            "colour": "#F2AA4C",
+            "x": 0.1,
+            "y": 0.5,
+            "radius": 0.4,
+            "opacity": 0.6
+          },
+          {
+            "colour": "#F2AA4C",
+            "x": 0.2,
+            "y": 0.5,
+            "radius": 0.4,
+            "opacity": 0.6
+          },
+          {
+            "colour": "#F2AA4C",
+            "x": 0.30000000000000004,
+            "y": 0.5,
+            "radius": 0.4,
+            "opacity": 0.6
+          },
+          {
+            "colour": "#F2AA4C",
+            "x": 0.4,
+            "y": 0.5,
+            "radius": 0.4,
+            "opacity": 0.6
+          },
+          {
+            "colour": "#F2AA4C",
+            "x": 0.5,
+            "y": 0.5,
+            "radius": 0.4,
+            "opacity": 0.6
+          }
+        ]
+      },
+      "layers": []
+    }
+  ],
+  "panoramas": [],
+  "assets": [],
+  "settings": {
+    "format": "png",
+    "namingTemplate": "{locale}/{store}/{size}/{index}-{slide}"
+  }
+}

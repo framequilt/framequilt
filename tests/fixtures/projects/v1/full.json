@@ -1,0 +1,712 @@
+{
+  "id": "878f2cd0-ee3c-4230-98e9-7b28d6dc18ab",
+  "name": "Tidepool launch set",
+  "schemaVersion": 1,
+  "createdAt": "2026-03-02T09:15:00.000Z",
+  "updatedAt": "2026-03-04T17:40:12.500Z",
+  "brand": {
+    "name": "Tidepool",
+    "icon": "5555555555555555555555555555555555555555555555555555555555555555",
+    "palette": [
+      "#0B1E2D",
+      "#7FD1C7",
+      "#FFC857",
+      "#F7F4EC"
+    ],
+    "fontIds": [
+      "harbour-sans"
+    ]
+  },
+  "themeRef": {
+    "packId": "dev.framequilt.shoreline",
+    "version": "1.2.0",
+    "variantId": "dusk"
+  },
+  "locales": [
+    {
+      "code": "en",
+      "label": "English",
+      "dir": "ltr",
+      "isDefault": true
+    },
+    {
+      "code": "ar",
+      "label": "العربية",
+      "dir": "rtl",
+      "isDefault": false
+    },
+    {
+      "code": "de",
+      "label": "Deutsch",
+      "dir": "ltr",
+      "isDefault": false
+    }
+  ],
+  "sizeGroups": [
+    {
+      "id": "7eb0fb83-94a1-4153-bf1b-ce661898e482",
+      "label": "Phone portrait",
+      "designSpace": {
+        "width": 1320,
+        "height": 2868
+      },
+      "targetSizeIds": [
+        "iphone-6.9",
+        "iphone-6.5",
+        "android-phone"
+      ]
+    },
+    {
+      "id": "0cdc8874-9754-4796-88f9-c15837484fe6",
+      "label": "Tablet",
+      "designSpace": {
+        "width": 2064,
+        "height": 2752
+      },
+      "targetSizeIds": [
+        "ipad-13",
+        "android-tablet-10"
+      ]
+    }
+  ],
+  "slides": [
+    {
+      "id": "ec370176-4146-43f8-a2fd-fe7a2dd0d8d7",
+      "groupId": "7eb0fb83-94a1-4153-bf1b-ce661898e482",
+      "name": "Shoreline 1",
+      "background": {
+        "type": "panorama",
+        "panoramaId": "c1019d8c-0dde-445b-9f78-7f09a7224759"
+      },
+      "layers": [
+        {
+          "id": "08f26e5e-ad58-408c-bf16-5363ddff9798",
+          "name": "Headline one",
+          "x": 110,
+          "y": 180,
+          "w": 1100,
+          "h": 420,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Log every *tide* in one tap",
+            "ar": "سجّل كل *مدّ* بلمسة واحدة",
+            "de": "Jede *Flut* mit einem Tipp"
+          },
+          "fontId": "harbour-sans",
+          "weight": 700,
+          "size": 112,
+          "lineHeight": 1.05,
+          "letterSpacing": -0.01,
+          "align": "start",
+          "colours": {
+            "base": "#F7F4EC",
+            "highlight": "#FFC857",
+            "accent": "#7FD1C7"
+          },
+          "autoFit": true
+        },
+        {
+          "id": "a734df66-a094-4650-9210-0443c367c3e5",
+          "name": "Phone one",
+          "x": 210,
+          "y": 760,
+          "w": 900,
+          "h": 1950,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "device",
+          "deviceId": "slate-phone",
+          "finishId": "graphite",
+          "style": "flat",
+          "tilt": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotAsset": "1111111111111111111111111111111111111111111111111111111111111111",
+          "screenshotFit": "cover",
+          "screenshotOffset": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotScale": 1,
+          "frameShadow": true,
+          "glare": false
+        },
+        {
+          "id": "beb1e478-0012-4c87-af59-c4013b469737",
+          "name": "Wave ribbon",
+          "x": 900,
+          "y": 2100,
+          "w": 1800,
+          "h": 520,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "spanSlides": true,
+          "blendMode": "screen",
+          "type": "element",
+          "packId": "dev.framequilt.shoreline",
+          "elementId": "wave-ribbon",
+          "tint": "#7FD1C7CC"
+        }
+      ],
+      "focalPoint": {
+        "x": 0.5,
+        "y": 0.35
+      },
+      "notes": "Opening frame; keep the ribbon crossing into the next slide."
+    },
+    {
+      "id": "37762b2a-899e-4965-9875-96e7c3b76813",
+      "groupId": "7eb0fb83-94a1-4153-bf1b-ce661898e482",
+      "name": "Shoreline 2",
+      "background": {
+        "type": "panorama",
+        "panoramaId": "c1019d8c-0dde-445b-9f78-7f09a7224759"
+      },
+      "layers": [
+        {
+          "id": "36e9e857-7c38-4115-83ca-d3517879bce6",
+          "name": "Headline two",
+          "x": 110,
+          "y": 180,
+          "w": 1100,
+          "h": 420,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Know when the _fish_ bite",
+            "ar": "اعرف متى يأكل _السمك_",
+            "de": "Wissen, wann die _Fische_ beißen"
+          },
+          "fontId": "harbour-sans",
+          "weight": 700,
+          "size": 112,
+          "lineHeight": 1.05,
+          "letterSpacing": -0.01,
+          "align": "start",
+          "colours": {
+            "base": "#F7F4EC",
+            "highlight": "#FFC857",
+            "accent": "#7FD1C7"
+          },
+          "autoFit": true,
+          "maxLines": 3,
+          "outline": {
+            "colour": "#0B1E2D",
+            "width": 4
+          }
+        },
+        {
+          "id": "5c48c3ef-db5e-41e5-aa4d-575001c82fea",
+          "name": "Phone two",
+          "x": 210,
+          "y": 760,
+          "w": 900,
+          "h": 1950,
+          "rotation": -6,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "device",
+          "deviceId": "slate-phone",
+          "finishId": "graphite",
+          "style": "3d",
+          "tilt": {
+            "x": 8,
+            "y": -14
+          },
+          "screenshotAsset": "2222222222222222222222222222222222222222222222222222222222222222",
+          "screenshotFit": "contain",
+          "screenshotOffset": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotScale": 1,
+          "frameShadow": true,
+          "glare": true,
+          "shadow": {
+            "colour": "#00000066",
+            "blur": 60,
+            "offsetX": 0,
+            "offsetY": 30
+          }
+        }
+      ]
+    },
+    {
+      "id": "17f718d6-c040-47b0-b08a-5d9328b243b5",
+      "groupId": "7eb0fb83-94a1-4153-bf1b-ce661898e482",
+      "name": "Shoreline 3",
+      "background": {
+        "type": "panorama",
+        "panoramaId": "c1019d8c-0dde-445b-9f78-7f09a7224759"
+      },
+      "layers": [
+        {
+          "id": "edbc0d11-e6fe-44bb-87b1-618ddce970a7",
+          "name": "Headline three",
+          "x": 110,
+          "y": 180,
+          "w": 1100,
+          "h": 420,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Share spots with your crew",
+            "ar": "شارك الأماكن مع فريقك",
+            "de": "Teile Plätze mit deiner Crew"
+          },
+          "fontId": "harbour-sans",
+          "weight": 700,
+          "size": 112,
+          "lineHeight": 1.05,
+          "letterSpacing": -0.01,
+          "align": "start",
+          "colours": {
+            "base": "#F7F4EC",
+            "highlight": "#FFC857",
+            "accent": "#7FD1C7"
+          },
+          "autoFit": true,
+          "uppercase": true
+        },
+        {
+          "id": "7afdca6e-a784-4c4a-8dd2-3df139b878d0",
+          "name": "Rating badge",
+          "x": 760,
+          "y": 2380,
+          "w": 440,
+          "h": 260,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "rating",
+          "value": {
+            "en": "4.8",
+            "ar": "٤٫٨",
+            "de": "4,8"
+          },
+          "label": {
+            "en": "Loved by anglers",
+            "ar": "محبوب لدى الصيادين",
+            "de": "Beliebt bei Anglern"
+          },
+          "icon": "star",
+          "colours": {
+            "background": "#FFC857",
+            "foreground": "#0B1E2D"
+          },
+          "variant": "pill"
+        },
+        {
+          "id": "c3e589d9-3f04-4af8-96f7-8fbf2fbe60d5",
+          "name": "Phone three",
+          "x": 210,
+          "y": 760,
+          "w": 900,
+          "h": 1950,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "device",
+          "deviceId": "slate-phone",
+          "finishId": "graphite",
+          "style": "flat",
+          "tilt": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotAsset": null,
+          "screenshotFit": "cover",
+          "screenshotOffset": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotScale": 1,
+          "frameShadow": true,
+          "glare": false
+        }
+      ]
+    },
+    {
+      "id": "b0348e76-1269-40c5-ad53-f8a2c6ae3b7b",
+      "groupId": "7eb0fb83-94a1-4153-bf1b-ce661898e482",
+      "name": "Night tides",
+      "background": {
+        "type": "gradient",
+        "kind": "radial",
+        "x": 0.5,
+        "y": 0.2,
+        "radius": 1.1,
+        "stops": [
+          {
+            "colour": "#1B3B5A",
+            "position": 0
+          },
+          {
+            "colour": "#08131F",
+            "position": 1
+          }
+        ],
+        "grain": 0.15
+      },
+      "layers": [
+        {
+          "id": "c4298cb9-c1d8-45ad-acc9-cdb166f9d694",
+          "name": "Headline four",
+          "x": 110,
+          "y": 200,
+          "w": 1100,
+          "h": 420,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Plan trips after dark",
+            "ar": "خطط لرحلاتك بعد الغروب",
+            "de": "Plane Touren nach Sonnenuntergang"
+          },
+          "fontId": "harbour-sans",
+          "weight": 700,
+          "size": 112,
+          "lineHeight": 1.05,
+          "letterSpacing": -0.01,
+          "align": "start",
+          "colours": {
+            "base": "#F7F4EC",
+            "highlight": "#FFC857",
+            "accent": "#7FD1C7"
+          },
+          "autoFit": true
+        },
+        {
+          "id": "02757825-56fe-457c-8cec-0415023afdb3",
+          "name": "Card",
+          "x": 160,
+          "y": 2200,
+          "w": 1000,
+          "h": 400,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#FFFFFF1A",
+          "stroke": {
+            "colour": "#FFFFFF",
+            "width": 2
+          },
+          "cornerRadius": 48
+        },
+        {
+          "id": "20aa8bc3-7edd-4d44-bd20-a7a528161e52",
+          "name": "Dot",
+          "x": 200,
+          "y": 2260,
+          "w": 80,
+          "h": 80,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "ellipse",
+          "fill": "#FFC857"
+        },
+        {
+          "id": "ac083502-8386-4125-91be-26f1d4e924af",
+          "name": "Rule",
+          "x": 300,
+          "y": 2300,
+          "w": 800,
+          "h": 4,
+          "rotation": 0,
+          "opacity": 0.6,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "line",
+          "stroke": {
+            "colour": "#F7F4EC",
+            "width": 4
+          }
+        },
+        {
+          "id": "fe57327a-2805-4ec8-b337-88c186772cfa",
+          "name": "Caption card",
+          "x": 160,
+          "y": 2200,
+          "w": 1000,
+          "h": 400,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "group",
+          "children": [
+            "02757825-56fe-457c-8cec-0415023afdb3",
+            "20aa8bc3-7edd-4d44-bd20-a7a528161e52",
+            "ac083502-8386-4125-91be-26f1d4e924af"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ffdc8618-ddbe-4454-a0fb-e24c542ab571",
+      "groupId": "7eb0fb83-94a1-4153-bf1b-ce661898e482",
+      "name": "Plain",
+      "background": {
+        "type": "solid",
+        "colour": "#F7F4EC",
+        "grain": 0
+      },
+      "layers": [
+        {
+          "id": "886e37c6-cf87-4dd2-88d9-d05b5b93d40f",
+          "name": "App icon",
+          "x": 460,
+          "y": 1100,
+          "w": 400,
+          "h": 400,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "image",
+          "asset": "5555555555555555555555555555555555555555555555555555555555555555",
+          "fit": "contain"
+        }
+      ]
+    },
+    {
+      "id": "ef248834-fbc6-4b33-aa9d-e85593a3f301",
+      "groupId": "0cdc8874-9754-4796-88f9-c15837484fe6",
+      "name": "Tablet overview",
+      "background": {
+        "type": "mesh",
+        "base": "#0B1E2D",
+        "glows": [
+          {
+            "colour": "#7FD1C7",
+            "x": 0.2,
+            "y": 0.1,
+            "radius": 0.6,
+            "opacity": 0.8
+          },
+          {
+            "colour": "#FFC857",
+            "x": 0.9,
+            "y": 0.8,
+            "radius": 0.5,
+            "opacity": 0.5
+          }
+        ],
+        "grain": 0.1
+      },
+      "layers": [
+        {
+          "id": "28de3b32-5386-47d2-bfed-727a229aeff0",
+          "name": "Tablet headline",
+          "x": 110,
+          "y": 160,
+          "w": 1100,
+          "h": 420,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Your whole season at a glance",
+            "ar": "موسمك كاملاً في لمحة",
+            "de": "Deine ganze Saison auf einen Blick"
+          },
+          "fontId": "harbour-sans",
+          "weight": 700,
+          "size": 112,
+          "lineHeight": 1.05,
+          "letterSpacing": -0.01,
+          "align": "start",
+          "colours": {
+            "base": "#F7F4EC",
+            "highlight": "#FFC857",
+            "accent": "#7FD1C7"
+          },
+          "autoFit": true
+        },
+        {
+          "id": "720cadc8-538b-4ad1-9e07-9b6ab2d7dc29",
+          "name": "Tablet",
+          "x": 232,
+          "y": 700,
+          "w": 1600,
+          "h": 1900,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "device",
+          "deviceId": "slate-tablet",
+          "finishId": "graphite",
+          "style": "flat",
+          "tilt": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotAsset": "3333333333333333333333333333333333333333333333333333333333333333",
+          "screenshotFit": "cover",
+          "screenshotOffset": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotScale": 1,
+          "frameShadow": true,
+          "glare": false
+        }
+      ]
+    },
+    {
+      "id": "c31f6cb6-54fe-460c-a2d7-edad2ab185ce",
+      "groupId": "0cdc8874-9754-4796-88f9-c15837484fe6",
+      "name": "Tablet photo",
+      "background": {
+        "type": "image",
+        "asset": "4444444444444444444444444444444444444444444444444444444444444444",
+        "blur": 12,
+        "darken": 0.35,
+        "position": {
+          "x": 0.5,
+          "y": 0.6
+        },
+        "scale": 1.4
+      },
+      "layers": [
+        {
+          "id": "6233ab0b-643d-4ad6-8113-654e0d2e741d",
+          "name": "Sticker",
+          "x": 1500,
+          "y": 200,
+          "w": 400,
+          "h": 400,
+          "rotation": 12,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "element",
+          "packId": "dev.framequilt.shoreline",
+          "elementId": "buoy"
+        }
+      ]
+    },
+    {
+      "id": "5b253a9e-0e22-46e0-84e1-e6e9a042ab5c",
+      "groupId": "0cdc8874-9754-4796-88f9-c15837484fe6",
+      "name": "Tablet pattern",
+      "background": {
+        "type": "pattern",
+        "patternId": "ripples",
+        "scale": 1.5,
+        "opacity": 0.4,
+        "colours": [
+          "#0B1E2D",
+          "#163A52"
+        ],
+        "grain": 0.05
+      },
+      "layers": []
+    }
+  ],
+  "panoramas": [
+    {
+      "id": "c1019d8c-0dde-445b-9f78-7f09a7224759",
+      "background": {
+        "type": "gradient",
+        "kind": "linear",
+        "angle": 120,
+        "stops": [
+          {
+            "colour": "#0B1E2D",
+            "position": 0
+          },
+          {
+            "colour": "#1F5C73",
+            "position": 0.55
+          },
+          {
+            "colour": "#7FD1C7",
+            "position": 1
+          }
+        ],
+        "grain": 0.2
+      }
+    }
+  ],
+  "assets": [
+    {
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "ext": "png",
+      "kind": "image",
+      "width": 1320,
+      "height": 2868,
+      "sourcePath": "/Users/sam/Shots/log.png",
+      "sourceMtime": 1772442000000
+    },
+    {
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "ext": "png",
+      "kind": "image",
+      "width": 1320,
+      "height": 2868
+    },
+    {
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "ext": "webp",
+      "kind": "image",
+      "width": 2064,
+      "height": 2752
+    },
+    {
+      "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "ext": "jpg",
+      "kind": "image",
+      "width": 3000,
+      "height": 4000
+    },
+    {
+      "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "ext": "png",
+      "kind": "image",
+      "width": 1024,
+      "height": 1024
+    },
+    {
+      "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+      "ext": "woff2",
+      "kind": "font"
+    }
+  ],
+  "settings": {
+    "format": "png",
+    "namingTemplate": "{locale}/{store}/{size}/{index}-{slide}"
+  }
+}

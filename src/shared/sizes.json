@@ -1,0 +1,182 @@
+[
+  {
+    "id": "iphone-6.9",
+    "label": "iPhone 6.9\"",
+    "width": 1320,
+    "height": 2868,
+    "store": "apple",
+    "kind": "phone",
+    "orientation": "portrait",
+    "safeArea": {
+      "top": 0,
+      "right": 0,
+      "bottom": 0,
+      "left": 0
+    }
+  },
+  {
+    "id": "iphone-6.5",
+    "label": "iPhone 6.5\"",
+    "width": 1284,
+    "height": 2778,
+    "store": "apple",
+    "kind": "phone",
+    "orientation": "portrait",
+    "safeArea": {
+      "top": 0,
+      "right": 0,
+      "bottom": 0,
+      "left": 0
+    }
+  },
+  {
+    "id": "iphone-5.5",
+    "label": "iPhone 5.5\"",
+    "width": 1242,
+    "height": 2208,
+    "store": "apple",
+    "kind": "phone",
+    "orientation": "portrait",
+    "safeArea": {
+      "top": 0,
+      "right": 0,
+      "bottom": 0,
+      "left": 0
+    }
+  },
+  {
+    "id": "ipad-13",
+    "label": "iPad 13\"",
+    "width": 2064,
+    "height": 2752,
+    "store": "apple",
+    "kind": "tablet",
+    "orientation": "portrait",
+    "safeArea": {
+      "top": 0,
+      "right": 0,
+      "bottom": 0,
+      "left": 0
+    }
+  },
+  {
+    "id": "ipad-12.9",
+    "label": "iPad 12.9\"",
+    "width": 2048,
+    "height": 2732,
+    "store": "apple",
+    "kind": "tablet",
+    "orientation": "portrait",
+    "safeArea": {
+      "top": 0,
+      "right": 0,
+      "bottom": 0,
+      "left": 0
+    }
+  },
+  {
+    "id": "duo-open",
+    "label": "Foldable open (landscape)",
+    "width": 2853,
+    "height": 2007,
+    "store": "apple",
+    "kind": "foldable",
+    "orientation": "landscape",
+    "safeArea": {
+      "top": 0,
+      "right": 0,
+      "bottom": 0,
+      "left": 0
+    }
+  },
+  {
+    "id": "duo-folded",
+    "label": "Foldable folded",
+    "width": 1398,
+    "height": 2034,
+    "store": "apple",
+    "kind": "foldable",
+    "orientation": "portrait",
+    "safeArea": {
+      "top": 0,
+      "right": 0,
+      "bottom": 0,
+      "left": 0
+    }
+  },
+  {
+    "id": "android-phone",
+    "label": "Android phone",
+    "width": 1080,
+    "height": 1920,
+    "store": "google",
+    "kind": "phone",
+    "orientation": "portrait",
+    "safeArea": {
+      "top": 0,
+      "right": 0,
+      "bottom": 0,
+      "left": 0
+    }
+  },
+  {
+    "id": "android-tablet-7",
+    "label": "Android tablet 7\"",
+    "width": 1200,
+    "height": 1920,
+    "store": "google",
+    "kind": "tablet",
+    "orientation": "portrait",
+    "safeArea": {
+      "top": 0,
+      "right": 0,
+      "bottom": 0,
+      "left": 0
+    }
+  },
+  {
+    "id": "android-tablet-10",
+    "label": "Android tablet 10\"",
+    "width": 1600,
+    "height": 2560,
+    "store": "google",
+    "kind": "tablet",
+    "orientation": "portrait",
+    "safeArea": {
+      "top": 0,
+      "right": 0,
+      "bottom": 0,
+      "left": 0
+    }
+  },
+  {
+    "id": "android-tablet",
+    "label": "Android tablet (alt)",
+    "width": 1440,
+    "height": 2560,
+    "store": "google",
+    "kind": "tablet",
+    "orientation": "portrait",
+    "safeArea": {
+      "top": 0,
+      "right": 0,
+      "bottom": 0,
+      "left": 0
+    }
+  },
+  {
+    "id": "feature-graphic",
+    "label": "Feature graphic",
+    "width": 1024,
+    "height": 500,
+    "store": "google",
+    "kind": "graphic",
+    "orientation": "landscape",
+    "safeArea": {
+      "top": 0,
+      "right": 0,
+      "bottom": 0,
+      "left": 0
+    }
+  }
+]
