@@ -322,7 +322,8 @@ select {
 .canvas-viewport {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  /* clip, unlike hidden, cannot be scrolled by focus or scrollIntoView, so the view stays the only offset of the strip. */
+  overflow: clip;
   touch-action: none;
   user-select: none;
 }
