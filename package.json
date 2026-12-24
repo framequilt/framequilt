@@ -19,7 +19,8 @@
     "pack:dir": "electron-vite build && electron-builder --dir",
     "dist": "electron-vite build && electron-builder",
     "test:packaged": "playwright test -c tests/packaged/playwright.config.ts",
-    "icon": "electron scripts/render-icon.js"
+    "icon": "electron scripts/render-icon.js",
+    "postinstall": "install-electron"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
