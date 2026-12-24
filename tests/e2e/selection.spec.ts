@@ -5,6 +5,7 @@ import type { Command } from '../../src/renderer/state/commands';
 import type { Layer, Project } from '../../src/shared/model/types';
 import { editorStore, launch, root, type Launched } from './launch';
 import { perfLimit } from './limits';
+import { zoomSettled } from './settle';
 
 let launched: Launched | undefined;
 
@@ -41,14 +42,20 @@ const slideRect = async (page: Page) => {
   return box;
 };
 
+/** CSS px per design unit at the current zoom. */
+const unit = async (page: Page) => {
+  // The picture is a whole number of device pixels wide, so at a pixel ratio of 1 it can be half a pixel off; the caption has the exact width.
+  const caption = await currentSlide(page).getByTestId('slide-caption').boundingBox();
+  if (!caption) throw new Error('no slide caption');
+  return caption.width / design.width;
+};
+
 /** Viewport CSS px of a design point on the current slide. */
 const at = async (page: Page, x: number, y: number) => {
   const box = await slideRect(page);
-  return { x: box.x + (x * box.width) / design.width, y: box.y + (y * box.height) / design.height };
+  const scale = await unit(page);
+  return { x: box.x + x * scale, y: box.y + y * scale };
 };
-
-/** CSS px per design unit at the current zoom. */
-const unit = async (page: Page) => (await slideRect(page)).width / design.width;
 
 const boxOf = async (page: Page) => {
   const node = frame(page);
@@ -81,6 +88,102 @@ test('selects a layer by click and clears the selection on empty slide area', as
   await expect(frame(page)).toBeVisible();
   await expect(status(page)).toHaveText('Rectangle, shape, selected');
   expect(await boxOf(page)).toEqual({ ...square, rotation: 0 });
+});
+
+/** Five slides with a rectangle on the last, slide 4 current, and the view panned so the last slide's right edge is `inset` px inside the canvas. */
+const lastSlideAt = async (page: Page, inset: number) => {
+  const addSlide = page.getByRole('button', { name: 'Add slide', exact: true });
+  for (let i = 0; i < 4; i += 1) await addSlide.click();
+  await addShape(page, 'Rectangle');
+  await currentSlide(page).focus();
+  // With a layer selected the arrows nudge it, so Escape clears the selection first.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByRole('option').nth(3)).toHaveAttribute('aria-selected', 'true');
+  const edges = () =>
+    page.evaluate(() => {
+      const viewport = document.querySelector('.canvas-viewport')?.getBoundingClientRect();
+      const last = [...document.querySelectorAll('.slide-frame')].at(-1)?.getBoundingClientRect();
+      if (!viewport || !last) throw new Error('missing elements');
+      return { viewport: { x: viewport.x + viewport.width / 2, y: viewport.y + viewport.height / 2, right: viewport.right }, last: last.right };
+    });
+  const before = await edges();
+  await page.mouse.move(before.viewport.x, before.viewport.y);
+  await page.mouse.wheel(before.last - (before.viewport.right - inset), 0);
+  await expect.poll(async () => Math.abs((await edges()).last - (before.viewport.right - inset))).toBeLessThan(0.5);
+};
+
+/** Drags the rectangle on the last slide by 150 design units and returns the view during the drag and after it. */
+const dragOnLastSlide = async (page: Page) => {
+  const last = page.getByRole('option').last();
+  const box = await last.locator('.slide-frame').boundingBox();
+  const caption = await last.getByTestId('slide-caption').boundingBox();
+  if (!box || !caption) throw new Error('no last slide');
+  const scale = caption.width / design.width;
+  const strip = page.getByTestId('strip');
+  const before = await strip.getAttribute('style');
+  const from = { x: box.x + 660 * scale, y: box.y + 1434 * scale };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 150 * scale, from.y, { steps: 6 });
+  const during = await strip.getAttribute('style');
+  await page.mouse.up();
+  return { before, during, after: await strip.getAttribute('style') };
+};
+
+test('leaves the view alone when a drag starts on a fully visible last slide while Add slide is out of view', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await lastSlideAt(page, 10);
+  const views = await dragOnLastSlide(page);
+  await expect(page.getByRole('option').last()).toHaveAttribute('aria-selected', 'true');
+  expect(views.during).toBe(views.before);
+  expect(views.after).toBe(views.before);
+  expect((await boxOf(page)).x).toBeCloseTo(square.x + 150, 0);
+});
+
+test('moves a layer by the pointer movement when the drag starts on a partly visible slide, and shows the slide on release', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await lastSlideAt(page, -60);
+  const views = await dragOnLastSlide(page);
+  expect(views.during).toBe(views.before);
+  expect((await boxOf(page)).x).toBeCloseTo(square.x + 150, 0);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const viewport = document.querySelector('.canvas-viewport')?.getBoundingClientRect();
+        const last = [...document.querySelectorAll('.slide-frame')].at(-1)?.getBoundingClientRect();
+        return !!viewport && !!last && last.left >= viewport.left && last.right <= viewport.right;
+      }),
+    )
+    .toBe(true);
+});
+
+test('still selects the layer under the pointer after the keyboard reaches Add slide outside the canvas', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShape(page, 'Rectangle');
+  const outside = () =>
+    page.evaluate(() => {
+      const button = document.querySelector('.add-slide')?.getBoundingClientRect();
+      const viewport = document.querySelector('.canvas-viewport')?.getBoundingClientRect();
+      if (!button || !viewport) throw new Error('missing elements');
+      return button.left >= viewport.right;
+    });
+  for (let i = 0; i < 10 && !(await outside()); i += 1) await page.getByRole('button', { name: 'Zoom in' }).click();
+  expect(await outside()).toBe(true);
+  await zoomSettled(page);
+  await currentSlide(page).focus();
+  const before = await slideRect(page);
+  // Tab leaves the only layer, which clears the selection, and moves on to the next control.
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Add slide', exact: true })).toBeFocused();
+  await expect(status(page)).toHaveText('Selection cleared');
+  expect(await slideRect(page)).toEqual(before);
+  const middle = await at(page, 660, 1434);
+  await page.mouse.click(middle.x, middle.y);
+  await expect(status(page)).toHaveText('Rectangle, shape, selected');
 });
 
 for (const zoomSteps of [0, 2]) {

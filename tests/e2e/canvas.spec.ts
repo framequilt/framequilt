@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { launch, root, type Launched } from './launch';
 import { perfLimit } from './limits';
+import { settle, zoomSettled } from './settle';
 
 let launched: Launched | undefined;
 
@@ -38,18 +39,6 @@ const pixelsOf = (page: Page, index = 0) =>
 const rendered = async (page: Page, index = 0, atLeast = 1): Promise<void> => {
   await expect.poll(async () => (await rendersOf(page))[index] ?? 0).toBeGreaterThanOrEqual(atLeast);
 };
-
-const settle = (page: Page) =>
-  page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            resolve();
-          });
-        });
-      }),
-  );
 
 const clickMenu = (launchedApp: Launched, id: string) =>
   launchedApp.app.evaluate(({ Menu }, itemId) => {
@@ -217,28 +206,45 @@ test('zooms in, out and to fit without changing the project', async () => {
   await rendered(page);
   const frame = page.locator('.slide-frame').first();
   const zoomLevel = page.getByRole('button', { name: /^Zoom \d+%, reset to 100%$/ });
-  const width = async () => (await frame.boundingBox())?.width ?? 0;
+  // The caption has the slide's exact width; the picture is whole device pixels wide and is redrawn only once a zoom settles.
+  const caption = page.getByTestId('slide-caption').first();
+  const width = async () => (await caption.boundingBox())?.width ?? 0;
+  // Once a zoom settles, the picture is redrawn at the size the caption shows.
+  const pictureFollows = async (step: string) => {
+    await zoomSettled(page);
+    const picture = (await frame.boundingBox())?.width ?? 0;
+    expect(Math.abs(picture - (await width())), `picture width at ${step}`).toBeLessThanOrEqual(1);
+  };
+  await pictureFollows('the fitted zoom');
   const fitted = await width();
 
   await page.getByRole('button', { name: 'Zoom in' }).click();
   await expect.poll(width).toBeGreaterThan(fitted);
+  await pictureFollows('one step in');
   await zoomLevel.click();
   await expect(zoomLevel).toHaveText('100%');
   const atHundred = await width();
+  await pictureFollows('100%');
   await page.getByRole('button', { name: 'Zoom out' }).click();
   await expect(zoomLevel).toHaveText('75%');
   expect(await width()).toBeCloseTo(atHundred * 0.75, 0);
   await expect(page.getByRole('status').filter({ hasText: 'Zoom 75%' })).toBeAttached();
+  await pictureFollows('75%');
 
   await clickMenu(launched, 'view.zoomIn');
   await expect(zoomLevel).toHaveText('100%');
+  await pictureFollows('100% from the menu');
   await clickMenu(launched, 'view.zoomOut');
   await expect(zoomLevel).toHaveText('75%');
+  await pictureFollows('75% from the menu');
   await clickMenu(launched, 'view.zoomFit');
   await expect.poll(width).toBeCloseTo(fitted, 0);
+  await pictureFollows('fit from the menu');
   await page.getByRole('button', { name: 'Zoom out' }).click();
+  await pictureFollows('one step out');
   await page.getByRole('button', { name: 'Fit slide' }).click();
   await expect.poll(width).toBeCloseTo(fitted, 0);
+  await pictureFollows('Fit slide');
 
   const canvas = await page.locator('main.canvas').boundingBox();
   const box = await frame.boundingBox();
@@ -257,10 +263,11 @@ test('zooms with Ctrl and the wheel about the pointer and pans with the wheel', 
   launched = await launch();
   const { page } = launched;
   await rendered(page);
-  const frame = page.locator('.slide-frame').first();
+  // The caption has the slide's exact width and left edge; the picture is a whole number of device pixels wide.
+  const frame = page.getByTestId('slide-caption').first();
   const before = await frame.boundingBox();
   if (!before) throw new Error('no frame');
-  // Mouse events report whole pixels, so the pointer goes to the whole pixel nearest the slide's centre.
+  // Mouse events report whole pixels, so the pointer goes to the whole pixel nearest the caption's centre, at the slide's centre line.
   const pointer = { x: Math.round(before.x + before.width / 2), y: Math.round(before.y + before.height / 2) };
   await page.mouse.move(pointer.x, pointer.y);
   await page.keyboard.down('Control');
@@ -562,6 +569,7 @@ test('keeps the canvas size at 1100 by 700 whatever is selected, and grows it wh
   await settle(page);
   expect(await canvasHeight()).toBe(empty);
 
+  await zoomSettled(page);
   const fitted = await slideHeight();
   await page.getByRole('button', { name: 'Hide inspector' }).click();
   await expect.poll(canvasHeight).toBeGreaterThan(empty);
@@ -569,6 +577,29 @@ test('keeps the canvas size at 1100 by 700 whatever is selected, and grows it wh
   await page.getByRole('button', { name: 'Show inspector' }).click();
   await expect.poll(canvasHeight).toBe(empty);
   await expect.poll(slideHeight).toBeCloseTo(fitted, 0);
+});
+
+test('keeps Add slide in view while slides are added one after another at 1100 by 700', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setSize(1100, 700);
+  });
+  await expect.poll(() => page.evaluate(() => [window.outerWidth, window.outerHeight])).toEqual([1100, 700]);
+  await rendered(page);
+  const addSlide = page.getByRole('button', { name: 'Add slide', exact: true });
+  const inView = () =>
+    page.evaluate(() => {
+      const button = document.querySelector('.add-slide')?.getBoundingClientRect();
+      const viewport = document.querySelector('.canvas-viewport')?.getBoundingClientRect();
+      if (!button || !viewport) throw new Error('missing elements');
+      return button.left >= viewport.left && button.right <= viewport.right;
+    });
+  for (let count = 2; count <= 10; count += 1) {
+    await addSlide.click();
+    await expect(slides(page)).toHaveCount(count);
+    expect(await inView(), `after slide ${String(count)}`).toBe(true);
+  }
 });
 
 for (const theme of ['light', 'dark'] as const) {
@@ -584,9 +615,26 @@ for (const theme of ['light', 'dark'] as const) {
       const [minWidth = 0, minHeight = 0] = window.getMinimumSize();
       return [Math.max(area.width, minWidth), Math.max(area.height, minHeight)];
     });
-    await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getSize())).toEqual(expected);
-    const content = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getContentSize() ?? []);
-    await expect.poll(() => page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual(content);
+    const sizes = async () => {
+      const [native, inner] = await Promise.all([
+        app.evaluate(({ BrowserWindow }) => {
+          const [first] = BrowserWindow.getAllWindows();
+          return { outer: first?.getSize() ?? [], content: first?.getContentSize() ?? [] };
+        }),
+        page.evaluate(() => [window.innerWidth, window.innerHeight]),
+      ]);
+      return { ...native, inner };
+    };
+    // A window manager may give a pixel less than asked, so the page must fill the size the window settles at.
+    // Until it settles, the poll reports the sizes, so a failure shows the requested and the settled size.
+    await expect
+      .poll(async () => {
+        const { outer, content, inner } = await sizes();
+        const settled = outer.every((side, index) => Math.abs(side - (expected[index] ?? 0)) <= 1) && inner.join() === content.join();
+        return settled ? 'settled' : `requested ${expected.join('x')}, window ${outer.join('x')}, content ${content.join('x')}, page ${inner.join('x')}`;
+      })
+      .toBe('settled');
+    const { content } = await sizes();
     await page.emulateMedia({ colorScheme: theme });
     await page.getByRole('tab', { name: 'Text' }).click();
     await page.getByRole('button', { name: 'Add text' }).click();
@@ -674,7 +722,7 @@ test('frees the pictures of slides far from view at 200 percent with ten slides'
 
 test('fits again when the canvas changes size while fitted, and leaves a hand-set view alone', async () => {
   launched = await launch();
-  const { app, page } = launched;
+  const { page } = launched;
   await rendered(page);
   // Horizontal offset of the current slide's centre from the centre of the area right of the vertical ruler.
   const offCentre = () =>
@@ -685,26 +733,32 @@ test('fits again when the canvas changes size while fitted, and leaves a hand-se
       return Math.abs(frame.left + frame.width / 2 - (viewport.left + 20 + (viewport.width - 20) / 2));
     });
   expect(await offCentre()).toBeLessThan(2);
+  // The inspector takes room from the canvas at every window size, even when the window is at its minimum and cannot shrink.
+  const canvasSize = () =>
+    page.evaluate(() => {
+      const rect = document.querySelector('.canvas-viewport')?.getBoundingClientRect();
+      return [rect?.width ?? 0, rect?.height ?? 0];
+    });
+  const strip = page.getByTestId('strip');
+  // A docked inspector changes only the height, which the centring cannot show, so the view must also be what Fit slide gives.
+  const isFitted = async () => {
+    await settle(page);
+    const view = await strip.getAttribute('style');
+    await page.getByRole('button', { name: 'Fit slide' }).click();
+    await settle(page);
+    expect(await strip.getAttribute('style')).toBe(view);
+  };
+  const docked = await canvasSize();
   await page.getByRole('button', { name: 'Hide inspector' }).click();
+  await expect.poll(canvasSize).not.toEqual(docked);
   await expect.poll(offCentre).toBeLessThan(2);
+  await isFitted();
   await page.getByRole('button', { name: 'Show inspector' }).click();
+  await expect.poll(canvasSize).toEqual(docked);
   await expect.poll(offCentre).toBeLessThan(2);
-  // Shrinks the window towards its minimum, so the new size fits on any screen the window already fits on.
-  const sizes = await app.evaluate(({ BrowserWindow }) => {
-    const [window] = BrowserWindow.getAllWindows();
-    if (!window) throw new Error('no window');
-    const [width = 0, height = 0] = window.getSize();
-    const [minWidth = 0, minHeight = 0] = window.getMinimumSize();
-    const next = [Math.max(minWidth, width - 150), Math.max(minHeight, height - 150)];
-    window.setSize(next[0] ?? width, next[1] ?? height);
-    return { before: [width, height], next };
-  });
-  expect(sizes.next).not.toEqual(sizes.before);
-  await expect.poll(() => page.evaluate(() => [window.outerWidth, window.outerHeight])).toEqual(sizes.next);
-  await expect.poll(offCentre).toBeLessThan(2);
+  await isFitted();
 
   await page.getByRole('button', { name: 'Zoom in' }).click();
-  const strip = page.getByTestId('strip');
   const handSet = await strip.getAttribute('style');
   await page.getByRole('button', { name: 'Hide inspector' }).click();
   await settle(page);
