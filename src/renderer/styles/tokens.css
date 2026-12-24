@@ -1,0 +1,68 @@
+/* Dark is the base scheme; the media block below overrides colours for light. */
+:root {
+  color-scheme: dark light;
+  --bg: #15181e;
+  --surface: #1c2028;
+  --surface-raised: #262b35;
+  --border: #323845;
+  --text: #eceef3;
+  --text-muted: #a3aab8;
+  --accent: #f2b544;
+  --accent-text: #221804;
+  --success: #45c38c;
+  --warning: #f09a3e;
+  --danger: #f2696b;
+  --focus-ring: #86aefc;
+
+  --font-ui: system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans', sans-serif;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 28px;
+  --text-label: 11px;
+  --tracking-label: 0.08em;
+
+  --space-1: 8px;
+  --space-2: 16px;
+  --space-3: 24px;
+  --space-4: 32px;
+  --space-half: 4px;
+
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 14px;
+
+  --motion-fast: 120ms;
+  --motion-slow: 200ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --top-bar-height: 52px;
+  --left-panel-width: 320px;
+  --inspector-width: 280px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #eef0f4;
+    --surface: #ffffff;
+    --surface-raised: #e4e7ee;
+    --border: #d3d8e1;
+    --text: #181b22;
+    --text-muted: #555d6c;
+    --accent: #e8a630;
+    --accent-text: #1f1603;
+    --success: #1b7f52;
+    --warning: #a35f00;
+    --danger: #c3333a;
+    --focus-ring: #2a5fd6;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-slow: 0ms;
+  }
+}

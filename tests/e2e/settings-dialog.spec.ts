@@ -1,0 +1,99 @@
+import { rm } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
+import { launch, type Launched } from './launch';
+
+let launched: Launched | undefined;
+
+test.afterEach(async () => {
+  if (!launched) return;
+  await launched.app.close();
+  await rm(launched.userData, { recursive: true, force: true });
+  launched = undefined;
+});
+
+const bodyBackground = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+const settingsDialog = (page: Page) => page.getByRole('dialog', { name: 'Settings' });
+// Playwright's Electron launcher emulates a light colour scheme unless told not to.
+const followNativeTheme = (page: Page) => page.emulateMedia({ colorScheme: null });
+
+test('opens Settings from the top bar button', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await expect(settingsDialog(page)).toBeVisible();
+  await page.getByRole('button', { name: 'Close settings' }).click();
+  await expect(settingsDialog(page)).toBeHidden();
+});
+
+test('opens Settings from the native menu item', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  await expect
+    .poll(() => app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('settings.open')?.enabled))
+    .toBe(true);
+  await app.evaluate(({ Menu }) => {
+    Menu.getApplicationMenu()?.getMenuItemById('settings.open')?.click();
+  });
+  await expect(settingsDialog(page)).toBeVisible();
+});
+
+test('enables only the settings menu action', async () => {
+  launched = await launch();
+  const { app } = launched;
+  await expect
+    .poll(() => app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('settings.open')?.enabled))
+    .toBe(true);
+  const enabled = await app.evaluate(({ Menu }) =>
+    ['project.new', 'project.save', 'export', 'edit.delete', 'view.zoomIn', 'help.shortcuts'].map(
+      (id) => Menu.getApplicationMenu()?.getMenuItemById(id)?.enabled,
+    ),
+  );
+  expect(enabled).toEqual([false, false, false, false, false, false]);
+});
+
+test('switches to the light colours at once and keeps them after a relaunch', async () => {
+  const first = await launch();
+  const { page } = first;
+  await followNativeTheme(page);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('radio', { name: 'Dark' }).check();
+  await expect.poll(() => bodyBackground(page)).toBe('rgb(21, 24, 30)');
+  await page.getByRole('radio', { name: 'Light' }).check();
+  await expect.poll(() => bodyBackground(page)).toBe('rgb(238, 240, 244)');
+  await first.app.close();
+
+  launched = await launch([], first.userData);
+  const again = launched.page;
+  await followNativeTheme(again);
+  await expect(again.getByRole('tablist')).toBeVisible();
+  await expect.poll(() => bodyBackground(again)).toBe('rgb(238, 240, 244)');
+  await again.getByRole('button', { name: 'Settings' }).click();
+  await expect(again.getByRole('radio', { name: 'Light' })).toBeChecked();
+});
+
+test('opens Settings, changes appearance and closes with Escape using only the keyboard', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await followNativeTheme(page);
+  await expect(page.getByRole('tablist')).toBeVisible();
+  const focusedName = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent);
+
+  for (let presses = 0; presses < 20 && (await focusedName()) !== 'Settings'; presses += 1) {
+    await page.keyboard.press('Tab');
+  }
+  await expect(page.getByRole('button', { name: 'Settings' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(settingsDialog(page)).toBeVisible();
+
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('radio', { name: 'System' })).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('radio', { name: 'Dark' })).toBeChecked();
+  await expect.poll(() => bodyBackground(page)).toBe('rgb(21, 24, 30)');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('radio', { name: 'Light' })).toBeChecked();
+  await expect.poll(() => bodyBackground(page)).toBe('rgb(238, 240, 244)');
+
+  await page.keyboard.press('Escape');
+  await expect(settingsDialog(page)).toBeHidden();
+});

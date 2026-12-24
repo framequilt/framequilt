@@ -27,6 +27,9 @@ test('delivers an enabled menu action to the page until it unsubscribes', async 
     });
   const received = () => page.evaluate(() => Reflect.get(window, 'receivedActions') as string[]);
 
+  // The page enables settings.open itself on load, so start from a known disabled state.
+  await expect.poll(isEnabled).toBe(true);
+  await page.evaluate(() => (window as unknown as Bridge).framequilt.setMenuState({ enabled: [] }));
   expect(await isEnabled()).toBe(false);
   await page.evaluate(() => {
     const actions: string[] = [];
