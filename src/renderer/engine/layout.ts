@@ -1,0 +1,149 @@
+import type { TextLayer } from '../../shared/model/types';
+import type { Run, RunStyle } from './markup';
+
+/** Lengths are design units; `lineHeight` is a multiple of the font size, `letterSpacing` a fraction of it. */
+export type LayoutInput = {
+  runs: readonly Run[];
+  width: number;
+  height: number;
+  fontSize: number;
+  lineHeight: number;
+  letterSpacing: number;
+  maxLines?: number;
+  autoFit: boolean;
+  direction: 'ltr' | 'rtl';
+  align: TextLayer['align'];
+  uppercase: boolean;
+  measure: (text: string, style: RunStyle, fontSize: number) => number;
+};
+/** `x` is the left edge and `y` the alphabetic baseline, relative to the box's top-left corner. */
+export type LayoutSegment = { x: number; y: number; width: number; text: string; style: RunStyle };
+export type LayoutResult = { lines: LayoutSegment[][]; fontSize: number; overflow: boolean };
+
+// A fixed locale keeps line breaks independent of the host; dictionary-based word breaks do not depend on it.
+const words = new Intl.Segmenter('und', { granularity: 'word' });
+const graphemes = new Intl.Segmenter('und', { granularity: 'grapheme' });
+// Without font metrics the baseline sits 0.8 em below the top of the em box, centred in the line box.
+const ascent = 0.8;
+const fitStep = 0.5;
+const minimumScale = 0.4;
+
+type Span = { start: number; end: number };
+type Paragraph = { text: string; runs: { start: number; end: number; style: RunStyle }[] };
+
+const toParagraphs = (runs: readonly Run[], uppercase: boolean): Paragraph[] => {
+  const paragraphs: Paragraph[] = [{ text: '', runs: [] }];
+  for (const run of runs) {
+    const parts = (uppercase ? run.text.toUpperCase() : run.text).split('\n');
+    parts.forEach((part, index) => {
+      if (index > 0) paragraphs.push({ text: '', runs: [] });
+      const paragraph = paragraphs[paragraphs.length - 1];
+      if (!paragraph || !part) return;
+      paragraph.runs.push({ start: paragraph.text.length, end: paragraph.text.length + part.length, style: run.style });
+      paragraph.text += part;
+    });
+  }
+  return paragraphs;
+};
+
+// shortcut: every word-like segment may start a line, so an opening bracket can end one; add pair rules if users hit it.
+const breakUnits = (text: string): Span[] => {
+  const starts = [...words.segment(text)].filter((segment, i) => i === 0 || segment.isWordLike).map((segment) => segment.index);
+  return starts.map((start, i) => ({ start, end: starts[i + 1] ?? text.length }));
+};
+
+const graphemeUnits = ({ start, end }: Span, text: string): Span[] =>
+  [...graphemes.segment(text.slice(start, end))].map(({ index, segment }) => ({ start: start + index, end: start + index + segment.length }));
+
+const graphemeCount = (text: string): number => [...graphemes.segment(text)].length;
+
+const trimEnd = (text: string, span: Span): number => span.start + text.slice(span.start, span.end).trimEnd().length;
+
+type Piece = { text: string; style: RunStyle; width: number };
+
+const piecesOf = (paragraph: Paragraph, span: Span, input: LayoutInput, fontSize: number): Piece[] => {
+  const end = trimEnd(paragraph.text, span);
+  const spacing = input.letterSpacing * fontSize;
+  return paragraph.runs.flatMap((run) => {
+    const text = paragraph.text.slice(Math.max(run.start, span.start), Math.min(run.end, end));
+    if (!text) return [];
+    return [{ text, style: run.style, width: input.measure(text, run.style, fontSize) + spacing * (graphemeCount(text) - 1) }];
+  });
+};
+
+const lineWidth = (pieces: readonly Piece[], spacing: number): number =>
+  pieces.reduce((sum, piece) => sum + piece.width, 0) + spacing * Math.max(0, pieces.length - 1);
+
+const wrap = (paragraph: Paragraph, input: LayoutInput, fontSize: number): Piece[][] => {
+  const spacing = input.letterSpacing * fontSize;
+  const widthOf = (span: Span): number => lineWidth(piecesOf(paragraph, span, input, fontSize), spacing);
+  const queue = breakUnits(paragraph.text);
+  const lines: Span[] = [];
+  let line: Span | null = null;
+  for (let unit = queue.shift(); unit; unit = queue.shift()) {
+    if (!line) {
+      const isSingleGrapheme = graphemeUnits(unit, paragraph.text).length === 1;
+      if (widthOf(unit) <= input.width || isSingleGrapheme) line = { ...unit };
+      else queue.unshift(...graphemeUnits(unit, paragraph.text));
+      continue;
+    }
+    if (widthOf({ start: line.start, end: unit.end }) <= input.width) {
+      line.end = unit.end;
+      continue;
+    }
+    lines.push(line);
+    line = null;
+    queue.unshift(unit);
+  }
+  lines.push(line ?? { start: 0, end: 0 });
+  return lines.map((span) => piecesOf(paragraph, span, input, fontSize));
+};
+
+const lineStart = (input: LayoutInput, width: number): number => {
+  const align = input.align === 'start' ? (input.direction === 'rtl' ? 'right' : 'left') : input.align === 'end' ? (input.direction === 'rtl' ? 'left' : 'right') : input.align;
+  if (align === 'left') return 0;
+  return align === 'right' ? input.width - width : (input.width - width) / 2;
+};
+
+const position = (pieces: readonly Piece[], index: number, input: LayoutInput, fontSize: number): LayoutSegment[] => {
+  const spacing = input.letterSpacing * fontSize;
+  const lineBox = input.lineHeight * fontSize;
+  const y = index * lineBox + (lineBox - fontSize) / 2 + ascent * fontSize;
+  const width = lineWidth(pieces, spacing);
+  const rtl = input.direction === 'rtl';
+  let cursor = lineStart(input, width) + (rtl ? width : 0);
+  return pieces.map(({ text, style, width: pieceWidth }) => {
+    const x = rtl ? cursor - pieceWidth : cursor;
+    cursor = rtl ? x - spacing : x + pieceWidth + spacing;
+    return { x, y, width: pieceWidth, text, style };
+  });
+};
+
+const layoutAt = (input: LayoutInput, fontSize: number): { lines: Piece[][]; fits: boolean } => {
+  const lines = toParagraphs(input.runs, input.uppercase).flatMap((paragraph) => wrap(paragraph, input, fontSize));
+  const fits = lines.length * input.lineHeight * fontSize <= input.height && lines.length <= (input.maxLines ?? Infinity);
+  return { lines, fits };
+};
+
+const result = (input: LayoutInput, fontSize: number, lines: Piece[][], fits: boolean): LayoutResult => ({
+  lines: lines.map((pieces, index) => position(pieces, index, input, fontSize)),
+  fontSize,
+  overflow: !fits,
+});
+
+export const layoutText = (input: LayoutInput): LayoutResult => {
+  const requested = layoutAt(input, input.fontSize);
+  if (requested.fits || !input.autoFit) return result(input, input.fontSize, requested.lines, requested.fits);
+  // Sizes are searched as whole multiples of fitStep: low always fits, high never does.
+  let low = Math.ceil((input.fontSize * minimumScale) / fitStep);
+  let high = Math.ceil(input.fontSize / fitStep);
+  const smallest = layoutAt(input, low * fitStep);
+  if (!smallest.fits) return result(input, low * fitStep, smallest.lines, false);
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2);
+    if (layoutAt(input, middle * fitStep).fits) low = middle;
+    else high = middle;
+  }
+  const best = layoutAt(input, low * fitStep);
+  return result(input, low * fitStep, best.lines, true);
+};

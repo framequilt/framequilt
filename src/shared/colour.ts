@@ -24,3 +24,25 @@ export const contrastRatio = (a: Rgb, b: Rgb): number => {
   const [light, dark] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
   return ((light ?? 0) + 0.05) / ((dark ?? 0) + 0.05);
 };
+
+/** Alpha is 0 to 1. */
+export type Rgba = Rgb & { a: number };
+export type ColourResult = { ok: true; value: Rgba } | { ok: false; error: { code: 'invalid-colour' } };
+
+const alphaHex = /^(#[0-9a-f]{6})([0-9a-f]{2})$/i;
+
+export const parseColour = (hex: string): ColourResult => {
+  const withAlpha = alphaHex.exec(hex);
+  const rgb = parseHex(withAlpha?.[1] ?? hex);
+  if (!rgb) return { ok: false, error: { code: 'invalid-colour' } };
+  return { ok: true, value: { ...rgb, a: withAlpha?.[2] ? Number.parseInt(withAlpha[2], 16) / 255 : 1 } };
+};
+
+const channel = (value: number): number => Math.round(Math.min(255, Math.max(0, value)));
+
+// Alpha keeps three decimals; Number#toString output is fixed by the language spec, so it matches on every platform.
+export const formatCss = ({ r, g, b, a }: Rgba): string => {
+  const rgb = `${String(channel(r))}, ${String(channel(g))}, ${String(channel(b))}`;
+  const alpha = Number(Math.min(1, Math.max(0, a)).toFixed(3));
+  return alpha === 1 ? `rgb(${rgb})` : `rgba(${rgb}, ${String(alpha)})`;
+};

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contrastRatio, parseHex, relativeLuminance } from '../../../src/shared/colour';
+import { contrastRatio, formatCss, parseColour, parseHex, relativeLuminance } from '../../../src/shared/colour';
 
 describe('parseHex', () => {
   it.each([
@@ -47,5 +47,39 @@ describe('contrastRatio', () => {
   it('puts #767676 on white just above 4.5 and #777777 just below', () => {
     expect(contrastRatio({ r: 0x76, g: 0x76, b: 0x76 }, white)).toBeCloseTo(4.54, 2);
     expect(contrastRatio({ r: 0x77, g: 0x77, b: 0x77 }, white)).toBeCloseTo(4.48, 2);
+  });
+});
+
+describe('parseColour', () => {
+  it.each([
+    ['#f80', { r: 255, g: 136, b: 0, a: 1 }],
+    ['#FF8000', { r: 255, g: 128, b: 0, a: 1 }],
+    ['#ff800080', { r: 255, g: 128, b: 0, a: 128 / 255 }],
+    ['#00000000', { r: 0, g: 0, b: 0, a: 0 }],
+    ['#FFFFFFFF', { r: 255, g: 255, b: 255, a: 1 }],
+  ])('reads %s', (hex, value) => {
+    expect(parseColour(hex)).toEqual({ ok: true, value });
+  });
+
+  it.each(['ff8000', '#ff80', '#ff80000', '#gg000000', '#ff8000000', 'rgb(0,0,0)', ' #ff8000', ''])('fails without throwing for %j', (hex) => {
+    expect(parseColour(hex)).toEqual({ ok: false, error: { code: 'invalid-colour' } });
+  });
+});
+
+describe('formatCss', () => {
+  it.each([
+    [{ r: 255, g: 128, b: 0, a: 1 }, 'rgb(255, 128, 0)'],
+    [{ r: 255, g: 128, b: 0, a: 128 / 255 }, 'rgba(255, 128, 0, 0.502)'],
+    [{ r: 0, g: 0, b: 0, a: 0 }, 'rgba(0, 0, 0, 0)'],
+    [{ r: 12.6, g: -4, b: 300, a: 0.25 }, 'rgba(13, 0, 255, 0.25)'],
+    [{ r: 1, g: 2, b: 3, a: 1.5 }, 'rgb(1, 2, 3)'],
+    [{ r: 1, g: 2, b: 3, a: 0.0001 }, 'rgba(1, 2, 3, 0)'],
+  ])('writes %o as %s', (colour, css) => {
+    expect(formatCss(colour)).toBe(css);
+  });
+
+  it('writes a parsed eight-digit colour back with its alpha', () => {
+    const parsed = parseColour('#3366cc33');
+    expect(parsed.ok && formatCss(parsed.value)).toBe('rgba(51, 102, 204, 0.2)');
   });
 });
