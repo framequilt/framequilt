@@ -1,0 +1,3 @@
+allowBuilds:
+  # Windows-only installer helper; its script is not needed to build.
+  electron-winstaller: false

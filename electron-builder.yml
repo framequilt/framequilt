@@ -1,0 +1,10 @@
+appId: com.framequilt.app
+productName: Framequilt
+directories:
+  output: release
+files:
+  - out/**
+  - package.json
+mac:
+  # Local builds stay unsigned; do not pick up whatever identity the keychain holds.
+  identity: null

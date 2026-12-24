@@ -1,6 +1,9 @@
 node_modules/
 dist/
 release/
+out/
+test-results/
+playwright-report/
 .DS_Store
 
 # Local-only files
