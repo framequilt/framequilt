@@ -182,7 +182,12 @@ test('moves a layer by the pointer movement when the drag starts on a partly vis
 
 test('still selects the layer under the pointer after the keyboard reaches Add slide outside the canvas', async () => {
   launched = await launch();
-  const { page } = launched;
+  const { app, page } = launched;
+  // On a wide canvas Add slide stays inside it even at the largest zoom, so the test runs at the smallest window.
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setSize(1100, 700);
+  });
+  await expect.poll(() => page.evaluate(() => [window.outerWidth, window.outerHeight])).toEqual([1100, 700]);
   await addShape(page, 'Rectangle');
   const outside = () =>
     page.evaluate(() => {
