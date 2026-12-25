@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatAccelerator, menuActions, shortcutKeys, type MenuActionId, type MenuName } from '../shared/menu';
 
@@ -18,16 +18,25 @@ export const ShortcutsDialog = ({ open, isMac, available, onClose }: Props) => {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
 
-  useEffect(() => {
+  // A layout effect shows or closes the element in the same commit as `open`, which the close check below relies on.
+  useLayoutEffect(() => {
     const node = dialog.current;
     if (!node) return;
     if (open && !node.open) node.showModal();
     if (!open && node.open) node.close();
   }, [open]);
 
-  // Escape fires cancel at once but close a task later, so an action arriving between them would be undone by the late close.
   return (
-    <dialog ref={dialog} className="settings-dialog shortcuts-dialog" aria-labelledby="shortcuts-title" onCancel={onClose} onClose={onClose}>
+    // close arrives a frame after the dialog closes and may follow a reopen, so it counts only while the dialog should be open.
+    <dialog
+      ref={dialog}
+      className="settings-dialog shortcuts-dialog"
+      aria-labelledby="shortcuts-title"
+      onCancel={onClose}
+      onClose={() => {
+        if (open && !dialog.current?.open) onClose();
+      }}
+    >
       <header className="dialog-header">
         <h2 id="shortcuts-title">{t('shortcuts.title')}</h2>
         <button type="button" className="icon-button" aria-label={t('shortcuts.close')} onClick={onClose}>
