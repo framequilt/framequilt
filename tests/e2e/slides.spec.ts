@@ -1,6 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { editorStore, launch, type Launched } from './launch';
+import { canvasCorner, strayMove } from './pointer';
 
 let launched: Launched | undefined;
 
@@ -109,6 +110,41 @@ test('reorders slides with Alt and the arrows, and by dragging the caption with 
   await expect(undo(page)).toHaveAccessibleName('Undo Reorder slides');
   await undo(page).click();
   expect(await slideNames(page)).toEqual(['Slide 1', 'Slide 2', 'Slide 3']);
+});
+
+// The move without a button releases pointer capture, so the release over a slide reaches the drag only if it follows the pointer.
+test('drops a dragged caption where the pointer is released over a slide after a move without a pressed button', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addSlides(page, 2);
+  await options(page).first().focus();
+  await page.keyboard.press('Home');
+  await page.getByRole('button', { name: 'Fit slide' }).click();
+  const canvas = await page.locator('main.canvas').boundingBox();
+  if (!canvas) throw new Error('no canvas');
+  const captions = page.getByTestId('slide-caption');
+  // Zoomed out until the third slide is in the canvas, so the release lands inside the window at every window size.
+  const thirdInView = async () => {
+    const box = await captions.nth(2).boundingBox();
+    return !!box && box.x + box.width <= canvas.x + canvas.width - 10;
+  };
+  for (let step = 0; step < 10 && !(await thirdInView()); step += 1) await page.getByRole('button', { name: 'Zoom out' }).click();
+  const from = await captions.nth(0).boundingBox();
+  const to = await captions.nth(2).boundingBox();
+  const third = await page.locator('.slide-frame').nth(2).boundingBox();
+  if (!from || !to || !third) throw new Error('no caption');
+  const press = { x: from.x + 20, y: from.y + from.height / 2 };
+  const drop = { x: to.x + to.width - 5, y: third.y + third.height / 2 };
+  expect(press.x, 'press point inside the canvas').toBeGreaterThan(canvas.x);
+  expect(drop.x, 'drop point inside the canvas').toBeLessThan(canvas.x + canvas.width);
+  await page.mouse.move(press.x, press.y);
+  await page.mouse.down();
+  await page.mouse.move(press.x + 20, press.y, { steps: 2 });
+  await strayMove(page, await canvasCorner(page));
+  await page.mouse.move(drop.x, drop.y, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.getByTestId('slide-drop-line')).toHaveCount(0);
+  expect(await slideNames(page)).toEqual(['Slide 2', 'Slide 3', 'Slide 1']);
 });
 
 test('picks several slides with Shift and Ctrl or Cmd, then duplicates, moves and deletes them together', async () => {

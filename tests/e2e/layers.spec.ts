@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { editorStore, launch, type Launched } from './launch';
 import { perfLimit } from './limits';
+import { canvasCorner, strayMove } from './pointer';
 
 let launched: Launched | undefined;
 
@@ -197,6 +198,30 @@ test('drags a row to reorder and into a group, with a drop line while dragging',
   });
   await expect(row(page, 'Box')).toHaveAttribute('aria-level', '2');
   await expect(tree(page).getByRole('treeitem')).toHaveText(['Group', 'Box', 'Ellipse', 'Rectangle']);
+});
+
+// The move without a button releases pointer capture; a drag that misses its release keeps marking drops under a hovering pointer.
+test('ends a row drag released outside the layers panel after a move without a pressed button', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await threeShapes(page);
+  const before = await names(page);
+  const a = await row(page, 'Rectangle').boundingBox();
+  const b = await row(page, 'Box').boundingBox();
+  const canvas = await page.locator('main.canvas').boundingBox();
+  if (!a || !b || !canvas) throw new Error('no row');
+  await page.mouse.move(a.x + 40, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(a.x + 40, a.y + a.height / 2 + 8, { steps: 2 });
+  await page.mouse.move(b.x + 40, b.y + b.height * 0.1, { steps: 4 });
+  await expect(row(page, 'Box')).toHaveAttribute('data-drop', 'above');
+  await strayMove(page, await canvasCorner(page));
+  // Below every row, so the release marks no drop.
+  await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height - 20, { steps: 4 });
+  await page.mouse.up();
+  await page.mouse.move(b.x + 40, b.y + b.height * 0.1);
+  await expect(tree(page).locator('[data-drop]')).toHaveCount(0);
+  expect(await names(page)).toEqual(before);
 });
 
 test('copies a layer to another slide from the row menu', async () => {

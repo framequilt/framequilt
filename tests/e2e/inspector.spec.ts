@@ -1,6 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { editorStore, launch, type Launched } from './launch';
+import { canvasCorner, strayMove } from './pointer';
 
 let launched: Launched | undefined;
 
@@ -91,6 +92,26 @@ test('drags a field label as one undo step, resets on double-click and clamps to
   await page.mouse.wheel(-100, 0);
   await page.keyboard.up('Shift');
   await expect(field(page, 'Rotation')).toHaveValue('11');
+});
+
+// The move without a button releases pointer capture, and the last steps leave the label.
+test('keeps a field label drag to its full distance when a move without a pressed button arrives in the middle', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  const box = await inspector(page).locator('label', { hasText: /^Opacity$/ }).boundingBox();
+  if (!box) throw new Error('no label');
+  const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  for (let step = 1; step <= 10; step += 1) {
+    await page.mouse.move(start.x - step * 4, start.y);
+    if (step === 5) await strayMove(page, await canvasCorner(page));
+  }
+  await page.mouse.up();
+  await expect(field(page, 'Opacity')).toHaveValue('80');
+  await undo(page).click();
+  expect((await layers(page))[0]?.opacity).toBe(1);
 });
 
 test('shows mixed values for several layers and applies a typed value to all of them', async () => {

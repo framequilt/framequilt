@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { launch, root, type Launched } from './launch';
 import { perfLimit } from './limits';
+import { canvasCorner, strayMove } from './pointer';
 import { settle, zoomSettled } from './settle';
 
 let launched: Launched | undefined;
@@ -281,6 +282,36 @@ test('zooms with Ctrl and the wheel about the pointer and pans with the wheel', 
 
   await page.mouse.wheel(40, 0);
   await expect.poll(async () => (await frame.boundingBox())?.x ?? 0).toBeCloseTo(zoomed.x - 40, 0);
+});
+
+test('pans with the middle button by the pointer movement, skips a move without a pressed button, and stops at a release outside the window', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await rendered(page);
+  const strip = page.getByTestId('strip');
+  const offset = async () => {
+    const [x = 0, y = 0] = ((await strip.getAttribute('style')) ?? '').match(/-?[\d.]+(?=px)/g)?.map(Number) ?? [];
+    return { x, y };
+  };
+  const canvas = await page.locator('main.canvas').boundingBox();
+  if (!canvas) throw new Error('no canvas');
+  const start = { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 };
+  const before = await offset();
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(start.x + 50, start.y + 20, { steps: 5 });
+  await strayMove(page, await canvasCorner(page));
+  await page.mouse.up({ button: 'middle' });
+  const panned = await offset();
+  expect(panned.x).toBeCloseTo(before.x + 50, 1);
+  expect(panned.y).toBeCloseTo(before.y + 20, 1);
+
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(-20, start.y + 20, { steps: 4 });
+  await page.mouse.up({ button: 'middle' });
+  const released = await offset();
+  await page.mouse.move(start.x, start.y, { steps: 4 });
+  expect(await offset()).toEqual(released);
 });
 
 test('shows and hides rulers and safe-area guides without changing slide pixels', async () => {

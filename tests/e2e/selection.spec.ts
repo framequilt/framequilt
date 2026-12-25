@@ -5,6 +5,7 @@ import type { Command } from '../../src/renderer/state/commands';
 import type { Layer, Project } from '../../src/shared/model/types';
 import { editorStore, launch, root, type Launched } from './launch';
 import { perfLimit } from './limits';
+import { canvasCorner, strayMove } from './pointer';
 import { zoomSettled } from './settle';
 
 let launched: Launched | undefined;
@@ -61,6 +62,24 @@ const boxOf = async (page: Page) => {
   const node = frame(page);
   const read = async (name: string) => Number(await node.getAttribute(`data-${name}`));
   return { x: await read('x'), y: await read('y'), w: await read('w'), h: await read('h'), rotation: await read('rotation') };
+};
+
+type PointerLog = Window & { pointerLog?: string[] };
+
+/** Records every pointer event from now on with the strip transform and the canvas box at that moment; `take` returns the record so far and clears it. */
+const recordPointer = async (page: Page) => {
+  await page.evaluate(() => {
+    const log: string[] = [];
+    const note = (event: PointerEvent): void => {
+      const strip = document.querySelector<HTMLElement>('[data-testid="strip"]')?.style.transform ?? 'none';
+      const box = document.querySelector('.canvas-viewport')?.getBoundingClientRect();
+      const canvas = box ? [box.left, box.top, box.width, box.height].join(',') : 'none';
+      log.push(`${event.type} ${String(event.clientX)},${String(event.clientY)} buttons ${String(event.buttons)} strip ${strip} canvas ${canvas}`);
+    };
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) window.addEventListener(type, note as EventListener, true);
+    (window as PointerLog).pointerLog = log;
+  });
+  return { take: () => page.evaluate(() => (window as PointerLog).pointerLog?.splice(0).join('\n') ?? '') };
 };
 
 const addShape = async (page: Page, name: 'Rectangle' | 'Ellipse') => {
@@ -295,19 +314,25 @@ test('snaps to the slide edge with a visible line, and not when snapping is off 
   await expect(page.getByTestId('snap-line')).toHaveCount(0);
   expect((await boxOf(page)).x).toBe(0);
 
+  // Each drag below reports its pointer path, with the view and canvas box at every event, if it lands elsewhere.
+  const pointer = await recordPointer(page);
   await page.getByRole('button', { name: /^Undo/ }).click();
   await page.keyboard.down(mod);
+  const startWithKey = (await boxOf(page)).x;
+  await pointer.take();
   await drag(page, from, by, 10);
   await page.keyboard.up(mod);
-  expect((await boxOf(page)).x).toBeCloseTo(4, 0);
+  expect((await boxOf(page)).x, `from x ${String(startWithKey)}, press ${JSON.stringify(from)}, by ${JSON.stringify(by)}\n${await pointer.take()}`).toBeCloseTo(4, 0);
 
   await page.getByRole('button', { name: /^Undo/ }).click();
   await app.evaluate(({ Menu }) => {
     Menu.getApplicationMenu()?.getMenuItemById('view.toggleSnap')?.click();
   });
   await expect(page.getByRole('button', { name: 'Snap to guides and layers' })).toHaveAttribute('aria-pressed', 'false');
+  const startSnapOff = (await boxOf(page)).x;
+  await pointer.take();
   await drag(page, from, by, 10);
-  expect((await boxOf(page)).x).toBeCloseTo(4, 0);
+  expect((await boxOf(page)).x, `from x ${String(startSnapOff)}, press ${JSON.stringify(from)}, by ${JSON.stringify(by)}\n${await pointer.take()}`).toBeCloseTo(4, 0);
   await page.getByRole('button', { name: 'Snap to guides and layers' }).click();
   await expect(page.getByRole('button', { name: 'Snap to guides and layers' })).toHaveAttribute('aria-pressed', 'true');
 });
@@ -358,6 +383,47 @@ test('stores a snapped position exactly after a drag in whole pixels, on either 
       await expect(frame(page)).toHaveAttribute(`data-${axis}`, String(square[axis]));
     }
   }
+});
+
+// A pointer the test does not drive, such as a virtual display's own, can report a move with no button pressed in the middle of a drag.
+test('keeps a dragged layer where the pressed pointer leaves it when a move without a pressed button arrives', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShape(page, 'Rectangle');
+  const scale = await unit(page);
+  const from = await at(page, 660, 1434);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x - 200 * scale, from.y, { steps: 4 });
+  await strayMove(page, await at(page, 300, 300));
+  await page.mouse.up();
+  const box = await boxOf(page);
+  expect(box.x).toBeCloseTo(square.x - 200, 0);
+  expect(box.y).toBeCloseTo(square.y, 0);
+});
+
+// The move without a button releases pointer capture, so the rest of the drag over the inspector reaches the canvas only if the drag follows the pointer.
+test('keeps following a layer drag that leaves the canvas after a move without a pressed button, and ends it at the release', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShape(page, 'Rectangle');
+  const scale = await unit(page);
+  const from = await at(page, 660, 1434);
+  const canvas = await page.locator('main.canvas').boundingBox();
+  if (!canvas) throw new Error('no canvas');
+  // Left of the canvas, over the side panel, which is beside the canvas in the window at every size; the inspector is not.
+  const to = { x: canvas.x - 60, y: from.y };
+  expect(to.x, 'drag target inside the window').toBeGreaterThan(0);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 20, from.y, { steps: 2 });
+  await strayMove(page, await canvasCorner(page));
+  await page.mouse.move(to.x, to.y, { steps: 4 });
+  await page.mouse.up();
+  // Escape cancels a running drag, so after the release it must leave the layer where the drag put it.
+  await page.keyboard.press('Escape');
+  const x = await (await editorStore(page)).evaluate((store) => store.getState().project.slides[0]?.layers[0]?.x);
+  expect(x).toBeCloseTo(square.x + (to.x - from.x) / scale, 0);
 });
 
 test('cancels a drag with Escape and leaves no undo step', async () => {
