@@ -394,11 +394,12 @@ test('keeps a dragged layer where the pressed pointer leaves it when a move with
   const from = await at(page, 660, 1434);
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
-  await page.mouse.move(from.x - 200 * scale, from.y, { steps: 4 });
+  // 150 units keep every edge of the layer more than 100 units from a snap target, whatever the zoom.
+  await page.mouse.move(from.x - 150 * scale, from.y, { steps: 4 });
   await strayMove(page, await at(page, 300, 300));
   await page.mouse.up();
   const box = await boxOf(page);
-  expect(box.x).toBeCloseTo(square.x - 200, 0);
+  expect(box.x).toBeCloseTo(square.x - 150, 0);
   expect(box.y).toBeCloseTo(square.y, 0);
 });
 
