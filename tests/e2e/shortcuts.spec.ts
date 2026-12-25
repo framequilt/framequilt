@@ -54,6 +54,18 @@ test('copies a layer on one slide and pastes it on another, then pastes again of
   expect(await layerCount(page)).toEqual([1, 1]);
 });
 
+test('pastes a copied layer with the paste key through the system clipboard', async () => {
+  test.skip(!process.env['CI'], 'reads the system clipboard, so it runs only on CI');
+  launched = await launch([], undefined, { systemClipboard: true });
+  const { page } = launched;
+  await addShape(page, 'Rectangle');
+  await currentSlide(page).focus();
+  await page.keyboard.press(`${mod}+c`);
+  await page.keyboard.press(`${mod}+v`);
+  await expect.poll(() => layerCount(page)).toEqual([2]);
+  await expect(page.getByRole('button', { name: 'Undo Paste' })).toBeEnabled();
+});
+
 test('cuts and duplicates with the keys, and copies and pastes from the Edit menu', async () => {
   launched = await launch();
   const { page } = launched;
@@ -70,6 +82,32 @@ test('cuts and duplicates with the keys, and copies and pastes from the Edit men
   await expect.poll(() => launched?.app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('edit.paste')?.enabled)).toBe(true);
   await clickMenu(launched, 'edit.paste');
   await expect.poll(() => layerCount(page)).toEqual([2]);
+});
+
+test("sends Paste from the Edit menu through the page's native paste, with and without a text field focused", async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  // A recorder stands in for the native paste, so the test never reads the system clipboard.
+  await app.evaluate(({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+    if (!contents) throw new Error('no window');
+    const calls: string[] = [];
+    Object.assign(globalThis, { pasteCalls: calls });
+    contents.paste = () => {
+      calls.push('paste');
+    };
+  });
+  const calls = () => app.evaluate(() => (globalThis as unknown as { pasteCalls: string[] }).pasteCalls.length);
+  // Enabled with nothing copied: only the paste event can tell whether the clipboard holds a picture.
+  await expect.poll(() => app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('edit.paste')?.enabled)).toBe(true);
+  await currentSlide(page).focus();
+  await clickMenu(launched, 'edit.paste');
+  await expect.poll(calls).toBe(1);
+  await addShape(page, 'Rectangle');
+  await page.getByRole('textbox', { name: 'Name', exact: true }).focus();
+  await clickMenu(launched, 'edit.paste');
+  await expect.poll(calls).toBe(2);
+  expect(await layerCount(page)).toEqual([1]);
 });
 
 test('enables Paste in the slide menu once something is copied', async () => {

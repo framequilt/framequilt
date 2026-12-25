@@ -65,3 +65,13 @@ export const marqueeHits = (layers: readonly Layer[], area: Rect, scope: Id | nu
       return box.x <= area.x + area.width && box.x + box.width >= area.x && box.y <= area.y + area.height && box.y + box.height >= area.y;
     })
     .map((layer) => layer.id);
+
+/** Top-most visible, unlocked device under a slide point, whatever lies above it, so a picture dropped there can become its screenshot. */
+export const deviceAt = (layers: readonly Layer[], point: Point): Id | null => {
+  for (const leaf of paintOrder(layers).reverse()) {
+    if (leaf.type !== 'device' || !contains(layers, leaf, point)) continue;
+    const chain = [leaf, ...ancestorsOf(layers, leaf.id)];
+    if (chain.every(usable)) return leaf.id;
+  }
+  return null;
+};

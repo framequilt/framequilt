@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type KeyboardEvent,
   type PointerEvent,
   type Ref,
@@ -27,7 +28,7 @@ import { canAct, type LayerAction } from './actions';
 import { AlignToolbar } from './AlignToolbar';
 import { CanvasControls } from './CanvasControls';
 import { ContextMenu, type MenuItem } from './ContextMenu';
-import { scopeLayers } from './hit';
+import { deviceAt, scopeLayers } from './hit';
 import { SelectionOverlay, type OverlayLine } from './SelectionOverlay';
 import { NotesPopover } from './NotesPopover';
 import { layerFrame, rectFrame, type Frame } from './transform';
@@ -39,6 +40,9 @@ import { rulerSize, Rulers } from './Rulers';
 import { SlideView } from './SlideView';
 import { fitView, pixelSize, slideBox, slidesInView, stepZoom, zoomAbout, type View } from './view';
 import { Warnings } from './Warnings';
+import { assetDragType, carriesImages, transferredFiles } from '../import-files';
+import { addToLibrary, placeImages, setScreenshot } from '../upload-actions';
+import { useUploads } from '../uploads';
 
 export type CanvasHandle = {
   zoomIn: () => void;
@@ -116,6 +120,9 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
   const [renaming, setRenaming] = useState<Id | null>(null);
   const [notesFor, setNotesFor] = useState<{ id: Id; at: { x: number; y: number } } | null>(null);
   const [slideDrop, setSlideDrop] = useState<number | null>(null);
+  // The slide, and the device on it, that a dragged image would land on.
+  const [imageDrop, setImageDrop] = useState<{ slideId: Id; layerId: Id | null } | null>(null);
+  const uploads = useUploads();
   const slideDrag = useRef<{ pointerId: number; x: number; id: Id; ids: Id[]; started: boolean } | null>(null);
   const stopSlideDrag = useRef<(() => void) | null>(null);
   const [announcement, setAnnouncement] = useState('');
@@ -680,6 +687,57 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
   const currentWarnings = warnings.get(slideId) ?? [];
   const currentSlide = slides[currentIndex];
 
+  const imageTarget = (event: { clientX: number; clientY: number }) => {
+    const index = gestures.slideAt(event);
+    const slide = slides[index];
+    if (!slide) return null;
+    const point = gestures.designAt(event, index);
+    return { slide, point, layerId: deviceAt(slide.layers, point) };
+  };
+
+  // Stopped here, so the window's own drop handling, which only adds to the library, leaves these drags alone.
+  const onImageDragOver = (event: DragEvent<HTMLDivElement>): void => {
+    if (!carriesImages(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const target = imageTarget(event);
+    const files = event.dataTransfer.types.includes('Files');
+    event.dataTransfer.dropEffect = target || files ? 'copy' : 'none';
+    const next = target && { slideId: target.slide.id, layerId: target.layerId };
+    setImageDrop((now) => (now?.slideId === next?.slideId && now?.layerId === next?.layerId ? now : next));
+    uploads.setDropHint(target ? (target.layerId === null ? 'slide' : 'device') : files ? 'library' : null);
+  };
+
+  const onImageDrop = (event: DragEvent<HTMLDivElement>): void => {
+    if (!carriesImages(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setImageDrop(null);
+    const target = imageTarget(event);
+    const hash = event.dataTransfer.getData(assetDragType);
+    const known = project.assets.find((asset) => asset.sha256 === hash);
+    // The files can be read only while the drop event runs.
+    const pending = known ? Promise.resolve([known]) : uploads.read(transferredFiles(event.dataTransfer));
+    void pending.then((assets) => {
+      if (!target) addToLibrary(store, assets);
+      else if (target.layerId !== null) setScreenshot(store, assets, target.slide.id, [target.layerId]);
+      else placeImages(store, assets, target.slide.id, (asset) => asset.name ?? t('layer.imageName'), target.point);
+    });
+  };
+
+  const dropSlideIndex = imageDrop ? slides.findIndex((slide) => slide.id === imageDrop.slideId) : -1;
+  const dropLayers = slides[dropSlideIndex]?.layers ?? [];
+  const dropDevice = dropLayers.find((layer) => layer.id === imageDrop?.layerId);
+  const deviceOutline = (() => {
+    if (!view || !dropDevice) return null;
+    const box = slideBox(design, dropSlideIndex);
+    const scale = box.width / design.width;
+    const [a, b, c, d] = slideCorners(dropLayers, dropDevice);
+    return [a, b, d, c]
+      .flatMap((corner) => (corner ? [`${String(view.x + view.zoom * (box.x + corner.x * scale))},${String(view.y + view.zoom * (box.y + corner.y * scale))}`] : []))
+      .join(' ');
+  })();
+
   return (
     <main className="canvas" aria-label={t('canvas.label')}>
       <div
@@ -697,6 +755,11 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
           // The click that ends a pan must not also pick a slide.
           if (panned.current) event.stopPropagation();
         }}
+        onDragOver={onImageDragOver}
+        onDragLeave={(event) => {
+          if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setImageDrop(null);
+        }}
+        onDrop={onImageDrop}
       >
         {view && (
           <div className="strip" data-testid="strip" data-zoom={view.zoom} style={{ transform: `translate(${String(view.x)}px, ${String(view.y)}px)` }}>
@@ -714,6 +777,7 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
                       else options.current.delete(slide.id);
                     }}
                     className="strip-slide"
+                    data-image-drop={imageDrop?.slideId === slide.id && imageDrop.layerId === null ? 'true' : undefined}
                     role="option"
                     aria-selected={inChoice}
                     aria-current={current ? 'true' : undefined}
@@ -864,6 +928,11 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
             box={single ? { x: single.x, y: single.y, w: single.w, h: single.h, rotation: single.rotation } : bounds && { x: bounds.x, y: bounds.y, w: bounds.width, h: bounds.height, rotation: 0 }}
             onHandleDown={gestures.onHandleDown}
           />
+        )}
+        {deviceOutline && (
+          <svg className="device-drop" data-testid="device-drop" aria-hidden="true">
+            <polygon points={deviceOutline} />
+          </svg>
         )}
         {view && size && guides && <Rulers view={view} box={currentBox} design={design} viewport={size} />}
       </div>

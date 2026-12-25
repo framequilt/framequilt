@@ -144,6 +144,27 @@ test.describe('images from the asset store', () => {
   }
 });
 
+test('a screenshot imported onto a slide without a device: the preview gives the bytes of an export render', async () => {
+  const golden = await loadFixture('golden');
+  const glow = golden.slides.find((slide) => slide.name === 'Glow');
+  if (!glow) throw new Error('The golden fixture must have a Glow slide');
+  const screenshot = golden.assets.find((asset) => asset.sha256.startsWith('a11ce5ce'))?.sha256 ?? '';
+  const project = await page.evaluate(
+    ({ start, groupId, asset }) => {
+      let next = 0;
+      return (window as unknown as Harness).placeScreenshots(start, groupId, [{ asset, deviceId: 'generic-phone' }], ['Copy'], () => `placed-${String((next += 1))}`, 200);
+    },
+    { start: { ...golden, slides: [{ ...glow, layers: [] }] }, groupId: glow.groupId, asset: screenshot },
+  );
+  expect(project.slides[0]?.layers).toMatchObject([{ type: 'device', deviceId: 'generic-phone', screenshotAsset: screenshot }]);
+  for (const size of [previewSize, exportSize]) {
+    const result = await page.evaluate((input) => (window as unknown as Harness).renderThroughStore(input), { project, slideId: glow.id, locale: 'en', ...size, sizeId: 'iphone-6.9' });
+    expect(result.warnings).toEqual([]);
+    expect(Buffer.from(result.preview, 'base64').equals(Buffer.from(result.exported, 'base64'))).toBe(true);
+    expect(Buffer.from(result.previewAgain, 'base64').equals(Buffer.from(result.exported, 'base64'))).toBe(true);
+  }
+});
+
 test('a text layer too long for its box produces an overflow warning', async () => {
   const slideId = projects.text.slides[1]?.id ?? '';
   for (const locale of ['en', 'ar']) {

@@ -6,6 +6,7 @@ import { useEditorState, useEditorStore } from './editor';
 import { EmptyState } from './EmptyState';
 import { LayersPanel } from './LayersPanel';
 import { newShapeLayer, newTextLayer } from './layers';
+import { UploadsPanel } from './UploadsPanel';
 
 const sections = [
   { id: 'themes', icon: Palette },
@@ -130,6 +131,8 @@ export const SectionPanel = () => {
           <AddContent section={active} />
         ) : active === 'layers' ? (
           <LayersPanel />
+        ) : active === 'uploads' ? (
+          <UploadsPanel />
         ) : (
           <EmptyState icon={current.icon} title={t(`section.${active}.emptyTitle`)} body={t(`section.${active}.emptyBody`)} />
         )}

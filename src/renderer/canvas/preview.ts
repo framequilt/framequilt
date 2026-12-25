@@ -80,6 +80,15 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
     if (entry?.stale && current && visible.has(slideId) && entry.width > 0 && entry.height > 0) await draw(slideId, entry, current);
   };
 
+  // A throwing hook must not reject the queue either, or no later draw would run.
+  const idle = (): void => {
+    try {
+      onIdle();
+    } catch (error: unknown) {
+      console.error('Freeing images after a draw failed', error);
+    }
+  };
+
   const flush = (): void => {
     frame = null;
     if (!scene) return;
@@ -95,11 +104,11 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
         })
         .finally(() => {
           drawing -= 1;
-          onIdle();
+          idle();
           if (drawing > 0) return;
           clearTimeout(quiet);
           quiet = setTimeout(() => {
-            if (drawing === 0) onIdle();
+            if (drawing === 0) idle();
           }, quietMs);
         });
     }

@@ -205,6 +205,8 @@ export type Asset = {
   kind: 'image' | 'font';
   width?: number;
   height?: number;
+  /** Shown in the asset library: the base name of the file it came from, never a folder, at most 200 characters. */
+  name?: string;
   sourcePath?: string;
   /** Milliseconds since the Unix epoch. */
   sourceMtime?: number;

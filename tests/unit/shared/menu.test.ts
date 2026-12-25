@@ -28,7 +28,7 @@ describe('pageShortcut', () => {
     ['Shift+Delete', key({ key: 'Delete', shift: true }), false, null],
     ['Cmd+C on macOS', key({ key: 'c', meta: true }), true, 'edit.copy'],
     ['Ctrl+X on Windows and Linux', key({ key: 'x', control: true }), false, 'edit.cut'],
-    ['Ctrl+V on Windows and Linux', key({ key: 'v', control: true }), false, 'edit.paste'],
+    ['Ctrl+V on Windows and Linux, which the menu handles', key({ key: 'v', control: true }), false, null],
     ['Cmd+D on macOS', key({ key: 'd', meta: true }), true, 'edit.duplicate'],
     ['Ctrl+G on Windows and Linux', key({ key: 'g', control: true }), false, 'edit.group'],
     ['Cmd+Shift+G on macOS', key({ key: 'G', meta: true, shift: true }), true, 'edit.ungroup'],
@@ -55,6 +55,15 @@ describe('pageShortcut', () => {
     [key({ key: 'v', control: true }), false],
   ])('leaves the clipboard keys to the menu while a text field has focus (%o)', (input, isMac) => {
     expect(pageShortcut(input, isMac, true)).toBeNull();
+  });
+
+  it.each([
+    [key({ key: 'v', meta: true }), true, false],
+    [key({ key: 'v', meta: true }), true, true],
+    [key({ key: 'v', control: true }), false, false],
+    [key({ key: 'v', control: true }), false, true],
+  ])('leaves paste to the menu, with or without a text field focused (%o, macOS: %s, text field: %s)', (input, isMac, textFocus) => {
+    expect(pageShortcut(input, isMac, textFocus)).toBeNull();
   });
 
   it('still takes undo while a text field has focus', () => {
@@ -84,7 +93,7 @@ describe('shortcut table', () => {
           meta: isMac && has('CmdOrCtrl'),
           control: (!isMac && has('CmdOrCtrl')) || has('Ctrl'),
         });
-        expect(pageShortcut(input, isMac), accelerator).toBe(menuOnly.has(action.menu) ? null : action.id);
+        expect(pageShortcut(input, isMac), accelerator).toBe(menuOnly.has(action.menu) || action.id === 'edit.paste' ? null : action.id);
       }
     }
   });

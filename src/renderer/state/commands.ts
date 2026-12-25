@@ -1,11 +1,13 @@
 import { groupedIds } from '../engine/strip';
 import { placePoint, rotatedBounds, unplacePoint } from '../engine/geometry';
+import { getDevice } from '../../shared/devices/devices';
 import { checkIntegrity } from '../../shared/model/integrity';
 import { getSize } from '../../shared/model/sizes';
 import projectSchema from '../../shared/model/project.schema.json';
 import type { Asset, AssetHash, Background, GroupLayer, Id, Layer, LayerBase, PanoramaFill, Project, SizeGroup, Slide } from '../../shared/model/types';
 import { backgroundInRange, layerInRange } from '../../shared/ranges';
 import type { EditorDeps, EditorState } from './editor';
+import { placeScreenshots } from './screenshots';
 import {
   ancestorsOf,
   boundsOfPoints,
@@ -68,7 +70,12 @@ export type EditCommand =
   /** The asset's bytes must already be in the asset store. */
   | { type: 'addAsset'; asset: Asset }
   /** Removes the asset and every use of it: image layers go, device screenshots empty, image backgrounds turn white. */
-  | { type: 'removeAsset'; sha256: AssetHash };
+  | { type: 'removeAsset'; sha256: AssetHash }
+  /**
+   * Adds the assets the project lacks and puts screenshot i on slide i of the current size group (see placeScreenshots); `slideNames`
+   * name the slides added for screenshots past the last one. The bytes must already be in the asset store.
+   */
+  | { type: 'importScreenshots'; screenshots: { asset: Asset; deviceId: string }[]; slideNames: string[] };
 
 export type ViewCommand =
   | { type: 'select'; layerIds: Id[] }
@@ -109,6 +116,7 @@ export const historyLabels: Record<EditCommand['type'], string> = {
   setSlideBackground: 'history.setSlideBackground',
   addAsset: 'history.addAsset',
   removeAsset: 'history.removeAsset',
+  importScreenshots: 'history.importScreenshots',
 };
 
 const offsetOnDuplicate = 20;
@@ -366,7 +374,20 @@ const assetOk = (asset: Asset): boolean =>
   /^[0-9a-f]{64}$/.test(asset.sha256) &&
   asset.kind === 'image' &&
   ['png', 'jpg', 'webp', 'avif'].includes(asset.ext) &&
-  [asset.width, asset.height].every((side) => Number.isInteger(side) && between(side ?? 0, 1, coordinateLimit));
+  [asset.width, asset.height].every((side) => Number.isInteger(side) && between(side ?? 0, 1, coordinateLimit)) &&
+  (asset.name === undefined || nameOk(asset.name));
+
+// New assets keep their own fields; one the project has keeps its first name.
+const withAssets = (project: Project, assets: readonly Asset[]): Project | null => {
+  const known = new Set(project.assets.map((asset) => asset.sha256));
+  const added: Asset[] = [];
+  for (const asset of assets) {
+    if (known.has(asset.sha256)) continue;
+    known.add(asset.sha256);
+    added.push({ ...asset });
+  }
+  return assets.every(assetOk) && project.assets.length + added.length <= maxAssets ? { ...project, assets: [...project.assets, ...added] } : null;
+};
 
 const white: PanoramaFill = { type: 'solid', colour: '#FFFFFF' };
 
@@ -495,11 +516,19 @@ const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): 
       return { project: { ...project, assets: [...project.assets, { ...command.asset }] } };
     case 'removeAsset':
       return project.assets.some((asset) => asset.sha256 === command.sha256) ? { project: withoutAsset(project, command.sha256) } : null;
+    case 'importScreenshots': {
+      const { screenshots } = command;
+      const groupId = slideOf(project, slideId)?.groupId;
+      const added = withAssets(project, screenshots.map((shot) => shot.asset));
+      if (!added || groupId === undefined || screenshots.length === 0 || !screenshots.every((shot) => getDevice(shot.deviceId))) return null;
+      const placed = screenshots.map((shot) => ({ asset: shot.asset.sha256, deviceId: shot.deviceId }));
+      return { project: placeScreenshots(added, groupId, placed, command.slideNames, deps.newId, maxSlides) };
+    }
   }
 };
 
 // Only these edits take references (assets, panoramas, locale text) from the caller.
-const checksReferences = new Set<EditCommand['type']>(['addLayer', 'pasteLayers', 'setLayerProps', 'setSlideBackground', 'addSizeGroup']);
+const checksReferences = new Set<EditCommand['type']>(['addLayer', 'pasteLayers', 'setLayerProps', 'setSlideBackground', 'addSizeGroup', 'importScreenshots']);
 
 const isEdit = (command: Command): command is EditCommand & { gestureId?: string } => Object.hasOwn(historyLabels, command.type);
 

@@ -2,7 +2,8 @@ import type { FontCategory } from './assets/fonts/fonts';
 
 export type CategoryFilter = FontCategory | 'all';
 
-const fold = (text: string): string => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+/** Lower case with accents removed, so a search ignores both. */
+export const fold = (text: string): string => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 
 /** The fonts of `category` whose name contains `query`, with case and accents ignored; table order is kept. */
 export const filterFonts = <F extends { name: string; category: FontCategory }>(fonts: readonly F[], query: string, category: CategoryFilter): F[] => {

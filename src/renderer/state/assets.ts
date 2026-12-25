@@ -18,3 +18,20 @@ export const assetUsage = (project: Project): Map<AssetHash, Id[]> =>
       return [hash, slides.map((slide) => slide.id)];
     }),
   );
+
+/** What deleting an asset takes from one slide: image layers, device screenshots, and its background (its own or its panorama's). */
+export type AssetUse = { slideId: Id; slideName: string; layers: number; screenshots: number; background: boolean };
+
+/** The slides that draw the asset, in slide order, with what each would lose. */
+export const assetUses = (project: Project, hash: AssetHash): AssetUse[] =>
+  project.slides.flatMap((slide) => {
+    const fill = fillOf(project, slide.background);
+    const use = {
+      slideId: slide.id,
+      slideName: slide.name,
+      layers: slide.layers.filter((layer) => layer.type === 'image' && layer.asset === hash).length,
+      screenshots: slide.layers.filter((layer) => layer.type === 'device' && layer.screenshotAsset === hash).length,
+      background: fill?.type === 'image' && fill.asset === hash,
+    };
+    return use.layers > 0 || use.screenshots > 0 || use.background ? [use] : [];
+  });

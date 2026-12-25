@@ -84,12 +84,16 @@ const menuOnly = new Set<MenuName>(['app', 'file', 'view', 'export']);
 
 /**
  * The action of a key the page handles itself, so main tells the menu to ignore it and a press acts once. While a text field
- * has focus the clipboard keys go to the menu instead, which runs the field's own cut, copy and paste.
+ * has focus the clipboard keys go to the menu instead, which runs the field's own cut, copy and paste. Paste always goes to the
+ * menu: only the page's native paste gives it the paste event that carries a copied picture.
  */
 export const pageShortcut = (input: ShortcutInput, isMac: boolean, textFocus = false): MenuActionId | null =>
   menuActions.find(
     (action: MenuAction) =>
-      !menuOnly.has(action.menu) && !(textFocus && action.menu === 'clipboard') && shortcutKeys(action, isMac).some((accelerator) => matches(accelerator, input, isMac)),
+      !menuOnly.has(action.menu) &&
+      action.id !== 'edit.paste' &&
+      !(textFocus && action.menu === 'clipboard') &&
+      shortcutKeys(action, isMac).some((accelerator) => matches(accelerator, input, isMac)),
   )?.id ?? null;
 
 const macGlyphs: Partial<Record<string, string>> = { delete: '⌦', backspace: '⌫', escape: '⎋', esc: '⎋', plus: '+' };

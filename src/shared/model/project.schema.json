@@ -1989,6 +1989,11 @@
           "minimum": 1,
           "maximum": 100000
         },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
         "sourcePath": {
           "type": "string",
           "maxLength": 4096

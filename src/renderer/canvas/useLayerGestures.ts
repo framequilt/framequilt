@@ -305,5 +305,5 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
     onMenu({ x: event.clientX, y: event.clientY }, hit !== null);
   };
 
-  return { overlay, onPointerDown, onHandleDown, onDoubleClick, onContextMenu, cancel };
+  return { overlay, onPointerDown, onHandleDown, onDoubleClick, onContextMenu, cancel, slideAt, designAt };
 };

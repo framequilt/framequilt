@@ -772,6 +772,48 @@ describe('asset commands', () => {
     expect(after.project.slides[1]).toBe(start.project.slides[1]);
   });
 
+  it('keeps the display name of an added asset, and the first name when the same bytes come again', () => {
+    const named = run(stateWith([]), { type: 'addAsset', asset: { ...asset(photo), name: 'Home.png' } });
+    expect(named.project.assets).toEqual([{ ...asset(photo), name: 'Home.png' }]);
+    unchanged(named, { type: 'addAsset', asset: { ...asset(photo), name: 'Copy of home.png' } });
+  });
+
+  it.each([
+    ['an empty name', ''],
+    ['a name longer than 200 characters', 'a'.repeat(201)],
+  ])('refuses an asset with %s', (_name, name) => {
+    unchanged(stateWith([]), { type: 'addAsset', asset: { ...asset(photo), name } });
+  });
+
+  it('imports screenshots onto the slides in one undo step, adding the new assets and keeping the name of one the project has', () => {
+    const start = withAssets(stateWith([deviceLayer('d0', null)], []), photo);
+    const named = { ...start, project: { ...start.project, assets: [{ ...asset(photo), name: 'First.png' }] } };
+    const after = run(named, {
+      type: 'importScreenshots',
+      screenshots: [
+        { asset: { ...asset(photo), name: 'Again.png' }, deviceId: 'generic-phone' },
+        { asset: { ...asset(screen), name: 'Second.png' }, deviceId: 'generic-tablet' },
+        { asset: asset(photo), deviceId: 'generic-phone' },
+      ],
+      slideNames: ['Slide 3'],
+    });
+    expect(after.project.assets).toEqual([{ ...asset(photo), name: 'First.png' }, { ...asset(screen), name: 'Second.png' }]);
+    expect(after.project.slides.map((slide) => slide.layers.find((item) => item.type === 'device'))).toMatchObject([
+      { id: 'd0', screenshotAsset: photo },
+      { deviceId: 'generic-tablet', screenshotAsset: screen },
+      { deviceId: 'generic-tablet', screenshotAsset: photo },
+    ]);
+    expect(after.project.slides[2]?.name).toBe('Slide 3');
+    expect(after.slideId).toBe(named.slideId);
+  });
+
+  it.each<[string, Asset, string]>([
+    ['a device the app does not have', asset(photo), 'no-such-device'],
+    ['an asset that is not an image the editor draws', { ...asset(photo), ext: 'svg' }, 'generic-phone'],
+  ])('refuses a screenshot import with %s', (_name, added, deviceId) => {
+    unchanged(stateWith([deviceLayer('d0', null)]), { type: 'importScreenshots', screenshots: [{ asset: added, deviceId }], slideNames: [] });
+  });
+
   it('ignores removing an asset the project does not have', () => {
     unchanged(withAssets(stateWith([]), photo), { type: 'removeAsset', sha256: screen });
   });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { hitTest, marqueeHits } from '../../../../src/renderer/canvas/hit';
+import { deviceAt, hitTest, marqueeHits } from '../../../../src/renderer/canvas/hit';
 import type { Layer } from '../../../../src/shared/model/types';
-import { group, shape } from '../state/fixtures';
+import { deviceLayer, group, shape } from '../state/fixtures';
 
 const square = shape('square', { x: 0, y: 0, w: 200, h: 200, rotation: 45 });
 const low = shape('low', { x: 0, y: 0, w: 400, h: 400 });
@@ -29,6 +29,23 @@ describe('hitTest', () => {
     ['nothing on empty slide area', [low], { x: 900, y: 900 }, null, null],
   ])('hits %s', (_name, layers, point, scope, expected) => {
     expect(hitTest(layers, point, scope)).toBe(expected);
+  });
+});
+
+describe('deviceAt', () => {
+  const phone = { ...deviceLayer('phone', null), x: 0, y: 0, w: 400, h: 800 };
+  const front = { ...deviceLayer('front', null), x: 200, y: 0, w: 400, h: 800 };
+  const caption = shape('caption', { x: 0, y: 0, w: 600, h: 200 });
+
+  it.each<[string, Layer[], { x: number; y: number }, string | null]>([
+    ['a device under a text or shape on top of it', [phone, caption], { x: 100, y: 100 }, 'phone'],
+    ['the top device where two overlap', [phone, front], { x: 300, y: 400 }, 'front'],
+    ['a device inside a group', [group('g', ['phone'], { x: 0, y: 0, w: 400, h: 800 }), phone], { x: 100, y: 400 }, 'phone'],
+    ['nothing beside the devices', [phone], { x: 500, y: 400 }, null],
+    ['nothing over a locked device', [{ ...phone, locked: true }], { x: 100, y: 400 }, null],
+    ['nothing over a hidden device', [{ ...phone, hidden: true }], { x: 100, y: 400 }, null],
+  ])('finds %s', (_name, layers, point, expected) => {
+    expect(deviceAt(layers, point)).toBe(expected);
   });
 });
 

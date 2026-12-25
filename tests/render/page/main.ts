@@ -5,6 +5,7 @@ import { provideFont } from '../../../src/renderer/canvas/providers';
 import { decodeImage } from '../../../src/renderer/decode-image';
 import { encodePng } from '../../../src/renderer/engine/png';
 import { renderSlide, type Context2D, type Providers, type RenderWarning } from '../../../src/renderer/engine/render';
+import { placeScreenshots } from '../../../src/renderer/state/screenshots';
 import type { Project } from '../../../src/shared/model/types';
 
 /** `preview` draws into a page canvas, `export` into an OffscreenCanvas; both call the same renderSlide. */
@@ -16,6 +17,8 @@ export type StoreRenderResult = { preview: string; previewAgain: string; exporte
 export type Harness = {
   renderFixture: (request: RenderRequest) => Promise<RenderResult>;
   renderThroughStore: (request: Omit<RenderRequest, 'path'>) => Promise<StoreRenderResult>;
+  /** The app's bulk screenshot placement, run here because the device pack it reads is JSON only the page bundle can import. */
+  placeScreenshots: typeof placeScreenshots;
   securityViolations: () => string[];
   /** Test-only: tries one fetch so the offline spec can show that a blocked attempt is recorded. */
   attemptFetch: (url: string) => Promise<void>;
@@ -182,5 +185,5 @@ const attemptFetch = async (url: string): Promise<void> => {
   await fetch(url).catch(() => undefined);
 };
 
-const harness: Harness = { renderFixture, renderThroughStore, securityViolations: () => [...securityViolations], attemptFetch };
+const harness: Harness = { renderFixture, renderThroughStore, placeScreenshots, securityViolations: () => [...securityViolations], attemptFetch };
 Object.assign(window, harness);

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
-import { assetErrors, assetLimits, createAssetStore, type Bitmap } from '../../../src/renderer/asset-store';
-import { imageSize, type ImageFormat, type PixelSize } from '../../../src/renderer/image-bytes';
+import { describe, expect, it, vi } from 'vitest';
+import { assetErrors, assetLimits, createAssetStore, thumbnailCacheBytes, thumbnailSide, type Bitmap } from '../../../src/renderer/asset-store';
+import { imageSize, sniffFormat, type ImageFormat, type PixelSize } from '../../../src/renderer/image-bytes';
 import catalog from '../../../src/shared/locales/en.json';
 
 const u32be = (value: number): number[] => [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];
@@ -12,20 +12,23 @@ const svg = (body: string, size = 'width="20" height="10"'): Uint8Array<ArrayBuf
 
 type FakeBitmap = Bitmap & { closed: boolean };
 
-// Decodes to a bitmap of the header size, or fails as the browser would for a broken header.
+// Decodes to a bitmap of the header size, or of `fit` when asked to shrink, or fails as the browser would for a broken header.
 const fakeDecoder = () => {
-  const decoded: { format: ImageFormat; bitmap: FakeBitmap }[] = [];
-  const decode = async (blob: Blob, format: ImageFormat, size: PixelSize): Promise<FakeBitmap> => {
+  const decoded: { format: ImageFormat; size: PixelSize; fit: PixelSize | undefined; bitmap: FakeBitmap }[] = [];
+  const decode = async (blob: Blob, fit?: PixelSize): Promise<FakeBitmap> => {
     const bytes = new Uint8Array(await blob.arrayBuffer());
-    if (!imageSize(bytes, format) || bytes.at(-1) === 0xee) throw new Error('cannot decode');
+    const format = sniffFormat(bytes);
+    if (!format || format === 'svg') throw new Error('cannot decode');
+    const size = imageSize(bytes, format);
+    if (!size || bytes.at(-1) === 0xee) throw new Error('cannot decode');
     const bitmap: FakeBitmap = {
-      ...size,
+      ...(fit ?? size),
       closed: false,
       close: () => {
         bitmap.closed = true;
       },
     };
-    decoded.push({ format, bitmap });
+    decoded.push({ format, size, fit, bitmap });
     return bitmap;
   };
   return { decode, decoded };
@@ -88,12 +91,103 @@ describe('asset store', () => {
     expect(big.closed).toBe(true);
   });
 
+  it('returns an error instead of throwing when hashing the bytes fails', async () => {
+    const digest = vi.spyOn(crypto.subtle, 'digest').mockRejectedValueOnce(new Error('no digest'));
+    try {
+      expect(await createAssetStore(fakeDecoder().decode).add(png(10, 10))).toEqual({ ok: false, error: 'unreadable' });
+    } finally {
+      digest.mockRestore();
+    }
+  });
+
+  it.each([
+    ['a tall phone screenshot', 1290, 2796, { width: Math.round((1290 * thumbnailSide) / 2796), height: thumbnailSide }],
+    ['a wide picture', 4000, 1000, { width: thumbnailSide, height: thumbnailSide / 4 }],
+    ['a picture smaller than the thumbnail, which keeps its size', 100, 50, { width: 100, height: 50 }],
+  ])('makes the thumbnail of %s once, within the thumbnail size and with the aspect kept', async (_name, width, height, expected) => {
+    const { decode, decoded } = fakeDecoder();
+    const store = createAssetStore(decode);
+    const added = await store.add(png(width, height));
+    if (!added.ok) throw new Error(added.error);
+    const thumbnail = await store.thumbnail(added.asset.sha256);
+    expect(thumbnail).toMatchObject(expected);
+    expect(await store.thumbnail(added.asset.sha256)).toBe(thumbnail);
+    expect(decoded.filter((entry) => entry.fit !== undefined)).toHaveLength(1);
+  });
+
+  it('keeps all thumbnails together under one cap, closing the least recently used and making one again when it is asked for', async () => {
+    const { decode, decoded } = fakeDecoder();
+    const store = createAssetStore(decode);
+    const fitting = Math.floor(thumbnailCacheBytes / (thumbnailSide * thumbnailSide * 4));
+    const hashes: string[] = [];
+    for (let salt = 0; salt < fitting + 2; salt += 1) {
+      const added = await store.add(png(1000, 1000, salt));
+      if (!added.ok) throw new Error(added.error);
+      hashes.push(added.asset.sha256);
+    }
+    const thumbnails = [];
+    for (const hash of hashes) thumbnails.push(await store.thumbnail(hash));
+    const open = thumbnails.filter((thumbnail) => thumbnail && !thumbnail.closed);
+    expect(open.length * thumbnailSide * thumbnailSide * 4).toBeLessThanOrEqual(thumbnailCacheBytes);
+    expect(thumbnails.slice(0, 2).map((thumbnail) => thumbnail?.closed)).toEqual([true, true]);
+    expect(thumbnails.at(-1)?.closed).toBe(false);
+    const made = decoded.length;
+    const again = await store.thumbnail(hashes[0] ?? '');
+    expect(again).not.toBe(thumbnails[0]);
+    expect(again?.closed).toBe(false);
+    expect(decoded).toHaveLength(made + 1);
+  });
+
+  it('makes thumbnails one at a time, since each one first decodes the whole picture', async () => {
+    const { decode } = fakeDecoder();
+    let running = 0;
+    let most = 0;
+    const store = createAssetStore(async (blob: Blob, fit?: PixelSize) => {
+      if (fit) running += 1;
+      most = Math.max(most, running);
+      try {
+        return await decode(blob, fit);
+      } finally {
+        if (fit) running -= 1;
+      }
+    });
+    const hashes: string[] = [];
+    for (let salt = 0; salt < 4; salt += 1) {
+      const added = await store.add(png(1290, 2796, salt));
+      if (!added.ok) throw new Error(added.error);
+      hashes.push(added.asset.sha256);
+    }
+    const thumbnails = await Promise.all(hashes.map((hash) => store.thumbnail(hash)));
+    expect(thumbnails.every((thumbnail) => thumbnail !== null)).toBe(true);
+    expect(most).toBe(1);
+  });
+
+  it('makes thumbnails from a small copy taken when the image is added, so the whole picture is not decoded again for one', async () => {
+    const { decode, decoded } = fakeDecoder();
+    const shrink = (_bitmap: FakeBitmap, fit: PixelSize) => Promise.resolve(new Blob([png(fit.width, fit.height, 7)]));
+    const store = createAssetStore(decode, undefined, shrink);
+    const fitting = Math.floor(thumbnailCacheBytes / (thumbnailSide * thumbnailSide * 4));
+    const hashes: string[] = [];
+    for (let salt = 0; salt < fitting + 1; salt += 1) {
+      const added = await store.add(png(1000, 1000, salt));
+      if (!added.ok) throw new Error(added.error);
+      hashes.push(added.asset.sha256);
+    }
+    for (const hash of hashes) await store.thumbnail(hash);
+    expect(await store.thumbnail(hashes[0] ?? '')).toMatchObject({ width: thumbnailSide, height: thumbnailSide, closed: false });
+    expect(decoded.filter((entry) => entry.size.width === 1000)).toHaveLength(hashes.length);
+  });
+
+  it('gives no thumbnail for an image it does not hold', async () => {
+    expect(await createAssetStore(fakeDecoder().decode).thumbnail('0'.repeat(64))).toBeNull();
+  });
+
   it('allows adding bytes again after they failed to decode', async () => {
     let fail = true;
     const { decode } = fakeDecoder();
-    const store = createAssetStore(async (blob: Blob, format: ImageFormat, size: PixelSize) => {
+    const store = createAssetStore(async (blob: Blob) => {
       if (fail) throw new Error('busy');
-      return decode(blob, format, size);
+      return decode(blob);
     });
     expect(await store.add(png(5, 5))).toEqual({ ok: false, error: 'unreadable' });
     fail = false;
@@ -163,6 +257,20 @@ describe('asset store', () => {
       expect(store.fileBytes(b)).toBe(0);
       expect(await store.image(b)).toBeNull();
       expect(await store.image(a)).not.toBeNull();
+    });
+
+    it('closes the thumbnail with the bytes once neither the project nor undo uses the image', async () => {
+      const store = createAssetStore(fakeDecoder().decode);
+      const [a = ''] = await addAll(store, [1]);
+      const thumbnail = await store.thumbnail(a);
+      store.retain(new Set([a]), new Set());
+      store.retain(new Set(), new Set([a]));
+      expect(thumbnail?.closed).toBe(false);
+      store.retain(new Set(), new Set());
+      await vi.waitFor(() => {
+        expect(thumbnail?.closed).toBe(true);
+      });
+      expect(await store.thumbnail(a)).toBeNull();
     });
 
     it('keeps an image that was added but has not reached the project yet', async () => {

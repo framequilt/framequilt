@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assetUsage } from '../../../../src/renderer/state/assets';
+import { assetUsage, assetUses } from '../../../../src/renderer/state/assets';
 import type { Asset, Project } from '../../../../src/shared/model/types';
 import { deviceLayer, imageLayer, projectWith, shape } from './fixtures';
 
@@ -36,5 +36,22 @@ describe('assetUsage', () => {
         [unused, []],
       ]),
     );
+  });
+});
+
+describe('assetUses', () => {
+  it('names each slide that draws the asset and what it loses: image layers, device screenshots and the background', () => {
+    const start = projectWith([imageLayer('one', photo), imageLayer('two', photo, { hidden: true }), deviceLayer('phone', photo)], [shape('plain')], [], [imageLayer('other', screen)]);
+    const project: Project = {
+      ...start,
+      assets: [asset(photo), asset(screen)],
+      panoramas: [{ id: 'pano', background: image }],
+      slides: start.slides.map((slide, index) => (index === 2 ? { ...slide, background: { type: 'panorama', panoramaId: 'pano' } } : slide)),
+    };
+    expect(assetUses(project, photo)).toEqual([
+      { slideId: 'slide-0', slideName: 'Slide 1', layers: 2, screenshots: 1, background: false },
+      { slideId: 'slide-2', slideName: 'Slide 3', layers: 0, screenshots: 0, background: true },
+    ]);
+    expect(assetUses(project, unused)).toEqual([]);
   });
 });

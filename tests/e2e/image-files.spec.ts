@@ -1,3 +1,4 @@
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { assetStore, launch, type Launched } from './launch';
@@ -6,7 +7,9 @@ import { perfLimit } from './limits';
 let launched: Launched | undefined;
 
 test.afterEach(async () => {
-  await launched?.app.close();
+  if (!launched) return;
+  await launched.app.close();
+  await rm(launched.userData, { recursive: true, force: true });
   launched = undefined;
 });
 

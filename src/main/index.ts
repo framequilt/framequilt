@@ -88,7 +88,8 @@ const installMenu = (): void => {
         // Accelerators only fire while the app is focused; the fallback covers a click with no focused window.
         const contents = (BrowserWindow.getFocusedWindow() ?? mainWindow)?.webContents;
         const command = id in textClipboard ? textClipboard[id as keyof typeof textClipboard] : undefined;
-        if (textFocus && command) contents?.[command]();
+        // Paste is native even outside a text field: the page's paste event carries a copied picture, and the page falls back to its layers.
+        if (command && (textFocus || id === 'edit.paste')) contents?.[command]();
         else contents?.send(menuActionChannel, id);
       },
     }),

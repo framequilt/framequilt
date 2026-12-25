@@ -1,0 +1,162 @@
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { Asset } from '../shared/model/types';
+import { announce } from './announce';
+import { useAssetStore, useEditorStore } from './editor';
+import { assetDragType, assetName, readImages, transferredFiles, type Refusal } from './import-files';
+import { isTextField } from './text-field';
+import { addToLibrary } from './upload-actions';
+
+/** Where a drop under the pointer would go. */
+export type DropHint = 'library' | 'slide' | 'device';
+
+export type ImportStatus = { reading: { done: number; total: number } | null; refused: Refusal[] };
+
+type Uploads = {
+  status: ImportStatus;
+  /** Reads the files into the asset store one batch at a time, showing progress; resolves with the images added, each named. */
+  read: (files: readonly File[]) => Promise<Asset[]>;
+  dismissRefused: () => void;
+  /** What the drop overlay says while a drag is over a part of the window that handles its own drops. */
+  setDropHint: (hint: DropHint | null) => void;
+};
+
+const UploadsContext = createContext<Uploads | null>(null);
+
+export const useUploads = (): Uploads => {
+  const uploads = useContext(UploadsContext);
+  if (!uploads) throw new Error('useUploads needs an UploadsProvider');
+  return uploads;
+};
+
+const modalOpen = (): boolean => document.querySelector('dialog:modal') !== null;
+
+type Props = { onPasteLayers: () => void; children: ReactNode };
+
+/** Reads dropped, pasted and chosen images for the whole window, and shows the drop state over it. */
+export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
+  const { t } = useTranslation();
+  const assets = useAssetStore();
+  const store = useEditorStore();
+  const [status, setStatus] = useState<ImportStatus>({ reading: null, refused: [] });
+  const [dragging, setDragging] = useState<'files' | 'asset' | null>(null);
+  const [hint, setHint] = useState<DropHint | null>(null);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const pasteLayers = useRef(onPasteLayers);
+  pasteLayers.current = onPasteLayers;
+
+  const uploads = useMemo<Omit<Uploads, 'status'>>(() => {
+    const readBatch = async (files: readonly File[]): Promise<Asset[]> => {
+      setStatus((current) => ({ ...current, reading: { done: 0, total: files.length } }));
+      const result = await readImages(files, assets.add, (done) => {
+        setStatus((current) => ({ ...current, reading: { done, total: files.length } }));
+      });
+      setStatus({ reading: null, refused: result.refused });
+      const known = new Set(store.getState().project.assets.map((asset) => asset.sha256));
+      const fresh = result.assets.filter((asset) => !known.has(asset.sha256)).length;
+      const already = result.assets.length - fresh;
+      const parts = [
+        ...(fresh > 0 ? [t('announce.imagesAdded', { count: fresh })] : []),
+        ...(already > 0 ? [t('announce.imagesKnown', { count: already })] : []),
+        ...(result.refused.length > 0 ? [t('section.uploads.refused', { count: result.refused.length })] : []),
+      ];
+      if (parts.length > 0) announce(parts.join('. '));
+      return result.assets;
+    };
+    return {
+      read: (files) => {
+        if (files.length === 0) return Promise.resolve([]);
+        const batch = queue.current.then(() => readBatch(files));
+        queue.current = batch.catch(() => undefined);
+        return batch;
+      },
+      dismissRefused: () => {
+        setStatus((current) => ({ ...current, refused: [] }));
+      },
+      setDropHint: setHint,
+    };
+  }, [assets, store, t]);
+  const value = useMemo(() => ({ ...uploads, status }), [uploads, status]);
+
+  useEffect(() => {
+    const kindOf = (data: DataTransfer | null): 'files' | 'asset' | null =>
+      data?.types.includes('Files') ? 'files' : data?.types.includes(assetDragType) ? 'asset' : null;
+    // Every drag over the window is taken, so a dropped link or file never makes the page navigate away.
+    const onDragEnter = (event: DragEvent): void => {
+      event.preventDefault();
+      setDragging(kindOf(event.dataTransfer));
+    };
+    // Parts of the window with their own drop targets stop the drag events they handle and set the hint themselves.
+    const onDragOver = (event: DragEvent): void => {
+      onDragEnter(event);
+      const files = kindOf(event.dataTransfer) === 'files';
+      if (event.dataTransfer) event.dataTransfer.dropEffect = files ? 'copy' : 'none';
+      setHint(files ? 'library' : null);
+    };
+    const onDragLeave = (event: DragEvent): void => {
+      if (event.relatedTarget === null) setDragging(null);
+    };
+    // Capture phase, so the state clears even when a target below stops the drop.
+    const onDropCapture = (): void => {
+      setDragging(null);
+      setHint(null);
+    };
+    // Nothing reaches the project when a step fails, so the files are listed as not added and can be added again.
+    const intoLibrary = (files: File[]): void => {
+      void uploads
+        .read(files)
+        .then((added) => {
+          addToLibrary(store, added);
+        })
+        .catch(() => {
+          const refused = files.map((file) => ({ name: assetName(file.name) ?? '', error: 'unreadable' as const }));
+          setStatus({ reading: null, refused });
+          announce(t('section.uploads.refused', { count: refused.length }));
+        });
+    };
+    const onDrop = (event: DragEvent): void => {
+      event.preventDefault();
+      intoLibrary(transferredFiles(event.dataTransfer));
+    };
+    const onPaste = (event: ClipboardEvent): void => {
+      if (isTextField(document.activeElement) || modalOpen()) return;
+      event.preventDefault();
+      const files = transferredFiles(event.clipboardData);
+      if (files.length === 0) {
+        pasteLayers.current();
+        return;
+      }
+      intoLibrary(files);
+    };
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDropCapture, true);
+    window.addEventListener('dragend', onDropCapture);
+    window.addEventListener('drop', onDrop);
+    document.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDropCapture, true);
+      window.removeEventListener('dragend', onDropCapture);
+      window.removeEventListener('drop', onDrop);
+      document.removeEventListener('paste', onPaste);
+    };
+  }, [uploads, store, t]);
+
+  const shown = dragging !== null && hint !== null ? hint : null;
+  useEffect(() => {
+    if (shown) announce(t(`uploads.drop.${shown}`));
+  }, [shown, t]);
+
+  return (
+    <UploadsContext value={value}>
+      {children}
+      <div className="drop-overlay" data-testid="drop-overlay" data-hint={shown ?? undefined} hidden={shown === null} aria-hidden="true">
+        {shown && <span className="drop-overlay-label">{t(`uploads.drop.${shown}`)}</span>}
+      </div>
+    </UploadsContext>
+  );
+};

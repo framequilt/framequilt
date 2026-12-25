@@ -19,6 +19,7 @@ import { SectionPanel } from './SectionPanel';
 import { SettingsDialog } from './SettingsDialog';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { SizeGroupSwitcher } from './SizeGroupSwitcher';
+import { UploadsProvider } from './uploads';
 import { isTextField, ownsArrows } from './text-field';
 
 // Only actions whose feature exists are enabled; main forgets this on reload, so it is sent on every load.
@@ -131,12 +132,13 @@ export const App = () => {
       ...(canUndo || typing ? ['edit.undo' as const] : []),
       ...(canRedo || typing ? ['edit.redo' as const] : []),
       ...(has || typing ? ['edit.cut' as const, 'edit.copy' as const] : []),
-      ...(clip.length > 0 || typing ? ['edit.paste' as const] : []),
+      // A copied picture can always be pasted, and only the page's paste event can tell whether the clipboard holds one.
+      'edit.paste',
       ...(has ? ['edit.deselect' as const, ...(Object.keys(nudges) as (keyof typeof nudges)[])] : []),
     ];
     const labels = typing ? {} : { 'edit.undo': historyNames.undo, 'edit.redo': historyNames.redo };
     void window.framequilt.setMenuState({ enabled: enabled.filter((id) => availableActions.has(id)), labels, textFocus: typing });
-  }, [canUndo, canRedo, typing, historyNames.undo, historyNames.redo, selection.length, enabledLayerActions, clip.length]);
+  }, [canUndo, canRedo, typing, historyNames.undo, historyNames.redo, selection.length, enabledLayerActions]);
 
   const paste = useCallback(() => {
     if (clipRef.current.length > 0) store.dispatch(pasteCommand(store.getState(), clipRef.current));
@@ -180,9 +182,6 @@ export const App = () => {
           break;
         case 'edit.cut':
           if (copy()) store.dispatch({ type: 'deleteLayers', layerIds: store.getState().selection, label: 'history.cut' });
-          break;
-        case 'edit.paste':
-          paste();
           break;
         case 'help.shortcuts':
           setShortcutsOpen(true);
@@ -228,7 +227,7 @@ export const App = () => {
       window.removeEventListener('keydown', onKeyDown);
       stopMenu();
     };
-  }, [store, paste]);
+  }, [store]);
 
   const language = settings?.language ?? 'en';
   useEffect(() => {
@@ -265,91 +264,93 @@ export const App = () => {
   const InspectorToggleIcon = inspectorOpen ? PanelRightClose : PanelRightOpen;
 
   return (
-    <div className="shell" data-inspector={inspectorOpen ? 'open' : 'closed'}>
-      <header className="top-bar">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-            <span />
-          </span>
-          <h1>{t('app.name')}</h1>
-          {version && (
-            <p className="brand-version" data-testid="app-version">
-              {t('app.version', { version })}
-            </p>
-          )}
-        </div>
-        <ProjectTitle />
-        <HistoryControls />
-        <SizeGroupSwitcher />
-        <div className="top-bar-actions">
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={t('shortcuts.open')}
-            title={t('shortcuts.open')}
-            aria-haspopup="dialog"
-            onClick={() => {
-              setShortcutsOpen(true);
-            }}
-          >
-            <Keyboard size={20} strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={t(inspectorOpen ? 'shell.hideInspector' : 'shell.showInspector')}
-            aria-expanded={inspectorOpen}
-            aria-controls="inspector"
-            onClick={() => {
-              setInspectorOpen((open) => !open);
-            }}
-          >
-            <InspectorToggleIcon size={20} strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={t('shell.settings')}
-            aria-haspopup="dialog"
-            onClick={() => {
-              setSettingsOpen(true);
-            }}
-          >
-            <SettingsIcon size={20} strokeWidth={1.75} />
-          </button>
-        </div>
-      </header>
-      <SectionPanel />
-      <Canvas ref={canvas} canPaste={clip.length > 0} onPaste={paste} />
-      <aside id="inspector" className="inspector" aria-labelledby="inspector-title" hidden={!inspectorOpen}>
-        <h2 id="inspector-title" className="section-label">
-          {t('inspector.title')}
-        </h2>
-        <RecentsContext value={recents}>
-          <InspectorPanel />
-        </RecentsContext>
-      </aside>
-      <ShortcutsDialog
-        open={shortcutsOpen}
-        isMac={isMac}
-        available={availableActions}
-        onClose={() => {
-          setShortcutsOpen(false);
-        }}
-      />
-      <LiveRegion />
-      <SettingsDialog
-        open={settingsOpen}
-        settings={settings}
-        error={settingsError}
-        onChange={changeSettings}
-        onClose={() => {
-          setSettingsOpen(false);
-        }}
-      />
-    </div>
+    <UploadsProvider onPasteLayers={paste}>
+      <div className="shell" data-inspector={inspectorOpen ? 'open' : 'closed'}>
+        <header className="top-bar">
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+              <span />
+            </span>
+            <h1>{t('app.name')}</h1>
+            {version && (
+              <p className="brand-version" data-testid="app-version">
+                {t('app.version', { version })}
+              </p>
+            )}
+          </div>
+          <ProjectTitle />
+          <HistoryControls />
+          <SizeGroupSwitcher />
+          <div className="top-bar-actions">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={t('shortcuts.open')}
+              title={t('shortcuts.open')}
+              aria-haspopup="dialog"
+              onClick={() => {
+                setShortcutsOpen(true);
+              }}
+            >
+              <Keyboard size={20} strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={t(inspectorOpen ? 'shell.hideInspector' : 'shell.showInspector')}
+              aria-expanded={inspectorOpen}
+              aria-controls="inspector"
+              onClick={() => {
+                setInspectorOpen((open) => !open);
+              }}
+            >
+              <InspectorToggleIcon size={20} strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={t('shell.settings')}
+              aria-haspopup="dialog"
+              onClick={() => {
+                setSettingsOpen(true);
+              }}
+            >
+              <SettingsIcon size={20} strokeWidth={1.75} />
+            </button>
+          </div>
+        </header>
+        <SectionPanel />
+        <Canvas ref={canvas} canPaste={clip.length > 0} onPaste={paste} />
+        <aside id="inspector" className="inspector" aria-labelledby="inspector-title" hidden={!inspectorOpen}>
+          <h2 id="inspector-title" className="section-label">
+            {t('inspector.title')}
+          </h2>
+          <RecentsContext value={recents}>
+            <InspectorPanel />
+          </RecentsContext>
+        </aside>
+        <ShortcutsDialog
+          open={shortcutsOpen}
+          isMac={isMac}
+          available={availableActions}
+          onClose={() => {
+            setShortcutsOpen(false);
+          }}
+        />
+        <LiveRegion />
+        <SettingsDialog
+          open={settingsOpen}
+          settings={settings}
+          error={settingsError}
+          onChange={changeSettings}
+          onClose={() => {
+            setSettingsOpen(false);
+          }}
+        />
+      </div>
+    </UploadsProvider>
   );
 };
