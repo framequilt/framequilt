@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { bundledFonts, fontCategories } from '../../../../src/renderer/assets/fonts/fonts';
@@ -18,7 +18,7 @@ describe('bundled font table', () => {
     expect(font.files.length).toBeGreaterThan(0);
     for (const file of font.files) {
       const path = fileURLToPath(file.url);
-      expect(path.startsWith(join(fontsDir, id) + '/')).toBe(true);
+      expect(path.startsWith(join(fontsDir, id) + sep)).toBe(true);
       expect(path.endsWith('.woff2')).toBe(true);
       expect(statSync(path).size).toBeGreaterThan(0);
       expect(file.unicodeRange).toMatch(/^U\+[0-9A-F]/);
