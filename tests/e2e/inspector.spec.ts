@@ -235,8 +235,8 @@ test('changes a focused field under the pointer with the wheel, one undo step pe
   await addShapes(page, 'Rectangle');
   await field(page, 'Rotation').focus();
   await field(page, 'Rotation').hover();
-  await page.mouse.wheel(0, -100);
-  await page.mouse.wheel(0, -100);
+  // Both turns are sent at once: a slow runner must not put more than the length of one wheel run between them.
+  await Promise.all([page.mouse.wheel(0, -100), page.mouse.wheel(0, -100)]);
   await expect(field(page, 'Rotation')).toHaveValue('2');
   await undo(page).click();
   expect((await layers(page))[0]?.rotation).toBe(0);
@@ -281,8 +281,7 @@ test('steps the slider part with the wheel only while it has focus', async () =>
   await slider.focus();
   // On a small screen the turn above scrolled the inspector, so the pointer goes back onto the slider.
   await slider.hover();
-  await page.mouse.wheel(0, 100);
-  await page.mouse.wheel(0, 100);
+  await Promise.all([page.mouse.wheel(0, 100), page.mouse.wheel(0, 100)]);
   await expect(field(page, 'Opacity')).toHaveValue('98');
   await undo(page).click();
   expect((await layers(page))[0]?.opacity).toBe(1);
