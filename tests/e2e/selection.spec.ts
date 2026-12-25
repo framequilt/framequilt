@@ -819,8 +819,10 @@ test('holds 60 frames per second while dragging a layer on ten slides with image
   const stats = (values: number[]) => `median ${percentile(values, 0.5).toFixed(1)}, 95th percentile ${percentile(values, 0.95).toFixed(1)}, worst ${percentile(values, 1).toFixed(1)}`;
   const renders = Number(await canvas.getAttribute('data-renders')) - rendersBefore;
   console.log(`heavy drag, picture ${picture} px: frame ms over ${String(frames.length)} frames: ${stats(frames)}; renderSlide and copy ms over ${String(draws.length)} draws: ${stats(draws)}; pointer moves ${String(moves)}, slide renders ${String(renders)}`);
-  expect(percentile(frames, 0.5)).toBeLessThan(perfLimit(16.7, 'time'));
-  expect(percentile(frames, 0.95)).toBeLessThan(perfLimit(16.7, 'time'));
+  // Frame times step by 0.1 ms, so one sixtieth of a second reads 16.6 to 16.8; a missed frame reads 25 or more.
+  const frameLimit = perfLimit(16.9, 'time');
+  expect(percentile(frames, 0.5)).toBeLessThan(frameLimit);
+  expect(percentile(frames, 0.95)).toBeLessThan(frameLimit);
   // Each pointer move draws the slide again, unless two moves fall in one frame.
   expect(renders).toBeGreaterThanOrEqual(moves * perfLimit(0.8, 'ratio'));
   await expect(page.getByRole('button', { name: /warning/ })).toBeHidden();
