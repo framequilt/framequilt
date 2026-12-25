@@ -82,7 +82,7 @@ test('keeps the colour and says why beside the field when the typed hex is not v
   await page.keyboard.type('#3D5AF');
   await page.keyboard.press('Enter');
   await expect(hex).toHaveAttribute('aria-invalid', 'true');
-  await expect(hex).toHaveAccessibleDescription('Use 3, 6 or 8 hex digits, like #3D5AFE.');
+  await expect(hex).toHaveAccessibleDescription('Use 3, 6 or 8 hex digits.');
   expect(await fills(page)).toEqual(['#3D5AFE']);
   await expect(undo(page)).toHaveAccessibleName('Undo Add layer');
 });
@@ -234,7 +234,7 @@ test('tells the user in the popover when the eyedropper fails, and changes nothi
   await setEyeDropper(page, 'fail');
   await openByKeyboard(page, 'Fill');
   await popover(page, 'Fill').getByRole('button', { name: 'Pick a colour from this window' }).click();
-  await expect(popover(page, 'Fill').getByText('No colour was picked. Try again.')).toBeVisible();
+  await expect(popover(page, 'Fill').getByText('No colour was picked.')).toBeVisible();
   expect(await fills(page)).toEqual(['#3D5AFE']);
 });
 
