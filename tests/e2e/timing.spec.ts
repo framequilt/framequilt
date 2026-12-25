@@ -147,7 +147,9 @@ test('imports ten 4K screenshots within the time limit and keeps answering click
     await chooseDrawnFiles(page, 'import-screenshots');
     const reading = page.getByRole('progressbar', { name: 'Adding images' });
     await expect(reading).toBeVisible();
-    while (await reading.isVisible()) await searchBox.click();
+    // The first click follows the sight of the bar at once: on a slow runner the import can end before a second look at the bar.
+    do await searchBox.click();
+    while (await reading.isVisible());
     await expect(page.getByTestId('announcement')).toHaveText('10 screenshots placed on the slides');
     imports.push(Date.now() - started);
     clicks.push(...(await page.evaluate(() => (window as unknown as { clickDelays: number[] }).clickDelays)));
