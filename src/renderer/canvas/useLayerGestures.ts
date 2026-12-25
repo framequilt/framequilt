@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type R
 import type { Id, Point, Slide } from '../../shared/model/types';
 import type { Rect } from '../engine/geometry';
 import type { Insets, Size } from '../engine/mapping';
+import { followPointer } from '../pointer';
 import type { EditorState } from '../state/editor';
 import { selectionBounds } from '../state/selection';
 import type { EditorStore } from '../state/store';
@@ -90,9 +91,12 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
     for (const command of commands) store.dispatch({ ...command, gestureId: id });
   };
 
+  const stopFollowing = useRef<(() => void) | null>(null);
   const finish = (): void => {
     const current = gesture.current;
     gesture.current = null;
+    stopFollowing.current?.();
+    stopFollowing.current = null;
     if (current && viewport.current?.hasPointerCapture(current.pointerId)) viewport.current.releasePointerCapture(current.pointerId);
     setOverlay(idle);
   };
@@ -145,6 +149,7 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
     if (hit === null) {
       if (!event.shiftKey) store.dispatch({ type: 'clearSelection' });
       gesture.current = { kind: 'marquee', pointerId: event.pointerId, slide, start, base: event.shiftKey ? state.selection : [], scope };
+      follow(event.pointerId);
       return;
     }
     if (event.shiftKey) {
@@ -167,6 +172,7 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
       started: false,
       clicked: hit,
     };
+    follow(event.pointerId);
   };
 
   const onHandleDown = (handle: Handle | 'rotate', event: PointerEvent<SVGElement>): void => {
@@ -186,11 +192,12 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
       handle === 'rotate'
         ? { ...common, kind: 'rotate', single: frames.length === 1, startAngle: angleAt({ x: from.cx, y: from.cy }, start) }
         : { ...common, kind: 'resize', handle, grip: frameAt(from, handle), targets: targetsFor(state) };
+    follow(event.pointerId);
   };
 
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>): boolean => {
+  const onPointerMove = (event: globalThis.PointerEvent): void => {
     const current = gesture.current;
-    if (current?.pointerId !== event.pointerId) return false;
+    if (current?.pointerId !== event.pointerId) return;
     const point = designAt(event, current.slide);
     const delta = { x: point.x - current.start.x, y: point.y - current.start.y };
     const snapping = snap && !(event.ctrlKey || event.metaKey);
@@ -198,7 +205,7 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
     switch (current.kind) {
       case 'move': {
         if (!current.started) {
-          if (Math.hypot(event.clientX - current.client.x, event.clientY - current.client.y) < dragSlop) return true;
+          if (Math.hypot(event.clientX - current.client.x, event.clientY - current.client.y) < dragSlop) return;
           current.started = true;
           if (event.altKey) store.dispatch({ type: 'duplicateLayers', layerIds: store.getState().selection, gestureId: current.id });
         }
@@ -206,13 +213,13 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
         if (!snapping || !current.bounds) {
           run(moveCommands(state, current.frames, delta), current.id);
           setOverlay(idle);
-          return true;
+          return;
         }
         const { commands, moved } = snappedMove(state, { ...current, bounds: current.bounds }, delta, snapThreshold);
         run(commands, current.id);
         const lines = snapLines(shifted(current.bounds, moved), current.targets);
         setOverlay({ ...idle, lines });
-        return true;
+        return;
       }
       case 'resize': {
         const grip = { x: current.grip.x + delta.x, y: current.grip.y + delta.y };
@@ -223,14 +230,14 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
         const to = resizeFrame(current.from, current.handle, grip, { keepAspect: event.shiftKey, fromCentre: event.altKey });
         run(resizeCommands(store.getState(), current.frames, current.from, to), current.id);
         setOverlay({ ...idle, lines: square ? snapLines(frameRect(to), current.targets) : idle.lines });
-        return true;
+        return;
       }
       case 'rotate': {
         const raw = angleAt({ x: current.from.cx, y: current.from.cy }, point) - current.startAngle;
         const degrees = !event.shiftKey ? raw : current.single ? snapAngle(current.from.rotation + raw) - current.from.rotation : snapAngle(raw);
         run(rotateCommands(store.getState(), current.frames, { x: current.from.cx, y: current.from.cy }, degrees), current.id);
         setOverlay({ ...idle, angle: { at: local(event), degrees: normaliseRotation(current.single ? current.from.rotation + degrees : degrees) } });
-        return true;
+        return;
       }
       case 'marquee': {
         const area = {
@@ -242,19 +249,40 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
         const hits = marqueeHits(slideLayers(store.getState()), area, current.scope);
         store.dispatch({ type: 'select', layerIds: [...current.base, ...hits] });
         setOverlay({ ...idle, marquee: area });
-        return true;
+        return;
       }
     }
   };
 
-  const onPointerUp = (event: PointerEvent<HTMLDivElement>): boolean => {
+  const onPointerUp = (event: globalThis.PointerEvent): void => {
     const current = gesture.current;
-    if (current?.pointerId !== event.pointerId) return false;
+    if (current?.pointerId !== event.pointerId) return;
     // A plain click on one layer of several selected ones leaves that layer selected.
     if (current.kind === 'move' && !current.started && store.getState().selection.length > 1) store.dispatch({ type: 'select', layerIds: [current.clicked] });
     finish();
-    return true;
   };
+
+  // The window listeners outlive the render that added them, so they call the latest handlers, which see the latest view.
+  const handlers = useRef({ onPointerMove, onPointerUp, cancel });
+  handlers.current = { onPointerMove, onPointerUp, cancel };
+  const follow = (pointerId: number): void => {
+    stopFollowing.current?.();
+    stopFollowing.current = followPointer(pointerId, {
+      move: (event) => {
+        handlers.current.onPointerMove(event);
+      },
+      end: (event, released) => {
+        if (released) handlers.current.onPointerUp(event);
+        else handlers.current.cancel();
+      },
+    });
+  };
+  useEffect(
+    () => () => {
+      stopFollowing.current?.();
+    },
+    [],
+  );
 
   const onDoubleClick = (event: MouseEvent<HTMLDivElement>): void => {
     const state = store.getState();
@@ -277,5 +305,5 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
     onMenu({ x: event.clientX, y: event.clientY }, hit !== null);
   };
 
-  return { overlay, onPointerDown, onPointerMove, onPointerUp, onHandleDown, onDoubleClick, onContextMenu, cancel };
+  return { overlay, onPointerDown, onHandleDown, onDoubleClick, onContextMenu, cancel };
 };

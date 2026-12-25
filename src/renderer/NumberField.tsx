@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { clampTo, dragTo, formatNumber, parseNumber, stepBy, wheelStep, type NumberRange } from './number-field';
+import { followPointer } from './pointer';
 
 type Props = {
   /** Short text shown beside the value; it is also the drag handle. */
@@ -30,6 +31,7 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
   const [draft, setDraft] = useState<string | null>(null);
   const run = useRef<{ id: string; at: number } | null>(null);
   const drag = useRef<{ pointerId: number; x: number; start: number; id: string } | null>(null);
+  const stopFollowing = useRef<(() => void) | null>(null);
   const sliderDrag = useRef<string | null>(null);
   const shown = value === 'mixed' ? '' : formatNumber(value, range.precision);
 
@@ -96,19 +98,35 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
     }
   };
 
+  const onLabelMove = (event: globalThis.PointerEvent): void => {
+    const current = drag.current;
+    if (!current) return;
+    setDraft(null);
+    change(dragTo(current.start, event.clientX - current.x, event.shiftKey, range), current.id);
+  };
+  // The window listeners outlive this render, so they call the latest handler, which sees the latest value.
+  const labelMove = useRef(onLabelMove);
+  labelMove.current = onLabelMove;
+  useEffect(
+    () => () => {
+      stopFollowing.current?.();
+    },
+    [],
+  );
   const onLabelDown = (event: PointerEvent<HTMLLabelElement>): void => {
     if (event.button !== 0 || disabled || value === 'mixed') return;
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { pointerId: event.pointerId, x: event.clientX, start: value, id: crypto.randomUUID() };
-  };
-  const onLabelMove = (event: PointerEvent<HTMLLabelElement>): void => {
-    const current = drag.current;
-    if (current?.pointerId !== event.pointerId) return;
-    setDraft(null);
-    change(dragTo(current.start, event.clientX - current.x, event.shiftKey, range), current.id);
-  };
-  const endDrag = (): void => {
-    drag.current = null;
+    stopFollowing.current?.();
+    stopFollowing.current = followPointer(event.pointerId, {
+      move: (moved) => {
+        labelMove.current(moved);
+      },
+      end: () => {
+        drag.current = null;
+        stopFollowing.current = null;
+      },
+    });
   };
 
   const reset = (): void => {
@@ -123,9 +141,6 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
           className="number-label"
           title={name}
           onPointerDown={onLabelDown}
-          onPointerMove={onLabelMove}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
           onDoubleClick={reset}
         >
           {label}

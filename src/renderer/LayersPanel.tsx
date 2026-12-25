@@ -30,6 +30,7 @@ import { useEditorState, useEditorStore } from './editor';
 import { EmptyState } from './EmptyState';
 import { announcePosition, runLayerAction } from './layer-actions';
 import { dropIndex, groupChoices, keyMove, outOfGroup, treeDrop, treeRows, type KeyMove, type TreeDrop, type TreeRow } from './layer-tree';
+import { followPointer } from './pointer';
 import { parentOf, rootsOf } from './state/tree';
 
 type DropMark = 'above' | 'below' | 'into';
@@ -198,6 +199,7 @@ export const LayersPanel = () => {
   const tree = useRef<HTMLDivElement>(null);
   const anchor = useRef<Id | null>(null);
   const drag = useRef<{ pointerId: number; y: number; started: boolean; moving: Id[]; drop: TreeDrop | null } | null>(null);
+  const stopFollowing = useRef<(() => void) | null>(null);
   const live = useRef({ rows, layers });
   live.current = { rows, layers };
 
@@ -316,6 +318,16 @@ export const LayersPanel = () => {
       const current = store.getState();
       const moving = current.selection.includes(row.layer.id) ? rootsOf(live.current.layers, current.selection) : [row.layer.id];
       drag.current = { pointerId: event.pointerId, y: event.clientY, started: false, moving, drop: null };
+      stopFollowing.current?.();
+      stopFollowing.current = followPointer(event.pointerId, {
+        move: (moved) => {
+          rowDrag.current.move(moved);
+        },
+        end: (ended, released) => {
+          stopFollowing.current = null;
+          rowDrag.current.end(ended, released);
+        },
+      });
     },
     [store],
   );
@@ -348,7 +360,7 @@ export const LayersPanel = () => {
     focusRow(layerId);
   };
 
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
+  const onPointerMove = (event: globalThis.PointerEvent): void => {
     const current = drag.current;
     if (current?.pointerId !== event.pointerId) return;
     if (!current.started && Math.abs(event.clientY - current.y) < dragSlop) return;
@@ -360,7 +372,7 @@ export const LayersPanel = () => {
     setDropAt(found && { id: found.id, mark: found.mark });
   };
 
-  const endDrag = (event: PointerEvent<HTMLDivElement>, commit: boolean): void => {
+  const endDrag = (event: globalThis.PointerEvent, commit: boolean): void => {
     const current = drag.current;
     if (current?.pointerId !== event.pointerId) return;
     if (tree.current?.hasPointerCapture(event.pointerId)) tree.current.releasePointerCapture(event.pointerId);
@@ -373,12 +385,24 @@ export const LayersPanel = () => {
     if (!current.started) drag.current = null;
   };
 
+  // The window listeners outlive the render that added them, so they call the latest handlers.
+  const rowDrag = useRef({ move: onPointerMove, end: endDrag });
+  rowDrag.current = { move: onPointerMove, end: endDrag };
+  useEffect(
+    () => () => {
+      stopFollowing.current?.();
+    },
+    [],
+  );
+
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
       if (event.key !== 'Escape' || !drag.current?.started) return;
       event.preventDefault();
       event.stopPropagation();
       drag.current = null;
+      stopFollowing.current?.();
+      stopFollowing.current = null;
       setDropAt(null);
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -534,13 +558,6 @@ export const LayersPanel = () => {
           aria-label={t('layers.treeLabel', { number: slideNumber })}
           aria-multiselectable="true"
           onKeyDown={onKeyDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={(event) => {
-            endDrag(event, true);
-          }}
-          onPointerCancel={(event) => {
-            endDrag(event, false);
-          }}
         >
           {rows.map((row) => (
             <LayerRow

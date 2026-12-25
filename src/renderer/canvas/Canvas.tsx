@@ -19,6 +19,7 @@ import type { RenderWarning } from '../engine/render';
 import { announce } from '../announce';
 import { useEditorState, useEditorStore } from '../editor';
 import { runLayerAction } from '../layer-actions';
+import { followPointer } from '../pointer';
 import { copyName, dropSlot, reorderedSlides, reorderMoves } from '../slide-order';
 import { alignCommand, distributeCommand, nudgeCommand, selectionBounds, type NudgeDirection } from '../state/selection';
 import { slideCorners } from '../state/tree';
@@ -114,10 +115,12 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
   const [renaming, setRenaming] = useState<Id | null>(null);
   const [notesFor, setNotesFor] = useState<{ id: Id; at: { x: number; y: number } } | null>(null);
   const [slideDrop, setSlideDrop] = useState<number | null>(null);
-  const slideDrag = useRef<{ pointerId: number; x: number; ids: Id[]; started: boolean } | null>(null);
+  const slideDrag = useRef<{ pointerId: number; x: number; id: Id; ids: Id[]; started: boolean } | null>(null);
+  const stopSlideDrag = useRef<(() => void) | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const nudgeRun = useRef<{ id: string; at: number } | null>(null);
   const drag = useRef<{ pointerId: number; x: number; y: number; moved: boolean } | null>(null);
+  const stopPan = useRef<(() => void) | null>(null);
   const panned = useRef(false);
 
   const preview = useMemo(
@@ -401,22 +404,29 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+    stopPan.current?.();
+    stopPan.current = followPointer(event.pointerId, { move: panBy, end: endPan });
   };
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
-    if (gestures.onPointerMove(event)) return;
+  const panBy = (event: globalThis.PointerEvent): void => {
     const start = drag.current;
-    if (start?.pointerId !== event.pointerId) return;
+    if (!start) return;
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
     drag.current = { ...start, x: event.clientX, y: event.clientY, moved: start.moved || dx !== 0 || dy !== 0 };
     setView((current) => current && { ...current, x: current.x + dx, y: current.y + dy });
   };
-  const onPointerUp = (event: PointerEvent<HTMLDivElement>): void => {
-    if (gestures.onPointerUp(event)) return;
-    if (drag.current?.pointerId !== event.pointerId) return;
-    panned.current = drag.current.moved;
+  const endPan = (): void => {
+    panned.current = drag.current?.moved ?? false;
     drag.current = null;
+    stopPan.current = null;
   };
+  useEffect(
+    () => () => {
+      stopPan.current?.();
+      stopSlideDrag.current?.();
+    },
+    [],
+  );
 
   const select = (id: Id): void => {
     store.dispatch({ type: 'setCurrentSlide', slideId: id });
@@ -509,29 +519,43 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
     event.stopPropagation();
     if (event.button !== 0 || renaming === id) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    slideDrag.current = { pointerId: event.pointerId, x: event.clientX, ids: chosen.includes(id) ? chosen : [id], started: false };
+    slideDrag.current = { pointerId: event.pointerId, x: event.clientX, id, ids: chosen.includes(id) ? chosen : [id], started: false };
+    stopSlideDrag.current?.();
+    stopSlideDrag.current = followPointer(event.pointerId, {
+      move: (moved) => {
+        caption.current.move(moved);
+      },
+      end: (ended, released) => {
+        stopSlideDrag.current = null;
+        caption.current.end(ended, released);
+      },
+    });
   };
   const slotAt = (clientX: number): number => {
     const rect = viewport.current?.getBoundingClientRect();
     const world = (clientX - (rect?.left ?? 0) - (view?.x ?? 0)) / (view?.zoom ?? 1);
     return dropSlot(world, slides.map((_, index) => slideBox(design, index)));
   };
-  const onCaptionPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
+  const onCaptionPointerMove = (event: globalThis.PointerEvent): void => {
     const current = slideDrag.current;
-    if (current?.pointerId !== event.pointerId) return;
+    if (!current) return;
     if (!current.started && Math.abs(event.clientX - current.x) < slideDragSlop) return;
     current.started = true;
     setSlideDrop(slotAt(event.clientX));
   };
-  const onCaptionPointerUp = (id: Id, event: PointerEvent<HTMLDivElement>): void => {
+  const onCaptionPointerEnd = (event: globalThis.PointerEvent, released: boolean): void => {
     const current = slideDrag.current;
-    if (current?.pointerId !== event.pointerId) return;
+    if (!current) return;
     slideDrag.current = null;
     setSlideDrop(null);
+    if (!released) return;
     if (current.started) moveSlides(current.ids, slotAt(event.clientX));
-    else pickSlide(id, event.shiftKey ? 'range' : event.metaKey || event.ctrlKey ? 'toggle' : 'only');
+    else pickSlide(current.id, event.shiftKey ? 'range' : event.metaKey || event.ctrlKey ? 'toggle' : 'only');
     focusSlide(store.getState().slideId);
   };
+  // The window listeners outlive the render that added them, so they call the latest handlers, which see the latest view.
+  const caption = useRef({ move: onCaptionPointerMove, end: onCaptionPointerEnd });
+  caption.current = { move: onCaptionPointerMove, end: onCaptionPointerEnd };
 
   // Tab walks the layers of the slide, or of the entered group, in stacking order; past either end focus leaves the canvas.
   const cycle = (back: boolean): boolean => {
@@ -662,11 +686,6 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
           pressed.current = true;
         }}
         onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={(event) => {
-          if (!gestures.cancel()) onPointerUp(event);
-        }}
         onDoubleClick={gestures.onDoubleClick}
         onContextMenu={gestures.onContextMenu}
         onClickCapture={(event) => {
@@ -718,14 +737,6 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
                       style={{ width: box.width * view.zoom }}
                       onPointerDown={(event) => {
                         onCaptionPointerDown(slide.id, event);
-                      }}
-                      onPointerMove={onCaptionPointerMove}
-                      onPointerUp={(event) => {
-                        onCaptionPointerUp(slide.id, event);
-                      }}
-                      onPointerCancel={() => {
-                        slideDrag.current = null;
-                        setSlideDrop(null);
                       }}
                       onClick={(event) => {
                         event.stopPropagation();
