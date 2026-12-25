@@ -40,7 +40,10 @@
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 
   --top-bar-height: 52px;
-  --left-panel-width: 320px;
+  --section-rail-width: 88px;
+  --section-content-width: 320px;
+  /* The extra pixel is the panel's end border, so the content keeps its full width. */
+  --left-panel-width: calc(var(--section-rail-width) + var(--section-content-width) + 1px);
   --inspector-width: 280px;
 }
 

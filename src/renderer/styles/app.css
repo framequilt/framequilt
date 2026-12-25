@@ -207,7 +207,7 @@ select {
 .section-panel {
   grid-area: left;
   display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
+  grid-template-columns: var(--section-rail-width) minmax(0, 1fr);
   min-height: 0;
   background: var(--surface);
   border-inline-end: 1px solid var(--border);
@@ -674,8 +674,8 @@ select {
   border-inline-start: 1px solid var(--border);
 }
 
-/* Below this width the inspector would squeeze the canvas, so it docks under it as a sheet. */
-@media (max-width: 1199px) {
+/* Below 409 + 600 + 280 px (left zone, least canvas, inspector) the inspector docks under the canvas as a sheet; media queries cannot read tokens. */
+@media (max-width: 1288px) {
   .shell,
   .shell[data-inspector='closed'] {
     grid-template-columns: var(--left-panel-width) minmax(0, 1fr);
@@ -2025,6 +2025,7 @@ select {
 .dropzone[data-compact='true'] .dropzone-formats {
   margin: 0;
   line-height: 1.2;
+  text-wrap: balance;
 }
 
 .uploads-import {
@@ -2172,7 +2173,7 @@ select {
 
 .asset-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-1);
 }
 
@@ -2309,11 +2310,9 @@ select {
 
 .asset-actions-name {
   margin: 0;
-  overflow: hidden;
   font-size: var(--text-xs);
   color: var(--text-muted);
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .asset-actions-row {

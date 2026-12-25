@@ -429,7 +429,7 @@ test('imports screenshots in natural name order, one per slide, adding a device 
   expect((await project(page)).slides.map((slide) => slide.layers.length)).toEqual([0, 0]);
 });
 
-test('fits the section without overflow at the smallest window, in dark and light, with two full rows of images above the actions', async () => {
+test('fits the section without overflow at the smallest window, in dark and light, with the first row of images and the selected image clear of the actions', async () => {
   launched = await launch();
   const { app, page } = launched;
   await app.evaluate(({ BrowserWindow }) => {
@@ -456,13 +456,36 @@ test('fits the section without overflow at the smallest window, in dark and ligh
   await expect(dropzone).toHaveAccessibleDescription('PNG, JPEG, WebP or AVIF, up to 50 MB each');
   const top = (selector: string) => page.locator(selector).evaluate((node) => node.getBoundingClientRect().top);
   const actionsTop = await top('.asset-actions');
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 3; i += 1) {
     const tile = tiles(page).nth(i);
-    for (const part of ['.asset-thumb-frame', '.asset-name']) {
+    for (const part of ['.asset-thumb-frame', '.asset-name', '.asset-size']) {
       const bottom = await tile.locator(part).evaluate((node) => node.getBoundingClientRect().bottom);
       expect(bottom, `${part} of image ${String(i + 1)}`).toBeLessThanOrEqual(actionsTop);
     }
   }
+  // An image picked further down, by key or by pointer, is scrolled out from under the actions.
+  const clear = async (index: number) => {
+    const box = await tiles(page).nth(index).evaluate((node) => node.getBoundingClientRect());
+    return { top: box.top >= (await top('.section-body')), bottom: box.bottom <= (await top('.asset-actions')) };
+  };
+  const scrollToTop = () =>
+    page.locator('.section-body').evaluate((node) => {
+      node.scrollTo(0, 0);
+    });
+  // Near its top edge, which is in view even where the actions cover the rest of the second row.
+  await tiles(page).nth(4).click({ position: { x: 12, y: 8 } });
+  await expect(tiles(page).nth(4)).toHaveAttribute('aria-selected', 'true');
+  expect(await clear(4), 'image 5 by pointer').toEqual({ top: true, bottom: true });
+  await scrollToTop();
+  await tiles(page).first().click();
+  await page.keyboard.press('ArrowDown');
+  await expect(tiles(page).nth(3)).toBeFocused();
+  expect(await clear(3), 'image 4 by key').toEqual({ top: true, bottom: true });
+  await scrollToTop();
+  await tiles(page).first().click();
+  // The tile cuts a long name; the action bar shows the selected one in full, which is how the keyboard reads it.
+  await expect(page.locator('.asset-actions-name')).toHaveText('Selected: A very long file name that goes on and on and on.png');
+  expect(await page.locator('.asset-actions-name').evaluate((node) => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
   const dropzoneBox = await dropzone.boundingBox();
   expect(dropzoneBox?.height).toBeLessThan(70);
   // Shown in full, without a pointer: the formats and size in the compact form, and the device class of each fitting image.
@@ -484,7 +507,7 @@ test('fits the section without overflow at the smallest window, in dark and ligh
     );
     expect(overflow, theme).toBe(0);
     const panel = await page.locator('.section-panel').boundingBox();
-    expect(panel?.width).toBe(320);
+    expect(panel?.width).toBe(409);
   }
   // A long list of refused files scrolls inside its own box, so the library below stays in view.
   await chooseFiles(
@@ -596,11 +619,12 @@ test('draws only the tiles near the visible part, so 150 pictures of 1000 by 100
   await expect(last).toBeFocused();
   await expect(last).toHaveAttribute('aria-selected', 'true');
   await expect.poll(() => last.locator('canvas.asset-thumb').evaluate((node) => (node instanceof HTMLCanvasElement ? node.width : 0))).toBeGreaterThan(0);
-  // The action bar names the image it acts on only while that image's tile is out of view.
+  // The action bar names the image it acts on, whether its tile is in view or scrolled away.
   const named = page.locator('.asset-actions-name');
-  await expect(named).toBeHidden();
+  const selectedName = `Selected: ${await last.locator('.asset-name').innerText()}`;
+  await expect(named).toHaveText(selectedName);
   await page.locator('.section-body').evaluate((node) => {
     node.scrollTop = 0;
   });
-  await expect(named).toHaveText(`Selected: ${await last.locator('.asset-name').innerText()}`);
+  await expect(named).toHaveText(selectedName);
 });

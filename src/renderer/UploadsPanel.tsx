@@ -16,7 +16,7 @@ import { useUploads } from './uploads';
 
 const accepted = 'image/png,image/jpeg,image/webp,image/avif';
 // Tiles per row of the library grid; the up and down arrows move by this many.
-const columns = 2;
+const columns = 3;
 
 const kindIcons: Record<Device['kind'], LucideIcon> = { phone: Smartphone, foldable: TabletSmartphone, tablet: Tablet, watch: Watch, laptop: Laptop, frameless: Smartphone };
 
@@ -108,9 +108,9 @@ export const UploadsPanel = () => {
   const chooser = useRef<HTMLInputElement>(null);
   const screenshotChooser = useRef<HTMLInputElement>(null);
   const tiles = useRef(new Map<AssetHash, HTMLDivElement>());
+  const actions = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const watch = useNearView();
-  const [currentInView, setCurrentInView] = useState(true);
 
   const list = new Intl.ListFormat(i18n.language, { type: 'conjunction' });
   const nameOf = (asset: Asset): string => asset.name ?? t('section.uploads.unnamed', { width: asset.width ?? 0, height: asset.height ?? 0 });
@@ -123,8 +123,23 @@ export const UploadsPanel = () => {
   const slideLayers = project.slides.find((slide) => slide.id === slideId)?.layers ?? [];
   const devices = slideLayers.filter((layer) => layer.type === 'device' && !layer.locked && selection.includes(layer.id)).map((layer) => layer.id);
 
+  // The action bar is sticky over the bottom of the scrolling section, so focus alone can leave the tile under it.
+  const reveal = (hash: AssetHash): void => {
+    const tile = tiles.current.get(hash);
+    const section = tile?.closest('.section-body');
+    const bar = actions.current;
+    if (!tile || !section || !bar) return;
+    const box = tile.getBoundingClientRect();
+    const covered = box.bottom - bar.getBoundingClientRect().top;
+    const above = section.getBoundingClientRect().top - box.top;
+    if (covered > 0) section.scrollTop += covered;
+    else if (above > 0) section.scrollTop -= above;
+  };
+
   const focusTile = (hash: AssetHash | undefined): void => {
-    if (hash !== undefined) tiles.current.get(hash)?.focus();
+    if (hash === undefined) return;
+    tiles.current.get(hash)?.focus();
+    reveal(hash);
   };
 
   const addFiles = async (files: readonly File[]): Promise<void> => {
@@ -158,14 +173,6 @@ export const UploadsPanel = () => {
     setScreenshot(store, [asset], slideId, devices);
     announce(t('announce.screenshotSet', { name: nameOf(asset), count: devices.length }));
   };
-
-  // The action bar names the image it acts on while that image's tile is scrolled out of view.
-  const currentHash = current?.sha256;
-  useEffect(() => {
-    const node = currentHash === undefined ? undefined : tiles.current.get(currentHash);
-    if (!node) return;
-    return watch(node, setCurrentInView);
-  }, [currentHash, watch]);
 
   const remove = (asset: Asset): void => {
     const next = shown[shown.indexOf(asset) + 1] ?? shown[shown.indexOf(asset) - 1];
@@ -348,6 +355,7 @@ export const UploadsPanel = () => {
                       draggable
                       onClick={() => {
                         setActive(asset.sha256);
+                        reveal(asset.sha256);
                       }}
                       onDoubleClick={() => {
                         addToSlide(asset);
@@ -384,12 +392,11 @@ export const UploadsPanel = () => {
       </section>
 
       {current && (
-        <div className="asset-actions" role="group" aria-label={t('section.uploads.actionsFor', { name: nameOf(current) })}>
-          {!currentInView && (
-            <p className="asset-actions-name" aria-hidden="true">
-              {t('section.uploads.selected', { name: nameOf(current) })}
-            </p>
-          )}
+        <div ref={actions} className="asset-actions" role="group" aria-label={t('section.uploads.actionsFor', { name: nameOf(current) })}>
+          {/* Names in the tiles are cut to fit; this line is where the keyboard reads the selected one in full. */}
+          <p className="asset-actions-name" aria-hidden="true">
+            {t('section.uploads.selected', { name: nameOf(current) })}
+          </p>
           <div className="asset-actions-row">
             <button
               type="button"

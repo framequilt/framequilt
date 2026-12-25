@@ -40,15 +40,33 @@ test('moves between section tabs with the arrow keys and keeps one tab stop', as
   await expect(tablist.locator('[tabindex="0"]')).toHaveAccessibleName('Project');
 });
 
-test('has no horizontal scroll at the minimum window size', async () => {
+test('keeps an 88 px rail, 320 px of section content and at least 600 px of canvas, the inspector beside the canvas from 1289 px and under it below, with no horizontal scroll', async () => {
   launched = await launch();
   const { app, page } = launched;
   await expect(page.getByRole('tablist')).toBeVisible();
-  await app.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0]?.setSize(1100, 700);
-  });
-  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getSize())).toEqual([1100, 700]);
-  await expect.poll(() => page.evaluate(() => window.outerWidth)).toBe(1100);
+  const widths = () =>
+    page.evaluate(() => {
+      const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect() ?? new DOMRect();
+      const canvas = box('main.canvas');
+      const inspector = box('aside.inspector');
+      const placement = inspector.left >= canvas.right ? 'beside' : inspector.top >= canvas.bottom ? 'under' : 'overlapping';
+      return { rail: box('.section-tabs').width, content: box('.section-body').width, canvas: canvas.width, inspector: inspector.width, placement, page: window.innerWidth };
+    });
+  for (const size of ['default', 'minimum'] as const) {
+    if (size === 'minimum') {
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.setSize(1100, 700);
+      });
+      await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getSize())).toEqual([1100, 700]);
+      await expect.poll(() => page.evaluate(() => window.outerWidth)).toBe(1100);
+    }
+    const { rail, content, canvas, inspector, placement, page: width } = await widths();
+    expect({ rail, content }, size).toEqual({ rail: 88, content: 320 });
+    expect(canvas, size).toBeGreaterThanOrEqual(600);
+    // 409 + 600 + 280: from this width the inspector fits beside a 600 px canvas. A small screen gives even the default window less.
+    if (width >= 1289) expect({ inspector, placement }, size).toEqual({ inspector: 280, placement: 'beside' });
+    else expect({ inspector: inspector === canvas, placement }, size).toEqual({ inspector: true, placement: 'under' });
+  }
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 });
