@@ -120,7 +120,8 @@ test('imports ten 4K screenshots within the time limit and keeps answering click
   launched = await launch();
   const { page } = launched;
   await page.getByRole('tab', { name: 'Uploads' }).click();
-  const searchBox = page.getByRole('searchbox', { name: 'Search images' });
+  // The tab is there for the whole import; the search box comes only with the first image, which can be at the end.
+  const target = page.getByRole('tab', { name: 'Uploads' });
   // From the moment a real click reaches the page to the frame after its handler ran: the wait a person feels.
   await page.evaluate(() => {
     const delays: number[] = [];
@@ -148,11 +149,12 @@ test('imports ten 4K screenshots within the time limit and keeps answering click
     const reading = page.getByRole('progressbar', { name: 'Adding images' });
     await expect(reading).toBeVisible();
     // The first click follows the sight of the bar at once: on a slow runner the import can end before a second look at the bar.
-    do await searchBox.click();
+    do await target.click();
     while (await reading.isVisible());
     await expect(page.getByTestId('announcement')).toHaveText('10 screenshots placed on the slides');
     imports.push(Date.now() - started);
-    clicks.push(...(await page.evaluate(() => (window as unknown as { clickDelays: number[] }).clickDelays)));
+    // The last click records its delay on the next frame, so the read waits for one frame.
+    clicks.push(...(await page.evaluate(() => new Promise<number[]>((resolve) => requestAnimationFrame(() => { resolve((window as unknown as { clickDelays: number[] }).clickDelays); })))));
     await page.getByRole('button', { name: 'Undo Import screenshots' }).click();
     await expect(page.getByRole('listbox', { name: 'Slides' }).getByRole('option')).toHaveCount(1);
   }
