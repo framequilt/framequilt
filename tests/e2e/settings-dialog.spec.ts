@@ -1,5 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
+import { holdClose, sendHeldClose } from './dialog';
 import { launch, type Bridge, type Launched } from './launch';
 
 let launched: Launched | undefined;
@@ -36,6 +37,39 @@ test('opens Settings from the native menu item', async () => {
   });
   await expect(settingsDialog(page)).toBeVisible();
 });
+
+for (const [way, close] of [
+  ['Escape', (page: Page) => page.keyboard.press('Escape')],
+  ['its close button', (page: Page) => page.getByRole('button', { name: 'Close settings' }).click()],
+] as const) {
+  const openThenClose = async (page: Page) => {
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await expect(settingsDialog(page)).toBeVisible();
+    await holdClose(page);
+    await close(page);
+    await expect(settingsDialog(page)).toBeHidden();
+  };
+
+  test(`stays open when the menu reopens Settings before the close event of its closing by ${way} arrives`, async () => {
+    launched = await launch();
+    const { app, page } = launched;
+    await openThenClose(page);
+    await app.evaluate(({ Menu }) => {
+      Menu.getApplicationMenu()?.getMenuItemById('settings.open')?.click();
+    });
+    await expect(settingsDialog(page)).toBeVisible();
+    await sendHeldClose(page);
+    await expect(settingsDialog(page)).toBeVisible();
+  });
+
+  test(`stays open when the close event of a closing by ${way} arrives between a reopen of Settings and its render`, async () => {
+    launched = await launch();
+    const { page } = launched;
+    await openThenClose(page);
+    await sendHeldClose(page, 'Settings');
+    await expect(settingsDialog(page)).toBeVisible();
+  });
+}
 
 test('enables only the menu actions whose feature exists', async () => {
   launched = await launch();

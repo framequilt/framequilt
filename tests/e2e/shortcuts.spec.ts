@@ -2,6 +2,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { menuActions } from '../../src/shared/menu';
+import { holdClose, sendHeldClose } from './dialog';
 import { editorStore, launch, root, type Launched } from './launch';
 
 let launched: Launched | undefined;
@@ -123,6 +124,39 @@ test('opens the shortcuts dialog with ?, listing every shortcut of the shared ta
   await clickMenu(launched, 'help.shortcuts');
   await expect(dialog).toBeVisible();
 });
+
+for (const [way, close] of [
+  ['Escape', (page: Page) => page.keyboard.press('Escape')],
+  ['its close button', (page: Page) => page.getByRole('button', { name: 'Close keyboard shortcuts' }).click()],
+] as const) {
+  const openThenClose = async (app: Launched) => {
+    const { page } = app;
+    await currentSlide(page).focus();
+    await page.keyboard.press('?');
+    const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    await expect(dialog).toBeVisible();
+    await holdClose(page);
+    await close(page);
+    await expect(dialog).toBeHidden();
+    return dialog;
+  };
+
+  test(`stays open when the menu reopens the shortcuts dialog before the close event of its closing by ${way} arrives`, async () => {
+    launched = await launch();
+    const dialog = await openThenClose(launched);
+    await clickMenu(launched, 'help.shortcuts');
+    await expect(dialog).toBeVisible();
+    await sendHeldClose(launched.page);
+    await expect(dialog).toBeVisible();
+  });
+
+  test(`stays open when the close event of a closing by ${way} arrives between a reopen of the shortcuts dialog and its render`, async () => {
+    launched = await launch();
+    const dialog = await openThenClose(launched);
+    await sendHeldClose(launched.page, 'Keyboard shortcuts');
+    await expect(dialog).toBeVisible();
+  });
+}
 
 test('marks the shortcuts whose feature is missing, and every menu item that is enabled is not marked', async () => {
   launched = await launch();
