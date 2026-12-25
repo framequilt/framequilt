@@ -279,6 +279,8 @@ test('steps the slider part with the wheel only while it has focus', async () =>
   await page.mouse.wheel(0, 100);
   expect((await layers(page))[0]?.opacity).toBe(1);
   await slider.focus();
+  // On a small screen the turn above scrolled the inspector, so the pointer goes back onto the slider.
+  await slider.hover();
   await page.mouse.wheel(0, 100);
   await page.mouse.wheel(0, 100);
   await expect(field(page, 'Opacity')).toHaveValue('98');
