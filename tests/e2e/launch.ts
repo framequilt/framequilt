@@ -23,10 +23,20 @@ export const launch = async (extraArgs: string[] = [], userData?: string, option
   // Electron reads -r before the app path, like Node's --require.
   const preload = options.preload === undefined ? [] : ['-r', options.preload];
   // Without chromiumSandbox, Playwright adds --no-sandbox on Linux.
-  const app = await electron.launch({
-    args: [...preload, root, `--user-data-dir=${dir}`, ...extraArgs],
-    chromiumSandbox: true,
-    ...(options.env === undefined ? {} : { env: { ...(process.env as Record<string, string>), ...options.env } }),
+  const start = (): Promise<ElectronApplication> =>
+    electron.launch({
+      args: [...preload, root, `--user-data-dir=${dir}`, ...extraArgs],
+      chromiumSandbox: true,
+      ...(options.env === undefined ? {} : { env: { ...(process.env as Record<string, string>), ...options.env } }),
+    });
+  // Under load the virtual display on Linux refuses a connection now and then, and the app exits before it has a window.
+  const refused = (error: unknown): boolean => process.platform === 'linux' && error instanceof Error && error.message.includes('Process failed to launch');
+  const app = await start().catch((error: unknown) => {
+    if (!refused(error)) throw error;
+    return start().catch((again: unknown) => {
+      if (!refused(again)) throw again;
+      return start();
+    });
   });
   const page = await app.firstWindow();
   // A test starts once the first view is drawn, so what it measures never includes the app's own first render.
