@@ -2,7 +2,7 @@ import type { Rectangle } from 'electron';
 import type { WindowState } from '../shared/ipc';
 
 export const minWindowSize = { width: 1100, height: 700 };
-const defaultWindowSize = { width: 1280, height: 800 };
+const defaultWindowSize = { width: 1440, height: 900 };
 
 const clamp = (value: number, low: number, high: number): number => Math.max(low, Math.min(value, high));
 

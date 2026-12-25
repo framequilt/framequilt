@@ -7,7 +7,12 @@ const saved = (x: number, y: number, width = 1200, height = 800) => ({ x, y, wid
 
 describe('fitWindowBounds', () => {
   it('centres the default size on the primary display when nothing is saved', () => {
-    expect(fitWindowBounds(undefined, [primary], primary)).toEqual({ x: 320, y: 140, width: 1280, height: 800 });
+    expect(fitWindowBounds(undefined, [primary], primary)).toEqual({ x: 240, y: 90, width: 1440, height: 900 });
+  });
+
+  it('fits the default size to a work area smaller than it', () => {
+    const laptop = { x: 0, y: 25, width: 1366, height: 743 };
+    expect(fitWindowBounds(undefined, [laptop], laptop)).toEqual({ x: 0, y: 25, width: 1366, height: 743 });
   });
 
   it('keeps saved bounds that are fully on a display', () => {
