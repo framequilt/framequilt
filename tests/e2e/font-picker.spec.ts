@@ -240,7 +240,8 @@ test('shows the whole name of every family on the font button, at the default wi
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.setSize(1100, 700);
   });
-  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1100);
+  // The outer size is compared: a Windows window frame takes part of the width.
+  await expect.poll(() => page.evaluate(() => [window.outerWidth, window.outerHeight])).toEqual([1100, 700]);
   expect(await cut()).toEqual([]);
 });
 
