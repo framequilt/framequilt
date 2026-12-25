@@ -197,6 +197,8 @@ test('shows where a drag will land: the window, a slide or a device, and announc
   const { page } = launched;
   await uploadsTab(page).click();
   await chooseFiles(page, 'Import screenshots', await pngFiles(page, [phone('Shot.png')]));
+  // The import ends after the chooser closes; a drag before the device is on the slide would land on the slide.
+  await expect(tiles(page).first()).toHaveAccessibleName(/Used on Slide 1/);
   await expect(page.getByTestId('device-drop')).toHaveCount(0);
   const drag = async (point: { x: number; y: number }) =>
     page.evaluate((at) => {
