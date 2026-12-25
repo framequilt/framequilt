@@ -1,13 +1,14 @@
 import { devicePack, getDevice, type Device } from '../../shared/devices/devices';
 import type { DeviceLayer } from '../../shared/model/types';
-import { clamp, offscreen, type Context2D } from './canvas';
+import { rangeValue } from '../../shared/ranges';
+import { offscreen, type Context2D } from './canvas';
+import { fitRect } from './mapping';
 import { projectTilt, tiltCells } from './tilt';
 
 export type DeviceProblem = 'unknown-device' | 'unknown-finish';
 
 const bezelColour = '#0B0C0E';
 const emptyScreenColour = '#1A1D23';
-const maxTilt = 35;
 // Source pixels each projected cell reaches past its edges, so neighbouring cells overlap instead of leaving hairline gaps.
 const cellOverlap = 1;
 
@@ -41,23 +42,17 @@ const paintDevice = (ctx: Context2D, device: Device, colour: string, layer: Devi
   ctx.fillStyle = emptyScreenColour;
   ctx.fillRect(screen.x, screen.y, screen.w, screen.h);
   if (screenshot) {
-    const fit = layer.screenshotFit === 'cover' ? Math.max : Math.min;
-    const scale = fit(screen.w / screenshot.width, screen.h / screenshot.height) * layer.screenshotScale;
-    const width = screenshot.width * scale;
-    const height = screenshot.height * scale;
+    const offset = { x: layer.screenshotOffset.x * unitsPerDesign, y: layer.screenshotOffset.y * unitsPerDesign };
+    const placed = fitRect(screenshot, { x: screen.x, y: screen.y, width: screen.w, height: screen.h }, layer.screenshotFit, offset, layer.screenshotScale);
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(
-      screenshot,
-      screen.x + (screen.w - width) / 2 + layer.screenshotOffset.x * unitsPerDesign,
-      screen.y + (screen.h - height) / 2 + layer.screenshotOffset.y * unitsPerDesign,
-      width,
-      height,
-    );
+    ctx.drawImage(screenshot, placed.x, placed.y, placed.width, placed.height);
   }
   if (layer.glare) {
+    // Strength 0.5 is the plain glare; the ends scale with it.
+    const strength = rangeValue(layer.glareStrength, 'glareStrength') * 2;
     const glare = ctx.createLinearGradient(screen.x, screen.y, screen.x + screen.w * 0.4, screen.y + screen.h * 0.25);
-    glare.addColorStop(0, 'rgba(255, 255, 255, 0.2)');
-    glare.addColorStop(1, 'rgba(255, 255, 255, 0.03)');
+    glare.addColorStop(0, `rgba(255, 255, 255, ${String(0.2 * strength)})`);
+    glare.addColorStop(1, `rgba(255, 255, 255, ${String(0.03 * strength)})`);
     ctx.fillStyle = glare;
     ctx.beginPath();
     ctx.moveTo(screen.x, screen.y);
@@ -115,7 +110,7 @@ export const drawDevice = (ctx: Context2D, layer: DeviceLayer, scale: number, sc
   const flat = offscreen(body.w * pixels, body.h * pixels);
   flat.scale(pixels, pixels);
   paintDevice(flat, device, finish?.colour ?? device.finishes[0]?.colour ?? bezelColour, layer, 1 / fit, screenshot);
-  const tilt = { x: clamp(layer.tilt.x, -maxTilt, maxTilt), y: clamp(layer.tilt.y, -maxTilt, maxTilt) };
+  const tilt = { x: rangeValue(layer.tilt.x, 'tilt'), y: rangeValue(layer.tilt.y, 'tilt') };
   // No tilt is the identity projection, so it shares the flat path and its pixels.
   const image = layer.style === '3d' && (tilt.x !== 0 || tilt.y !== 0) ? projectImage(flat.canvas, tilt) : { canvas: flat.canvas, x: 0, y: 0 };
   const x = layer.x + (layer.w - body.w * fit) / 2;

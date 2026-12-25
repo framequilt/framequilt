@@ -240,7 +240,8 @@
             "blur": 60,
             "offsetX": 0,
             "offsetY": 30
-          }
+          },
+          "glareStrength": 0.7
         }
       ]
     },
@@ -430,8 +431,11 @@
           "locked": false,
           "hidden": false,
           "type": "shape",
-          "kind": "ellipse",
-          "fill": "#FFC857"
+          "kind": "star",
+          "fill": "#FFC857",
+          "starPoints": 6,
+          "starInnerRatio": 0.5,
+          "cornerRadius": 4
         },
         {
           "id": "ac083502-8386-4125-91be-26f1d4e924af",
@@ -467,7 +471,74 @@
             "02757825-56fe-457c-8cec-0415023afdb3",
             "20aa8bc3-7edd-4d44-bd20-a7a528161e52",
             "ac083502-8386-4125-91be-26f1d4e924af"
-          ]
+          ],
+          "flipY": true
+        },
+        {
+          "id": "6f1d3c2e-8a4b-4c5d-9e6f-7a8b9c0d1e2f",
+          "name": "Ring",
+          "x": 1000,
+          "y": 2260,
+          "w": 80,
+          "h": 80,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "ring",
+          "fill": "#7FD1C7",
+          "ringThickness": 0.35
+        },
+        {
+          "id": "7a2e4d3f-9b5c-4d6e-8f70-8b9c0d1e2f3a",
+          "name": "Burst",
+          "x": 1080,
+          "y": 120,
+          "w": 200,
+          "h": 200,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "burst",
+          "fill": "#FF8A65",
+          "burstPoints": 18,
+          "burstDepth": 0.15
+        },
+        {
+          "id": "8b3f5e4a-ac6d-4e7f-9081-9c0d1e2f3a4b",
+          "name": "Arrow",
+          "x": 60,
+          "y": 2700,
+          "w": 240,
+          "h": 100,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "arrow",
+          "fill": "#F7F4EC",
+          "arrowHead": 0.4,
+          "flipX": true
+        },
+        {
+          "id": "9c4a6f5b-bd7e-4f80-a192-ad1e2f3a4b5c",
+          "name": "Blob",
+          "x": 1100,
+          "y": 2700,
+          "w": 160,
+          "h": 120,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "blob",
+          "fill": "#B9A7F5",
+          "blobSeed": 12
         }
       ]
     },
@@ -494,7 +565,12 @@
           "hidden": false,
           "type": "image",
           "asset": "5555555555555555555555555555555555555555555555555555555555555555",
-          "fit": "contain"
+          "fit": "contain",
+          "offset": {
+            "x": 12,
+            "y": -8
+          },
+          "scale": 1.25
         }
       ]
     },
@@ -614,7 +690,8 @@
           "hidden": false,
           "type": "element",
           "packId": "dev.framequilt.shoreline",
-          "elementId": "buoy"
+          "elementId": "buoy",
+          "flipX": true
         }
       ]
     },

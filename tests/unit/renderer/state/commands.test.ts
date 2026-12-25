@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rotatePoint } from '../../../../src/renderer/engine/geometry';
+import { placePoint, rotatePoint } from '../../../../src/renderer/engine/geometry';
 import { panoramaStrip } from '../../../../src/renderer/engine/strip';
 import { applyCommand, type Command, type LayerPatch, type UnsetKey } from '../../../../src/renderer/state/commands';
 import { createEditorState, type EditorState } from '../../../../src/renderer/state/editor';
@@ -10,14 +10,14 @@ const ids = (state: EditorState, slideIndex = 0): string[] => layersOf(state, sl
 const box = (target: Layer) => ({ x: target.x, y: target.y, width: target.w, height: target.h });
 const select = (state: EditorState, layerIds: string[]): EditorState => applyCommand(state, { type: 'select', layerIds }, deps());
 
-// Where a corner of a layer lands on the slide once its own rotation and each enclosing group's rotation apply, as the engine draws it.
+// Where a corner of a layer lands on the slide once its own flip and rotation and each enclosing group's apply, as the engine draws it.
 const worldCorner = (state: EditorState, id: string, corner: Point = { x: 0, y: 0 }): Point => {
   const target = layer(state, id);
-  let point = rotatePoint({ x: target.x + corner.x * target.w, y: target.y + corner.y * target.h }, box(target), target.rotation);
+  let point = placePoint({ x: target.x + corner.x * target.w, y: target.y + corner.y * target.h }, target);
   for (let child = target; ; ) {
     const parent = layersOf(state).find((candidate) => candidate.type === 'group' && candidate.children.includes(child.id));
     if (!parent) return point;
-    point = rotatePoint(point, box(parent), parent.rotation);
+    point = placePoint(point, parent);
     child = parent;
   }
 };
@@ -127,6 +127,13 @@ describe('layer commands', () => {
     expectSamePoint(worldCorner(after, 'a'), { x: before.x + 30, y: before.y });
   });
 
+  it('moves a layer inside a flipped group by the delta as seen on the slide', () => {
+    const start = stateWith([shape('a'), group('g', ['a'], { flipX: true, rotation: 30 })]);
+    const before = worldCorner(start, 'a');
+    const after = run(start, { type: 'moveLayers', moves: [{ id: 'a', dx: 30, dy: -10 }] });
+    expectSamePoint(worldCorner(after, 'a'), { x: before.x + 30, y: before.y - 10 });
+  });
+
   it('refuses a move that leaves the design range', () => {
     unchanged(stateWith([shape('a')]), { type: 'moveLayers', moves: [{ id: 'a', dx: 200_000, dy: 0 }] });
   });
@@ -232,6 +239,14 @@ describe('layer commands', () => {
     unchanged(stateWith([shape('a')]), { type: 'setLayerProps', layerIds: ['a'], patch: {}, unset: ['shadow'] });
   });
 
+  it.each<[string, LayerPatch]>([
+    ['a star with too many points', { type: 'shape', starPoints: 30 }],
+    ['a corner radius below zero', { type: 'shape', cornerRadius: -1 }],
+    ['an opacity above one', { opacity: 1.5 }],
+  ])('refuses a patch that sets %s', (_name, patch) => {
+    unchanged(stateWith([shape('a', { kind: 'star' })]), { type: 'setLayerProps', layerIds: ['a'], patch });
+  });
+
   it('applies a type-specific patch only to layers of that type', () => {
     const text: Layer = {
       ...shape('t'),
@@ -312,6 +327,18 @@ describe('layer commands', () => {
     expect(after.selection).toEqual(['a', 'inner']);
   });
 
+  it('ungroups a flipped group so each child keeps its place and mirror image on the slide', () => {
+    const start = stateWith([shape('a', { rotation: 10, flipY: true }), shape('b', { x: 300, rotation: -25 }), group('g', ['a', 'b'], { x: 0, y: 0, w: 500, h: 300, rotation: 30, flipX: true })]);
+    const corners = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }];
+    const before = ['a', 'b'].map((id) => corners.map((corner) => worldCorner(start, id, corner)));
+    const after = run(start, { type: 'ungroupLayer', layerId: 'g' });
+    expect(layer(after, 'a')).toMatchObject({ flipX: true, flipY: true });
+    expect(layer(after, 'b')).toMatchObject({ flipX: true });
+    ['a', 'b'].forEach((id, index) => {
+      corners.forEach((corner, at) => { expectSamePoint(worldCorner(after, id, corner), before[index]?.[at] ?? corner); });
+    });
+  });
+
   describe('group fit', () => {
     const tilted = (): EditorState =>
       stateWith([shape('a', { x: 100, y: 100, w: 200, h: 100, rotation: 10 }), shape('b', { x: 400, y: 300, w: 100, h: 150 }), group('g', ['a', 'b'], { x: 0, y: 0, w: 800, h: 600, rotation: 37 })]);
@@ -350,6 +377,14 @@ describe('layer commands', () => {
       const after = run(start, { type: 'resizeLayer', layerId: 'b', x: 380, y: 280, w: 300, h: 50 });
       expectFitted(after);
       for (const id of ['a', 'b'] as const) corners.forEach((corner, index) => { expectSamePoint(worldCorner(after, id, corner), expected[id][index] ?? corner); });
+    });
+
+    it('refits a flipped group to a moved child without moving any child on the slide', () => {
+      const start = stateWith([shape('a', { rotation: 10 }), shape('b', { x: 400, y: 300, w: 100, h: 150 }), group('g', ['a', 'b'], { x: 0, y: 0, w: 800, h: 600, rotation: 37, flipY: true })]);
+      const before = worldCorner(start, 'b', { x: 1, y: 1 });
+      const after = run(start, { type: 'moveLayers', moves: [{ id: 'a', dx: 25, dy: -40 }] });
+      expect(layer(after, 'g')).not.toMatchObject({ x: 0, y: 0, w: 800, h: 600 });
+      expectSamePoint(worldCorner(after, 'b', { x: 1, y: 1 }), before);
     });
 
     it('refits an unrotated group without changing its children', () => {
@@ -422,6 +457,17 @@ describe('layer commands', () => {
       const after = run(start, { type: 'moveLayer', layerId: 'a', parentId: null, index: 0 });
       expect(ids(after)).toEqual(['a', 'x']);
       expectSamePoint(worldCorner(after, 'a'), corner);
+    });
+
+    it.each([
+      ['into a flipped group', 'g'],
+      ['out of a flipped group', null],
+    ])('moves a layer %s without changing how it looks on the slide', (_name, parentId) => {
+      const start = stateWith([shape('a', { x: 600, y: 40, rotation: 20 }), shape('b'), group('g', parentId === null ? ['a', 'b'] : ['b'], { rotation: 30, flipX: true })]);
+      const corners = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }];
+      const before = corners.map((corner) => worldCorner(start, 'a', corner));
+      const after = run(start, { type: 'moveLayer', layerId: 'a', parentId, index: 0 });
+      corners.forEach((corner, at) => { expectSamePoint(worldCorner(after, 'a', corner), before[at] ?? corner); });
     });
 
     it.each([
@@ -545,6 +591,12 @@ describe('slide commands', () => {
     const after = run(three(), { type: 'setSlideBackground', slideId: 'slide-1', background: { type: 'solid', colour: '#123456' } });
     expect(after.project.slides[1]?.background).toEqual({ type: 'solid', colour: '#123456' });
     unchanged(three(), { type: 'setSlideBackground', slideId: 'slide-1', background: { type: 'panorama', panoramaId: 'missing' } });
+  });
+
+  it('refuses a background outside its field ranges', () => {
+    const glow = { colour: '#FFFFFF', x: 0.5, y: 0.5, radius: 0.5, opacity: 1 };
+    unchanged(three(), { type: 'setSlideBackground', slideId: 'slide-1', background: { type: 'mesh', base: '#000000', glows: Array.from({ length: 6 }, () => glow) } });
+    unchanged(three(), { type: 'setSlideBackground', slideId: 'slide-1', background: { type: 'solid', colour: '#000000', grain: 1.5 } });
   });
 });
 

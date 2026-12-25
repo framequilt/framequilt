@@ -75,7 +75,7 @@ export const snapLines = (box: Rect, targets: SnapTargets): SnapTargets => ({
   y: matches(edges(box.y, box.height), targets.y),
 });
 
-/** A moved layer's own position when the gesture began; `turned` when a group above it is rotated, so its x and y do not follow the slide's axes. */
+/** A moved layer's own position when the gesture began; `turned` when a group above it is rotated or flipped, so its x and y do not follow the slide's axes. */
 export type Origin = Point & { turned: boolean };
 
 export const slideLayers = (state: EditorState): Layer[] => state.project.slides.find((slide) => slide.id === state.slideId)?.layers ?? [];
@@ -85,8 +85,9 @@ export const originsOf = (state: EditorState): Origin[] => {
   const layers = slideLayers(state);
   return rootsOf(layers, state.selection).flatMap((id) => {
     const layer = layers.find((candidate) => candidate.id === id);
-    const turn = ancestorsOf(layers, id).reduce((sum, group) => sum + group.rotation, 0);
-    return layer ? [{ x: layer.x, y: layer.y, turned: normaliseRotation(turn) !== 0 }] : [];
+    const ancestors = ancestorsOf(layers, id);
+    const turned = ancestors.some((group) => group.flipX || group.flipY) || normaliseRotation(ancestors.reduce((sum, group) => sum + group.rotation, 0)) !== 0;
+    return layer ? [{ x: layer.x, y: layer.y, turned }] : [];
   });
 };
 

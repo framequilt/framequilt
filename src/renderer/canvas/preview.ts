@@ -35,17 +35,25 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
     const { width, height } = entry;
     const context = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
     if (!context) return;
-    const warnings = await renderSlide({
-      project: current.project,
-      slideId,
-      locale: current.locale,
-      size: { width, height },
-      ...(current.sizeId === undefined ? {} : { sizeId: current.sizeId }),
-      providers,
-      context,
-    });
+    const latest = (): boolean => token === entry.token && entries.get(slideId) === entry;
+    let warnings: RenderWarning[];
+    try {
+      warnings = await renderSlide({
+        project: current.project,
+        slideId,
+        locale: current.locale,
+        size: { width, height },
+        ...(current.sizeId === undefined ? {} : { sizeId: current.sizeId }),
+        providers,
+        context,
+      });
+    } catch {
+      // The old picture stays; the slide is drawn again on its next change.
+      if (latest()) onRendered(slideId, [{ kind: 'render-failed' }]);
+      return;
+    }
     // A newer request for this slide started while this one waited for fonts.
-    if (token !== entry.token || entries.get(slideId) !== entry) return;
+    if (!latest()) return;
     const { canvas } = entry;
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;

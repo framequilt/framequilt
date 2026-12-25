@@ -25,6 +25,7 @@ describe('hitTest', () => {
     ['no child of a hidden group', [child, sibling, { ...pair, hidden: true }], { x: 650, y: 650 }, null, null],
     ['no child of a locked group', [child, sibling, { ...pair, locked: true }], { x: 650, y: 650 }, null, null],
     ['a child where its rotated group draws it', [child, sibling, { ...pair, rotation: 180 }], { x: 650, y: 650 }, 'pair', 'sibling'],
+    ['a child where its flipped group mirrors it', [child, sibling, { ...pair, flipX: true }], { x: 650, y: 650 }, 'pair', 'sibling'],
     ['nothing on empty slide area', [low], { x: 900, y: 900 }, null, null],
   ])('hits %s', (_name, layers, point, scope, expected) => {
     expect(hitTest(layers, point, scope)).toBe(expected);

@@ -4,7 +4,8 @@ import { minSnapUnits, originsOf, snapAxes, snapLines, snappedMove, snappedStart
 import { applyCommand } from '../../../../src/renderer/state/commands';
 import type { EditorState } from '../../../../src/renderer/state/editor';
 import { selectionBounds } from '../../../../src/renderer/state/selection';
-import { deps, layer, shape, stateWith } from '../state/fixtures';
+import type { Layer } from '../../../../src/shared/model/types';
+import { deps, group, layer, shape, stateWith } from '../state/fixtures';
 
 const design = { width: 1000, height: 2000 };
 const insets = { top: 100, right: 50, bottom: 100, left: 50 };
@@ -141,5 +142,16 @@ describe('snappedMove', () => {
     ['y on the top slide edge', path({ x: 670, y: 396 }, { x: 0, y: -220 }, 2), 'y', 0],
   ] as const)('stores %s exactly', (_name, pointer, axis, target) => {
     expect(layer(drag(pointer), 'a')[axis]).toBe(target);
+  });
+});
+
+describe('originsOf', () => {
+  it.each<[string, Layer[], boolean]>([
+    ['a top-level layer', [shape('a')], false],
+    ['a layer in a rotated group', [shape('a'), group('g', ['a'], { rotation: 30 })], true],
+    ['a layer in a flipped group', [shape('a'), group('g', ['a'], { flipY: true })], true],
+  ])('marks whether the axes of %s follow the slide', (_name, layers, turned) => {
+    const state = applyCommand(stateWith(layers), { type: 'select', layerIds: ['a'] }, deps());
+    expect(originsOf(state)).toEqual([{ x: 100, y: 100, turned }]);
   });
 });

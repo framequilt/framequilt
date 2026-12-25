@@ -43,6 +43,9 @@ describe('validateProject', () => {
     ['badge-label-not-localised', '/slides/0/layers/0/label'],
     ['empty-slide-name', '/slides/0/name'],
     ['impossible-timestamp', '/createdAt'],
+    ['star-points-out-of-range', '/slides/0/layers/0/starPoints'],
+    ['text-size-below-range', '/slides/0/layers/0/size'],
+    ['flip-not-boolean', '/slides/0/layers/0/flipX'],
   ];
 
   it('has an expected path for every invalid fixture', () => {

@@ -1,0 +1,76 @@
+{
+  "id": "5d0c8a61-3f2e-4b7a-9c14-2e8f6b1d7a30",
+  "name": "Lantern",
+  "schemaVersion": 1,
+  "createdAt": "2026-01-10T08:00:00.000Z",
+  "updatedAt": "2026-01-10T08:00:00.000Z",
+  "locales": [
+    {
+      "code": "en",
+      "label": "English",
+      "dir": "ltr",
+      "isDefault": true
+    }
+  ],
+  "sizeGroups": [
+    {
+      "id": "9a7e2b04-6c1d-4f83-a5e9-0b3c7d2f8e61",
+      "label": "Phone portrait",
+      "designSpace": {
+        "width": 1320,
+        "height": 2868
+      },
+      "targetSizeIds": [
+        "iphone-6.9"
+      ]
+    }
+  ],
+  "slides": [
+    {
+      "id": "c3f19e57-8b2a-4d06-b7c4-5a1e9f0d3b28",
+      "groupId": "9a7e2b04-6c1d-4f83-a5e9-0b3c7d2f8e61",
+      "name": "Slide 1",
+      "background": {
+        "type": "solid",
+        "colour": "#FFFFFF"
+      },
+      "layers": [
+        {
+          "id": "e4b8d2a0-1c6f-4a39-8e57-3d9b0f2c6a14",
+          "name": "Title",
+          "x": 100,
+          "y": 200,
+          "w": 1120,
+          "h": 400,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Bright nights ahead"
+          },
+          "fontId": "harbour-sans",
+          "weight": 700,
+          "size": 96,
+          "lineHeight": 1.1,
+          "letterSpacing": 0,
+          "align": "center",
+          "colours": {
+            "base": "#111111",
+            "highlight": "#FF7A00",
+            "accent": "#2A9D8F"
+          },
+          "autoFit": true,
+          "flipX": "yes"
+        }
+      ]
+    }
+  ],
+  "panoramas": [],
+  "assets": [],
+  "settings": {
+    "format": "png",
+    "namingTemplate": "{locale}/{store}/{size}/{index}-{slide}"
+  }
+}

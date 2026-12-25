@@ -43,12 +43,12 @@
       },
       "layers": [
         {
-          "id": "b8748ecc-0fbd-4a48-b9c4-4463c51b2d2d",
-          "name": "Rating",
-          "x": 210,
-          "y": 300,
-          "w": 900,
-          "h": 420,
+          "id": "ff2b9fe0-ee9b-4ff7-a4cd-9478e43170f1",
+          "name": "Rating filled",
+          "x": 70,
+          "y": 214,
+          "w": 560,
+          "h": 250,
           "rotation": 0,
           "opacity": 1,
           "locked": false,
@@ -56,26 +56,107 @@
           "type": "badge",
           "badgeType": "rating",
           "value": {
-            "en": "4.9",
-            "de": "4,9"
+            "en": "4.8",
+            "de": "4,8"
           },
           "label": {
-            "en": "Average rating",
-            "de": "Durchschnittliche Bewertung"
+            "en": "From 12,400 ratings",
+            "de": "Aus 12.400 Bewertungen"
           },
           "colours": {
             "background": "#FFC857",
             "foreground": "#10243E"
           },
-          "variant": "solid"
+          "variant": "filled"
         },
         {
-          "id": "bef0f0c5-ce51-415d-8aa5-8220bab5060f",
-          "name": "Award",
-          "x": 210,
-          "y": 900,
-          "w": 900,
-          "h": 420,
+          "id": "16fd9a40-bfc5-4b9e-a3f5-855ffeee089f",
+          "name": "Rating outline",
+          "x": 690,
+          "y": 214,
+          "w": 560,
+          "h": 250,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "rating",
+          "value": {
+            "en": "4.3",
+            "de": "4,3"
+          },
+          "label": {
+            "en": "From 12,400 ratings",
+            "de": "Aus 12.400 Bewertungen"
+          },
+          "colours": {
+            "background": "#10243E",
+            "foreground": "#FFC857"
+          },
+          "variant": "outline"
+        },
+        {
+          "id": "4e95022b-2ba9-4aca-8370-a794423cde8e",
+          "name": "Rank filled",
+          "x": 70,
+          "y": 524,
+          "w": 560,
+          "h": 250,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "rank",
+          "value": {
+            "en": "#1",
+            "de": "Nr. 1"
+          },
+          "label": {
+            "en": "In travel this week",
+            "de": "Diese Woche bei Reisen"
+          },
+          "colours": {
+            "background": "#8EC5FF",
+            "foreground": "#10243E"
+          },
+          "variant": "filled"
+        },
+        {
+          "id": "5965dcbe-144f-4fb1-a378-be0b2b4986fe",
+          "name": "Rank outline",
+          "x": 690,
+          "y": 524,
+          "w": 560,
+          "h": 250,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "rank",
+          "value": {
+            "en": "#1",
+            "de": "Nr. 1"
+          },
+          "label": {
+            "en": "In travel this week",
+            "de": "Diese Woche bei Reisen"
+          },
+          "colours": {
+            "background": "#10243E",
+            "foreground": "#8EC5FF"
+          },
+          "variant": "outline"
+        },
+        {
+          "id": "003203da-a0f8-4010-813e-aebb95e992ea",
+          "name": "Award filled",
+          "x": 70,
+          "y": 834,
+          "w": 560,
+          "h": 250,
           "rotation": 0,
           "opacity": 1,
           "locked": false,
@@ -83,12 +164,147 @@
           "type": "badge",
           "badgeType": "award",
           "value": {
-            "en": "#1",
-            "de": "Nr. 1"
+            "en": "Best of 2026",
+            "de": "Beste 2026"
           },
           "label": {
-            "en": "In its category",
-            "de": "In seiner Kategorie"
+            "en": "Readers\u2019 pick",
+            "de": "Wahl der Leser"
+          },
+          "colours": {
+            "background": "#E9C46A",
+            "foreground": "#10243E"
+          },
+          "variant": "filled"
+        },
+        {
+          "id": "68723151-ca3f-4189-b367-8f5c6bdd1866",
+          "name": "Award outline",
+          "x": 690,
+          "y": 834,
+          "w": 560,
+          "h": 250,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "award",
+          "value": {
+            "en": "Best of 2026",
+            "de": "Beste 2026"
+          },
+          "label": {
+            "en": "Readers\u2019 pick",
+            "de": "Wahl der Leser"
+          },
+          "colours": {
+            "background": "#10243E",
+            "foreground": "#E9C46A"
+          },
+          "variant": "outline"
+        },
+        {
+          "id": "96ee9711-3e07-48f3-973c-5ff0ee85edb1",
+          "name": "Downloads filled",
+          "x": 70,
+          "y": 1144,
+          "w": 560,
+          "h": 250,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "downloads",
+          "value": {
+            "en": "2M+",
+            "de": "2 Mio.+"
+          },
+          "label": {
+            "en": "Downloads",
+            "de": "Downloads"
+          },
+          "colours": {
+            "background": "#7FD1C7",
+            "foreground": "#10243E"
+          },
+          "variant": "filled"
+        },
+        {
+          "id": "b460f740-f657-4b36-83a4-1fa7c2bee7ba",
+          "name": "Downloads outline",
+          "x": 690,
+          "y": 1144,
+          "w": 560,
+          "h": 250,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "downloads",
+          "value": {
+            "en": "2M+",
+            "de": "2 Mio.+"
+          },
+          "label": {
+            "en": "Downloads",
+            "de": "Downloads"
+          },
+          "colours": {
+            "background": "#10243E",
+            "foreground": "#7FD1C7"
+          },
+          "variant": "outline"
+        },
+        {
+          "id": "464474c3-33c5-4e4e-9bb9-3dae3246eaec",
+          "name": "Review filled",
+          "x": 70,
+          "y": 1454,
+          "w": 560,
+          "h": 250,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "review",
+          "value": {
+            "en": "The only tide app I keep on my home screen.",
+            "de": "Die einzige Gezeiten-App auf meinem Startbildschirm."
+          },
+          "label": {
+            "en": "Maya, sailor",
+            "de": "Maya, Seglerin"
+          },
+          "colours": {
+            "background": "#F7F4EC",
+            "foreground": "#10243E"
+          },
+          "variant": "filled"
+        },
+        {
+          "id": "58415bd0-fde7-4842-b3ca-4f96652d84fd",
+          "name": "Review outline",
+          "x": 690,
+          "y": 1454,
+          "w": 560,
+          "h": 250,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "review",
+          "value": {
+            "en": "The only tide app I keep on my home screen.",
+            "de": "Die einzige Gezeiten-App auf meinem Startbildschirm."
+          },
+          "label": {
+            "en": "Maya, sailor",
+            "de": "Maya, Seglerin"
           },
           "colours": {
             "background": "#10243E",
@@ -97,31 +313,166 @@
           "variant": "outline"
         },
         {
-          "id": "c521bf9a-f7f3-412a-9018-2f9cb5697d60",
-          "name": "Other",
-          "x": 360,
-          "y": 1500,
-          "w": 600,
-          "h": 300,
+          "id": "c43b6209-746a-42b3-b180-8f78701c160f",
+          "name": "Editors filled",
+          "x": 70,
+          "y": 1764,
+          "w": 560,
+          "h": 250,
           "rotation": 0,
           "opacity": 1,
           "locked": false,
           "hidden": false,
           "type": "badge",
-          "badgeType": "ribbon",
+          "badgeType": "editors-choice",
           "value": {
-            "en": "2M",
-            "de": "2 Mio."
+            "en": "Editors\u2019 choice",
+            "de": "Tipp der Redaktion"
           },
           "label": {
-            "en": "Downloads",
-            "de": "Downloads"
+            "en": "Picked by our crew",
+            "de": "Von unserem Team gew\u00e4hlt"
           },
           "colours": {
-            "background": "#7FD1C7",
-            "foreground": "#0B1F33"
+            "background": "#B9A7F5",
+            "foreground": "#10243E"
           },
-          "variant": "glossy"
+          "variant": "filled"
+        },
+        {
+          "id": "976b2206-032e-4be2-a3e4-8273f4872f84",
+          "name": "Editors outline",
+          "x": 690,
+          "y": 1764,
+          "w": 560,
+          "h": 250,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "editors-choice",
+          "value": {
+            "en": "Editors\u2019 choice",
+            "de": "Tipp der Redaktion"
+          },
+          "label": {
+            "en": "Picked by our crew",
+            "de": "Von unserem Team gew\u00e4hlt"
+          },
+          "colours": {
+            "background": "#10243E",
+            "foreground": "#B9A7F5"
+          },
+          "variant": "outline"
+        },
+        {
+          "id": "3e10a7a0-73cd-43d2-897a-41e02f31dbf8",
+          "name": "New filled",
+          "x": 160,
+          "y": 2124,
+          "w": 380,
+          "h": 150,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "new",
+          "value": {
+            "en": "New",
+            "de": "Neu"
+          },
+          "label": {
+            "en": "Version 3",
+            "de": "Version 3"
+          },
+          "colours": {
+            "background": "#C8E68C",
+            "foreground": "#10243E"
+          },
+          "variant": "filled"
+        },
+        {
+          "id": "e76fc8e3-f3db-40cd-93ac-ff22f16e3028",
+          "name": "New outline",
+          "x": 780,
+          "y": 2124,
+          "w": 380,
+          "h": 150,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "new",
+          "value": {
+            "en": "New",
+            "de": "Neu"
+          },
+          "label": {
+            "en": "Version 3",
+            "de": "Version 3"
+          },
+          "colours": {
+            "background": "#10243E",
+            "foreground": "#C8E68C"
+          },
+          "variant": "outline"
+        },
+        {
+          "id": "b216d48d-fc97-40ed-8955-236fe99d5e2f",
+          "name": "Price filled",
+          "x": 80,
+          "y": 2394,
+          "w": 540,
+          "h": 230,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "price",
+          "value": {
+            "en": "$4.99",
+            "de": "4,99 \u20ac"
+          },
+          "label": {
+            "en": "One-time purchase",
+            "de": "Einmalkauf"
+          },
+          "colours": {
+            "background": "#FF8A65",
+            "foreground": "#10243E"
+          },
+          "variant": "filled"
+        },
+        {
+          "id": "7e2798b4-ee52-4d7b-985b-838bde668c2f",
+          "name": "Price outline",
+          "x": 700,
+          "y": 2394,
+          "w": 540,
+          "h": 230,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "badge",
+          "badgeType": "price",
+          "value": {
+            "en": "$4.99",
+            "de": "4,99 \u20ac"
+          },
+          "label": {
+            "en": "One-time purchase",
+            "de": "Einmalkauf"
+          },
+          "colours": {
+            "background": "#10243E",
+            "foreground": "#FF8A65"
+          },
+          "variant": "outline"
         }
       ]
     },
@@ -245,6 +596,425 @@
         ]
       },
       "layers": []
+    },
+    {
+      "id": "2ae7b9b6-66c8-4a21-99e6-a4abbec7b2f4",
+      "groupId": "cf992316-5c5d-4dea-9f3a-da3175a45a56",
+      "name": "Shapes",
+      "background": {
+        "type": "solid",
+        "colour": "#EEF1F6"
+      },
+      "layers": [
+        {
+          "id": "2db16a7f-4bae-4ab0-83ca-85148b421046",
+          "name": "Square",
+          "x": 95,
+          "y": 489,
+          "w": 300,
+          "h": 300,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#3D5AFE"
+        },
+        {
+          "id": "11e8ebeb-7a9f-4402-80cb-1c69d84dec7f",
+          "name": "Rounded",
+          "x": 510,
+          "y": 489,
+          "w": 300,
+          "h": 300,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#FF8A65",
+          "cornerRadius": 64
+        },
+        {
+          "id": "54910895-b607-4324-8db1-04c9f89a6762",
+          "name": "Pill",
+          "x": 905,
+          "y": 564,
+          "w": 340,
+          "h": 150,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#2EC4B6",
+          "cornerRadius": 75
+        },
+        {
+          "id": "3bbeeefb-fb8e-41fd-8f7c-3df992710b2a",
+          "name": "Circle",
+          "x": 95,
+          "y": 1019,
+          "w": 300,
+          "h": 300,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "ellipse",
+          "fill": "#FFC857",
+          "stroke": {
+            "colour": "#1B2A41",
+            "width": 10
+          }
+        },
+        {
+          "id": "57b68d10-1dca-48f6-8f10-424786d2f2f2",
+          "name": "Line",
+          "x": 500,
+          "y": 1159,
+          "w": 320,
+          "h": 20,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "line",
+          "stroke": {
+            "colour": "#1B2A41",
+            "width": 14
+          }
+        },
+        {
+          "id": "4c645791-b64b-49c5-bf97-e740ffc96431",
+          "name": "Star",
+          "x": 915,
+          "y": 1009,
+          "w": 320,
+          "h": 320,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "star",
+          "fill": "#FFC857",
+          "cornerRadius": 10,
+          "shadow": {
+            "colour": "#1B2A4140",
+            "blur": 24,
+            "offsetX": 0,
+            "offsetY": 12
+          }
+        },
+        {
+          "id": "ecda038b-ce33-4d13-984e-248d2148c466",
+          "name": "Thin star",
+          "x": 85,
+          "y": 1539,
+          "w": 320,
+          "h": 320,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "star",
+          "starPoints": 8,
+          "starInnerRatio": 0.62,
+          "stroke": {
+            "colour": "#7B61FF",
+            "width": 12
+          },
+          "cornerRadius": 6
+        },
+        {
+          "id": "cdc41290-4c33-4e47-be33-1730d6db5c14",
+          "name": "Arrow",
+          "x": 490,
+          "y": 1589,
+          "w": 340,
+          "h": 220,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "arrow",
+          "fill": "#3D5AFE",
+          "cornerRadius": 14
+        },
+        {
+          "id": "2b399429-4343-4d69-8caf-7700c3b42667",
+          "name": "Blob",
+          "x": 915,
+          "y": 1549,
+          "w": 320,
+          "h": 300,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "blob",
+          "blobSeed": 7,
+          "fill": "#B9A7F5"
+        },
+        {
+          "id": "d3d4c04c-1024-4cfe-aa3b-187f26f5885f",
+          "name": "Ring",
+          "x": 95,
+          "y": 2079,
+          "w": 300,
+          "h": 300,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "ring",
+          "ringThickness": 0.32,
+          "fill": "#2EC4B6"
+        },
+        {
+          "id": "4eb321bc-97d5-4c98-b7d4-9078ea76e7e0",
+          "name": "Burst",
+          "x": 500,
+          "y": 2069,
+          "w": 320,
+          "h": 320,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "burst",
+          "fill": "#FF5D73",
+          "cornerRadius": 8
+        },
+        {
+          "id": "0a3a3f94-e6b6-4a8a-a015-8db680bdd8cf",
+          "name": "Seal",
+          "x": 915,
+          "y": 2069,
+          "w": 320,
+          "h": 320,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "burst",
+          "burstPoints": 32,
+          "burstDepth": 0.08,
+          "fill": "#F7F4EC",
+          "stroke": {
+            "colour": "#1B2A41",
+            "width": 8
+          },
+          "cornerRadius": 4
+        }
+      ]
+    },
+    {
+      "id": "b6e8c6f6-17f6-4972-8712-16c6269c0362",
+      "groupId": "cf992316-5c5d-4dea-9f3a-da3175a45a56",
+      "name": "Flip",
+      "background": {
+        "type": "solid",
+        "colour": "#F7F4EC"
+      },
+      "layers": [
+        {
+          "id": "8c0e8738-8f02-4937-b2d0-37ee45ee123b",
+          "name": "Arrow",
+          "x": 110,
+          "y": 360,
+          "w": 480,
+          "h": 260,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "arrow",
+          "fill": "#3D5AFE",
+          "cornerRadius": 16
+        },
+        {
+          "id": "8ce16e87-e017-4e89-bc9f-e90cbff40e6d",
+          "name": "Arrow flipped",
+          "x": 730,
+          "y": 360,
+          "w": 480,
+          "h": 260,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "arrow",
+          "fill": "#3D5AFE",
+          "cornerRadius": 16,
+          "flipX": true
+        },
+        {
+          "id": "5cb3e46c-c759-4400-999d-f1b5ac87e270",
+          "name": "Blob",
+          "x": 110,
+          "y": 860,
+          "w": 480,
+          "h": 520,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "blob",
+          "blobSeed": 3,
+          "fill": "#FF8A65"
+        },
+        {
+          "id": "401f6fa7-6b8d-4cd2-b714-4a64f1b49e00",
+          "name": "Blob flipped",
+          "x": 730,
+          "y": 860,
+          "w": 480,
+          "h": 520,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "blob",
+          "blobSeed": 3,
+          "fill": "#FF8A65",
+          "flipY": true
+        },
+        {
+          "id": "c1c5b295-d467-4fc2-b723-52d2b8c2fb26",
+          "name": "Turned arrow",
+          "x": 130,
+          "y": 1640,
+          "w": 440,
+          "h": 200,
+          "rotation": 20,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "arrow",
+          "arrowHead": 0.36,
+          "fill": "#FFC857",
+          "cornerRadius": 12
+        },
+        {
+          "id": "9028e682-b362-49c6-ac5d-2d8e84ab739d",
+          "name": "Turned arrow flipped",
+          "x": 750,
+          "y": 1640,
+          "w": 440,
+          "h": 200,
+          "rotation": 20,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "arrow",
+          "arrowHead": 0.36,
+          "fill": "#FFC857",
+          "flipX": true,
+          "cornerRadius": 12
+        },
+        {
+          "id": "061526ac-b633-415d-93ca-e840dd306ce5",
+          "name": "Card",
+          "x": 260,
+          "y": 2160,
+          "w": 800,
+          "h": 420,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#1B2A41",
+          "cornerRadius": 48
+        },
+        {
+          "id": "facacd1f-a062-4fb6-8248-1a796dfe6516",
+          "name": "Dot",
+          "x": 320,
+          "y": 2220,
+          "w": 140,
+          "h": 140,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "ellipse",
+          "fill": "#2EC4B6"
+        },
+        {
+          "id": "2a9b3711-a5c5-49e3-a09a-c8b41d6db3d7",
+          "name": "Pointer",
+          "x": 520,
+          "y": 2250,
+          "w": 460,
+          "h": 110,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "arrow",
+          "fill": "#F7F4EC",
+          "cornerRadius": 10
+        },
+        {
+          "id": "d74432f8-6136-4ae6-bcdb-bc0b868b1905",
+          "name": "Bar",
+          "x": 320,
+          "y": 2440,
+          "w": 520,
+          "h": 70,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#FF8A65",
+          "cornerRadius": 35
+        },
+        {
+          "id": "7e060be6-9e70-41d9-8d56-07214fd82705",
+          "name": "Flipped card",
+          "x": 260,
+          "y": 2160,
+          "w": 800,
+          "h": 420,
+          "rotation": -6,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "group",
+          "children": [
+            "061526ac-b633-415d-93ca-e840dd306ce5",
+            "facacd1f-a062-4fb6-8248-1a796dfe6516",
+            "2a9b3711-a5c5-49e3-a09a-c8b41d6db3d7",
+            "d74432f8-6136-4ae6-bcdb-bc0b868b1905"
+          ],
+          "flipX": true
+        }
+      ]
     }
   ],
   "panoramas": [],

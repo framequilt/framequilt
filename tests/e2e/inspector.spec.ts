@@ -203,3 +203,28 @@ for (const theme of ['dark', 'light'] as const) {
     expect(ratio).toBeGreaterThanOrEqual(4.5);
   });
 }
+
+test('flips the selection horizontally and vertically, one undo step per press', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  const horizontal = inspector(page).getByRole('button', { name: 'Flip horizontal' });
+  const vertical = inspector(page).getByRole('button', { name: 'Flip vertical' });
+  await expect(horizontal).toHaveAttribute('aria-pressed', 'false');
+  await horizontal.click();
+  await expect(horizontal).toHaveAttribute('aria-pressed', 'true');
+  await vertical.click();
+  await expect(vertical).toHaveAttribute('aria-pressed', 'true');
+  expect((await layers(page))[0]).toMatchObject({ flipX: true, flipY: true });
+  await expect(undo(page)).toHaveAccessibleName('Undo Flip vertical');
+  await undo(page).click();
+  await expect(vertical).toHaveAttribute('aria-pressed', 'false');
+  expect((await layers(page))[0]).toMatchObject({ flipX: true });
+  expect((await layers(page))[0]?.flipY).toBeUndefined();
+  await undo(page).click();
+  await expect(horizontal).toHaveAttribute('aria-pressed', 'false');
+  expect((await layers(page))[0]?.flipX).toBeUndefined();
+  await horizontal.click();
+  await horizontal.click();
+  expect((await layers(page))[0]?.flipX).toBe(false);
+});

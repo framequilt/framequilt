@@ -1,5 +1,5 @@
 import type { GroupLayer, Id, Layer, Point } from '../../shared/model/types';
-import { rotatePoint, rotatedBounds, type Rect } from '../engine/geometry';
+import { placePoint, placeTurn, rotatedBounds, unplacePoint, unplaceTurn, type Placement, type Rect } from '../engine/geometry';
 
 export const boxOf = (layer: Layer): Rect => ({ x: layer.x, y: layer.y, width: layer.w, height: layer.h });
 
@@ -48,7 +48,7 @@ export const rootsOf = (layers: readonly Layer[], ids: readonly Id[]): Id[] => {
   return layers.filter((layer) => wanted.has(layer.id) && !ancestorsOf(layers, layer.id).some((group) => wanted.has(group.id))).map((layer) => layer.id);
 };
 
-/** A layer's corners on the slide: the engine turns a group's children with the group about the group's centre. */
+/** A layer's corners on the slide: the engine mirrors and turns a group's children with the group about the group's centre. */
 export const slideCorners = (layers: readonly Layer[], layer: Layer): Point[] => {
   const ancestors = ancestorsOf(layers, layer.id);
   return [
@@ -56,14 +56,21 @@ export const slideCorners = (layers: readonly Layer[], layer: Layer): Point[] =>
     { x: layer.x + layer.w, y: layer.y },
     { x: layer.x, y: layer.y + layer.h },
     { x: layer.x + layer.w, y: layer.y + layer.h },
-  ].map((corner) => ancestors.reduce((point, group) => rotatePoint(point, boxOf(group), group.rotation), rotatePoint(corner, boxOf(layer), layer.rotation)));
+  ].map((corner) => ancestors.reduce((point, group) => placePoint(point, group), placePoint(corner, layer)));
 };
 
 /** Turns a vector on the slide into the frame the layer's own coordinates live in. */
-export const frameVector = (layers: readonly Layer[], id: Id, vector: Point): Point => {
-  const turn = ancestorsOf(layers, id).reduce((sum, group) => sum + group.rotation, 0);
-  return rotatePoint(vector, { x: 0, y: 0, width: 0, height: 0 }, -turn);
-};
+export const frameVector = (layers: readonly Layer[], id: Id, vector: Point): Point =>
+  ancestorsOf(layers, id).reduceRight((inner, group) => unplacePoint(inner, { ...group, x: 0, y: 0, w: 0, h: 0 }), vector);
+
+const flipsWith = (layer: Layer, group: Placement): Pick<Layer, 'flipX' | 'flipY'> =>
+  group.flipX || group.flipY ? { flipX: Boolean(layer.flipX) !== Boolean(group.flipX), flipY: Boolean(layer.flipY) !== Boolean(group.flipY) } : {};
+
+/** The layer's own flips and turn once `group` no longer mirrors and turns it. */
+export const leaveGroup = <L extends Layer>(layer: L, group: Placement): L => ({ ...layer, rotation: normaliseRotation(placeTurn(layer.rotation, group)), ...flipsWith(layer, group) });
+
+/** The layer's own flips and turn once `group` mirrors and turns it, so it looks as before. */
+export const enterGroup = <L extends Layer>(layer: L, group: Placement): L => ({ ...layer, rotation: normaliseRotation(unplaceTurn(layer.rotation, group)), ...flipsWith(layer, group) });
 
 /** Rewrites a child and what it holds so they draw in the same place once the group no longer encloses them. */
 export const liftOut = (layers: readonly Layer[], childId: Id, group: GroupLayer): Map<Id, Layer> => {
@@ -71,10 +78,10 @@ export const liftOut = (layers: readonly Layer[], childId: Id, group: GroupLayer
   const child = layers.find((candidate) => candidate.id === childId);
   if (!child) return lifted;
   const centre = { x: child.x + child.w / 2, y: child.y + child.h / 2 };
-  const moved = rotatePoint(centre, boxOf(group), group.rotation);
+  const moved = placePoint(centre, group);
   const dx = moved.x - centre.x;
   const dy = moved.y - centre.y;
-  lifted.set(child.id, { ...translate(child, dx, dy), rotation: normaliseRotation(child.rotation + group.rotation) });
+  lifted.set(child.id, leaveGroup(translate(child, dx, dy), group));
   // Descendants live in the child's frame, which only shifts with the child's centre.
   const inside = new Set(descendantsOf(layers, childId));
   for (const layer of layers) if (inside.has(layer.id)) lifted.set(layer.id, translate(layer, dx, dy));
@@ -140,7 +147,7 @@ export const refitGroups = (before: readonly Layer[], after: readonly Layer[]): 
       return [{ x: box.x, y: box.y }, { x: box.x + box.width, y: box.y + box.height }];
     }));
     const centre = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
-    const landed = rotatePoint(centre, boxOf(group), group.rotation);
+    const landed = placePoint(centre, group);
     const dx = landed.x - centre.x;
     const dy = landed.y - centre.y;
     const fitted = { ...group, x: bounds.x + dx, y: bounds.y + dy, w: bounds.width, h: bounds.height };

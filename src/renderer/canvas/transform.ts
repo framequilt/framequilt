@@ -1,6 +1,6 @@
 import type { Layer, Point } from '../../shared/model/types';
-import { rotatePoint, type Rect } from '../engine/geometry';
-import { ancestorsOf, boxOf, slideCorners } from '../state/tree';
+import { placeTurn, rotatePoint, unplacePoint, unplaceTurn, type Rect } from '../engine/geometry';
+import { ancestorsOf, slideCorners } from '../state/tree';
 
 /** A box on the slide by its centre, size and clockwise turn in degrees, all in design units. */
 export type Frame = { cx: number; cy: number; w: number; h: number; rotation: number };
@@ -17,7 +17,7 @@ export const layerFrame = (layers: readonly Layer[], layer: Layer): Frame => {
   const corners = slideCorners(layers, layer);
   const cx = corners.reduce((sum, corner) => sum + corner.x, 0) / corners.length;
   const cy = corners.reduce((sum, corner) => sum + corner.y, 0) / corners.length;
-  const turn = ancestorsOf(layers, layer.id).reduce((sum, group) => sum + group.rotation, layer.rotation);
+  const turn = ancestorsOf(layers, layer.id).reduce((inner, group) => placeTurn(inner, group), layer.rotation);
   return { cx, cy, w: layer.w, h: layer.h, rotation: turn };
 };
 
@@ -25,12 +25,12 @@ export const rectFrame = (rect: Rect): Frame => ({ cx: rect.x + rect.width / 2, 
 
 export const frameRect = (frame: Frame): Rect => ({ x: frame.cx - frame.w / 2, y: frame.cy - frame.h / 2, width: frame.w, height: frame.h });
 
-/** The layer's own box and turn that draw at `frame`: the centre goes back through each enclosing group's turn, outermost first. */
+/** The layer's own box and turn that draw at `frame`: centre and turn go back through each enclosing group's turn and mirror, outermost first. */
 export const frameToLayer = (layers: readonly Layer[], layer: Layer, frame: Frame): { x: number; y: number; w: number; h: number; rotation: number } => {
   const ancestors = ancestorsOf(layers, layer.id);
-  const centre = ancestors.reduceRight((point, group) => rotatePoint(point, boxOf(group), -group.rotation), { x: frame.cx, y: frame.cy });
-  const turn = ancestors.reduce((sum, group) => sum + group.rotation, 0);
-  return { x: centre.x - frame.w / 2, y: centre.y - frame.h / 2, w: frame.w, h: frame.h, rotation: frame.rotation - turn };
+  const centre = ancestors.reduceRight((point, group) => unplacePoint(point, group), { x: frame.cx, y: frame.cy });
+  const rotation = ancestors.reduceRight((outer, group) => unplaceTurn(outer, group), frame.rotation);
+  return { x: centre.x - frame.w / 2, y: centre.y - frame.h / 2, w: frame.w, h: frame.h, rotation };
 };
 
 /** Resizes in the frame's own turned axes so the handle follows `pointer`; the opposite handle, or with `fromCentre` the centre, stays put. */

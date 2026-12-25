@@ -1,16 +1,19 @@
 import { groupedIds } from '../engine/strip';
-import { rotatePoint, rotatedBounds } from '../engine/geometry';
+import { placePoint, rotatedBounds, unplacePoint } from '../engine/geometry';
 import { checkIntegrity } from '../../shared/model/integrity';
 import { getSize } from '../../shared/model/sizes';
 import projectSchema from '../../shared/model/project.schema.json';
 import type { Background, GroupLayer, Id, Layer, LayerBase, Project, SizeGroup, Slide } from '../../shared/model/types';
+import { backgroundInRange, layerInRange } from '../../shared/ranges';
 import type { EditorDeps, EditorState } from './editor';
 import {
   ancestorsOf,
   boundsOfPoints,
   boxOf,
   descendantsOf,
+  enterGroup,
   frameVector,
+  leaveGroup,
   liftOut,
   normaliseRotation,
   parentOf,
@@ -116,8 +119,7 @@ const layerOk = (layer: Layer): boolean =>
   between(layer.y, -coordinateLimit, coordinateLimit) &&
   between(layer.w, 0, coordinateLimit) &&
   between(layer.h, 0, coordinateLimit) &&
-  between(layer.rotation, -360, 360) &&
-  between(layer.opacity, 0, 1) &&
+  layerInRange(layer) &&
   (layer.type !== 'group' || between(layer.children.length, 1, maxLayers));
 
 // Only slides the command replaced need checking; untouched ones passed before.
@@ -277,20 +279,18 @@ const reorderLayer = (layers: Layer[], id: Id, to: ReorderTarget): Layer[] | nul
   return layers.map((candidate) => (slots.has(candidate) ? (order[next++] ?? candidate) : candidate));
 };
 
-const turnOf = (chain: readonly GroupLayer[]): number => chain.reduce((sum, group) => sum + group.rotation, 0);
-
-// A layer keeps its place on the slide when it changes parent: its centre is taken to the slide and back into the new parent's frame.
+// A layer keeps its place and look on the slide when it changes parent: it is taken out through each old group and in through each new one.
 const reparent = (layers: Layer[], layer: Layer, target: GroupLayer | undefined): Layer[] => {
   const from = ancestorsOf(layers, layer.id);
   const to = target ? [target, ...ancestorsOf(layers, target.id)] : [];
   const centre = { x: layer.x + layer.w / 2, y: layer.y + layer.h / 2 };
-  const onSlide = from.reduce((point, group) => rotatePoint(point, boxOf(group), group.rotation), centre);
-  const landed = [...to].reverse().reduce((point, group) => rotatePoint(point, boxOf(group), -group.rotation), onSlide);
+  const onSlide = from.reduce((point, group) => placePoint(point, group), centre);
+  const landed = [...to].reverse().reduce((point, group) => unplacePoint(point, group), onSlide);
   const dx = landed.x - centre.x;
   const dy = landed.y - centre.y;
   const inside = new Set(descendantsOf(layers, layer.id));
   return layers.map((current) => {
-    if (current === layer) return { ...translate(layer, dx, dy), rotation: normaliseRotation(layer.rotation + turnOf(from) - turnOf(to)) };
+    if (current === layer) return [...to].reverse().reduce(enterGroup, from.reduce(leaveGroup, translate(layer, dx, dy)));
     return inside.has(current.id) ? translate(current, dx, dy) : current;
   });
 };
@@ -444,6 +444,7 @@ const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): 
         return command.notes === '' ? without(slide, ['notes']) : { ...slide, notes: command.notes };
       }));
     case 'setSlideBackground':
+      if (!backgroundInRange(command.background)) return null;
       return withProject(editSlide(project, command.slideId, (slide) => ({ ...slide, background: command.background })));
   }
 };

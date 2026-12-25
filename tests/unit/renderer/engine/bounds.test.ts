@@ -47,6 +47,16 @@ describe('paintedBounds', () => {
     expect(bounds.y + bounds.height).toBeGreaterThan(800);
   });
 
+  it('leaves out the shadow of a device whose frame shadow is switched off', () => {
+    const bounds = paintedBounds(device({ shadow: { colour: '#000000', blur: 50, offsetX: 0, offsetY: 0 } }), []);
+    expect(bounds).toEqual({ x: 0, y: 0, width: 400, height: 800 });
+  });
+
+  it('uses the device shadow in place of the soft default when the frame shadow is on', () => {
+    const bounds = paintedBounds(device({ frameShadow: true, shadow: { colour: '#000000', blur: 0, offsetX: 30, offsetY: 0 } }), []);
+    expect(bounds).toEqual({ x: 0, y: 0, width: 430, height: 800 });
+  });
+
   it('allows a tilted device to reach outside its box', () => {
     const bounds = paintedBounds(device({ style: '3d', tilt: { x: 20, y: 30 } }), []);
     expect(bounds.x).toBeLessThan(0);
@@ -58,6 +68,16 @@ describe('paintedBounds', () => {
     const b = rect({ id: 'b', x: 300, y: 0, w: 100, h: 100 });
     const group = { ...base, id: 'g', x: 0, y: 0, w: 400, h: 100, rotation: 180, type: 'group', children: ['a', 'b', 'g', 'gone'], shadow: { colour: '#000000', blur: 0, offsetX: 0, offsetY: 50 } } as Layer;
     close(paintedBounds(group, [a, b, group]), { x: 0, y: -10, width: 410, height: 170 });
+  });
+
+  it('mirrors the children of a flipped group about its centre', () => {
+    const a = rect({ id: 'a', x: 0, y: 0, w: 100, h: 50 });
+    const group = { ...base, id: 'g', x: 0, y: 0, w: 400, h: 100, type: 'group', children: ['a'], flipX: true, flipY: true } as Layer;
+    close(paintedBounds(group, [a, group]), { x: 300, y: 50, width: 100, height: 50 });
+  });
+
+  it('keeps the box of a flipped layer', () => {
+    close(paintedBounds(rect({ flipX: true, rotation: 90 }), []), { x: 200, y: 100, width: 100, height: 300 });
   });
 
   it('leaves out hidden children', () => {

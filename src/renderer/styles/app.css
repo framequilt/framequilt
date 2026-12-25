@@ -704,11 +704,11 @@ select {
     flex: 0 0 120px;
   }
 
-  /* The sheet is wide and short, so the fields run in rows: name, rotation and opacity, then the four box fields. */
+  /* The sheet is wide and short, so the fields run in rows: name, rotation with the flip toggles, and opacity, then the four box fields. */
   .inspector .inspector-fields {
     flex: 1;
     display: grid;
-    grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 3fr) minmax(0, 3fr) minmax(0, 2fr);
     align-items: end;
     gap: var(--space-1) 12px;
     min-width: 0;
@@ -1363,6 +1363,52 @@ select {
 
 .text-input:hover {
   border-color: var(--control-border);
+}
+
+.rotation-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rotation-row .number-field {
+  flex: 1 1 auto;
+}
+
+/* As tall as the number box beside it; pressed shows in the border and icon colour as well as the fill. */
+.flip-toggle {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.flip-toggle:hover {
+  border-color: var(--control-border);
+  color: var(--text);
+}
+
+.flip-toggle[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--surface-raised);
+  color: var(--accent);
+}
+
+.flip-toggle:disabled {
+  color: color-mix(in srgb, var(--text-muted) 45%, transparent);
+  cursor: default;
 }
 
 .field-grid {

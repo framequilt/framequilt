@@ -36,3 +36,26 @@ export const intersectRects = (a: Rect, b: Rect): Rect | null => {
   const bottom = Math.min(a.y + a.height, b.y + b.height);
   return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
 };
+
+/** A layer's box, clockwise turn and mirroring: the engine mirrors about the centre first, then turns. */
+export type Placement = { x: number; y: number; w: number; h: number; rotation: number; flipX?: boolean; flipY?: boolean };
+
+const boxRect = (box: Placement): Rect => ({ x: box.x, y: box.y, width: box.w, height: box.h });
+
+const mirror = (point: Point, box: Placement): Point => ({
+  x: box.flipX ? 2 * box.x + box.w - point.x : point.x,
+  y: box.flipY ? 2 * box.y + box.h - point.y : point.y,
+});
+
+/** True when exactly one axis is mirrored, which reverses the sense of every turn inside the box. */
+export const mirrors = (box: Placement): boolean => Boolean(box.flipX) !== Boolean(box.flipY);
+
+/** Where a point of the box's own frame lands once the box is mirrored and turned. */
+export const placePoint = (point: Point, box: Placement): Point => rotatePoint(mirror(point, box), boxRect(box), box.rotation);
+
+export const unplacePoint = (point: Point, box: Placement): Point => mirror(rotatePoint(point, boxRect(box), -box.rotation), box);
+
+/** The turn on the outside of something turned `degrees` inside the box. */
+export const placeTurn = (degrees: number, box: Placement): number => (mirrors(box) ? -degrees : degrees) + box.rotation;
+
+export const unplaceTurn = (degrees: number, box: Placement): number => (mirrors(box) ? box.rotation - degrees : degrees - box.rotation);

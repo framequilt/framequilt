@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backgroundTransform, contentTransform, panoramaSlice, safeAreaFor, spanOffset } from '../../../../src/renderer/engine/mapping';
+import { backgroundTransform, contentTransform, cropToBox, fitRect, panoramaSlice, safeAreaFor, spanOffset } from '../../../../src/renderer/engine/mapping';
 import { sizes } from '../../../../src/shared/model/sizes';
 
 const designs = [
@@ -118,5 +118,65 @@ describe('safeAreaFor', () => {
 
   it('returns zero insets without a size', () => {
     expect(safeAreaFor(undefined, { width: 1000, height: 2000 })).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+  });
+});
+
+describe('fitRect and cropToBox', () => {
+  const images = [
+    { width: 1, height: 1 },
+    { width: 4000, height: 3 },
+    { width: 3, height: 4000 },
+    { width: 1179, height: 2556 },
+  ];
+  const boxes = [
+    { x: 0, y: 0, width: 1, height: 10_000 },
+    { x: -50, y: 20, width: 10_000, height: 1 },
+    { x: 5, y: 5, width: 0.5, height: 0.5 },
+    { x: 100, y: 200, width: 900, height: 1950 },
+  ];
+  const placements = [
+    { offset: { x: 0, y: 0 }, scale: 1 },
+    { offset: { x: 37, y: -12_000 }, scale: 0.01 },
+    { offset: { x: -0.3, y: 400 }, scale: 10 },
+    // The schema limits of a device screenshot or image layer offset and scale.
+    { offset: { x: 100_000, y: -100_000 }, scale: 10 },
+    { offset: { x: -100_000, y: 100_000 }, scale: 0.01 },
+  ];
+  const fits = ['cover', 'contain'] as const;
+  const combos = images.flatMap((image) => boxes.flatMap((box) => fits.flatMap((fit) => placements.map((placement) => [image, box, fit, placement] as const))));
+
+  it.each(combos)('keeps the aspect of %j in %j with %s and %j', (image, box, fit, { offset, scale }) => {
+    const rect = fitRect(image, box, fit, offset, scale);
+    expect((rect.width / rect.height) / (image.width / image.height)).toBeCloseTo(1, 9);
+    const crop = cropToBox(image, rect, box);
+    if (!crop) return;
+    expect((crop.target.width / crop.source.width) / (crop.target.height / crop.source.height)).toBeCloseTo(1, 6);
+    expect(crop.target.x).toBeGreaterThanOrEqual(box.x - epsilon);
+    expect(crop.target.x + crop.target.width).toBeLessThanOrEqual(box.x + box.width + epsilon);
+    expect(crop.source.x).toBeGreaterThanOrEqual(-epsilon);
+    expect(crop.source.x + crop.source.width).toBeLessThanOrEqual(image.width + epsilon);
+  });
+
+  it('covers the whole box, centred, by default', () => {
+    expect(fitRect({ width: 200, height: 100 }, { x: 0, y: 0, width: 100, height: 100 }, 'cover', { x: 0, y: 0 }, 1)).toEqual({ x: -50, y: 0, width: 200, height: 100 });
+  });
+
+  it('fits inside the box, centred, with contain', () => {
+    expect(fitRect({ width: 200, height: 100 }, { x: 0, y: 0, width: 100, height: 100 }, 'contain', { x: 0, y: 0 }, 1)).toEqual({ x: 0, y: 25, width: 100, height: 50 });
+  });
+
+  it('zooms about the box centre and then moves by the offset', () => {
+    expect(fitRect({ width: 100, height: 100 }, { x: 0, y: 0, width: 100, height: 100 }, 'contain', { x: 10, y: -5 }, 2)).toEqual({ x: -40, y: -55, width: 200, height: 200 });
+  });
+
+  it('crops the part of the image inside the box', () => {
+    expect(cropToBox({ width: 200, height: 100 }, { x: -50, y: 0, width: 200, height: 100 }, { x: 0, y: 0, width: 100, height: 100 })).toEqual({
+      source: { x: 50, y: 0, width: 100, height: 100 },
+      target: { x: 0, y: 0, width: 100, height: 100 },
+    });
+  });
+
+  it('gives nothing when the image is moved out of the box', () => {
+    expect(cropToBox({ width: 10, height: 10 }, { x: 500, y: 0, width: 10, height: 10 }, { x: 0, y: 0, width: 100, height: 100 })).toBeNull();
   });
 });

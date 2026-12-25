@@ -1,7 +1,8 @@
-import { MousePointer2 } from 'lucide-react';
+import { CaretsToAxisDashedHorizontal, CaretsToAxisDashedVertical, MousePointer2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Layer } from '../shared/model/types';
+import { ranges } from '../shared/ranges';
 import { useEditorState, useEditorStore } from './editor';
 import { EmptyState } from './EmptyState';
 import { NumberField } from './NumberField';
@@ -14,8 +15,13 @@ type Box = 'x' | 'y' | 'w' | 'h';
 // Design units: the schema allows plus or minus 100000.
 const position: NumberRange = { min: -100_000, max: 100_000, step: 1, precision: 0 };
 const size: NumberRange = { ...position, min: 1 };
-const turn: NumberRange = { min: -180, max: 180, step: 1, precision: 1, wrap: normaliseRotation };
-const percent: NumberRange = { min: 0, max: 100, step: 1, precision: 0 };
+// Typed turns wrap into the half-turn range the store keeps.
+const turn: NumberRange = { min: -180, max: 180, step: ranges.rotation.step, precision: 1, wrap: normaliseRotation };
+const percent: NumberRange = { min: ranges.opacity.min * 100, max: ranges.opacity.max * 100, step: ranges.opacity.step * 100, precision: 0 };
+const flips = [
+  { key: 'flipX', label: 'inspector.flipX', step: 'history.flipX', Icon: CaretsToAxisDashedVertical },
+  { key: 'flipY', label: 'inspector.flipY', step: 'history.flipY', Icon: CaretsToAxisDashedHorizontal },
+] as const;
 
 const NameField = ({ layers }: { layers: Layer[] }) => {
   const { t } = useTranslation();
@@ -103,23 +109,45 @@ export const InspectorPanel = () => {
           />
         ))}
       </div>
-      <NumberField
-        label={t('inspector.rotation')}
-        unit={t('unit.degrees')}
-        value={shared((layer) => layer.rotation, turn.precision)}
-        range={turn}
-        defaultValue={0}
-        disabled={locked}
-        onChange={(rotation, gestureId) => {
-          run([{ type: 'rotateLayers', layerIds: ids, rotation }], gestureId);
-        }}
-      />
+      <div className="rotation-row">
+        <NumberField
+          label={t('inspector.rotation')}
+          unit={t('unit.degrees')}
+          value={shared((layer) => layer.rotation, turn.precision)}
+          range={turn}
+          defaultValue={ranges.rotation.default}
+          disabled={locked}
+          onChange={(rotation, gestureId) => {
+            run([{ type: 'rotateLayers', layerIds: ids, rotation }], gestureId);
+          }}
+        />
+        {flips.map(({ key, label, step, Icon }) => {
+          // Pressed only when every selected layer is flipped; a press then flips them all, or unflips them all when all were.
+          const on = layers.every((layer) => layer[key] === true);
+          return (
+            <button
+              key={key}
+              type="button"
+              className="flip-toggle"
+              aria-pressed={on}
+              aria-label={t(label)}
+              title={t(label)}
+              disabled={locked}
+              onClick={() => {
+                store.dispatch({ type: 'setLayerProps', layerIds: ids, patch: { [key]: !on }, label: step });
+              }}
+            >
+              <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          );
+        })}
+      </div>
       <NumberField
         label={t('inspector.opacity')}
         unit={t('unit.percent')}
         value={shared((layer) => layer.opacity * 100, 0)}
         range={percent}
-        defaultValue={100}
+        defaultValue={ranges.opacity.default * 100}
         slider
         onChange={(value, gestureId) => {
           run([{ type: 'setLayerProps', layerIds: ids, patch: { opacity: value / 100 }, label: 'history.opacity' }], gestureId);

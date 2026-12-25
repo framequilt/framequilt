@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import schema from '../../../../src/shared/model/project.schema.json';
-import type { Background, Layer, Project } from '../../../../src/shared/model/types';
+import type { Background, Layer, Project, ShapeLayer } from '../../../../src/shared/model/types';
 
 type Node = Record<string, unknown>;
 const isNode = (value: unknown): value is Node => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -14,6 +14,7 @@ const projectKeys = {
 } satisfies Record<keyof Project, true>;
 const layerTypes = { text: true, device: true, badge: true, shape: true, element: true, image: true, group: true } satisfies Record<Layer['type'], true>;
 const backgroundTypes = { solid: true, gradient: true, mesh: true, image: true, pattern: true, panorama: true } satisfies Record<Background['type'], true>;
+const shapeKinds = { rect: true, ellipse: true, line: true, star: true, arrow: true, blob: true, ring: true, burst: true } satisfies Record<ShapeLayer['kind'], true>;
 
 const unionTags = (name: string): string[] =>
   (defs[name]?.oneOf as { $ref: string }[]).map(({ $ref }) => {
@@ -39,6 +40,11 @@ describe('project schema', () => {
 
   it('has the same background types as Background', () => {
     expect(unionTags('background').sort()).toEqual(Object.keys(backgroundTypes).sort());
+  });
+
+  it('has the same shape kinds as ShapeLayer', () => {
+    const kind = (defs['shapeLayer']?.properties as Record<string, { enum: string[] }> | undefined)?.['kind'];
+    expect([...(kind?.enum ?? [])].sort()).toEqual(Object.keys(shapeKinds).sort());
   });
 
   it('bounds every string and array and closes every object', () => {

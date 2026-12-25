@@ -103,6 +103,9 @@ export type LayerBase = {
   blendMode?: BlendMode;
   shadow?: Shadow;
   spanSlides?: boolean;
+  /** Mirrors the layer about its own centre, before rotation. */
+  flipX?: boolean;
+  flipY?: boolean;
 };
 
 export type TextLayer = LayerBase & {
@@ -131,8 +134,11 @@ export type DeviceLayer = LayerBase & {
   screenshotFit: 'cover' | 'contain';
   screenshotOffset: Point;
   screenshotScale: number;
+  /** Switches the frame's shadow: `shadow` when set, otherwise a soft default. */
   frameShadow: boolean;
   glare: boolean;
+  /** 0 to 1; without it the glare draws at 0.5. */
+  glareStrength?: number;
 };
 
 export type BadgeLayer = LayerBase & {
@@ -147,15 +153,35 @@ export type BadgeLayer = LayerBase & {
 
 export type ShapeLayer = LayerBase & {
   type: 'shape';
-  kind: 'rect' | 'ellipse' | 'line';
+  kind: 'rect' | 'ellipse' | 'line' | 'star' | 'arrow' | 'blob' | 'ring' | 'burst';
   fill?: Colour;
   stroke?: Stroke;
+  /** Rounds the corners of a rect, star, burst or arrow. */
   cornerRadius?: number;
+  starPoints?: number;
+  /** Inner radius of a star as a fraction of the outer one. */
+  starInnerRatio?: number;
+  burstPoints?: number;
+  /** How far a burst's notches cut in, as a fraction of its radius. */
+  burstDepth?: number;
+  /** Band width of a ring as a fraction of its radius. */
+  ringThickness?: number;
+  /** Length of an arrow's head as a fraction of the box width. */
+  arrowHead?: number;
+  blobSeed?: number;
 };
 
 export type ElementLayer = LayerBase & { type: 'element'; packId: string; elementId: string; tint?: Colour };
 
-export type ImageLayer = LayerBase & { type: 'image'; asset: AssetHash; fit: 'cover' | 'contain' };
+export type ImageLayer = LayerBase & {
+  type: 'image';
+  asset: AssetHash;
+  fit: 'cover' | 'contain';
+  /** Design units the image moves from the centre of the box. */
+  offset?: Point;
+  /** Multiplies the fitted size; 1 without it. */
+  scale?: number;
+};
 
 /** Children are ids of layers in the same slide; they stay in the slide's flat layer list. */
 export type GroupLayer = LayerBase & { type: 'group'; children: Id[] };

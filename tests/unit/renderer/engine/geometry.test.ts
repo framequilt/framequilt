@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { intersectRects, rotatedBounds, rotatePoint } from '../../../../src/renderer/engine/geometry';
+import { intersectRects, placePoint, placeTurn, rotatedBounds, rotatePoint, unplacePoint, unplaceTurn } from '../../../../src/renderer/engine/geometry';
 
 const closeTo = (actual: Record<string, number>, expected: Record<string, number>): void => {
   for (const [key, value] of Object.entries(expected)) expect(actual[key], key).toBeCloseTo(value, 9);
@@ -44,5 +44,43 @@ describe('intersectRects', () => {
     ['touching at an edge', { x: 50, y: 20, width: 5, height: 5 }],
   ])('returns null for rectangles %s', (_name, other) => {
     expect(intersectRects(rect, other)).toBeNull();
+  });
+});
+
+describe('placePoint', () => {
+  const box = { x: 10, y: 20, w: 40, h: 20, rotation: 0 };
+
+  it.each([
+    [{}, { x: 20, y: 25 }],
+    [{ flipX: true }, { x: 40, y: 25 }],
+    [{ flipY: true }, { x: 20, y: 35 }],
+    [{ flipX: true, flipY: true }, { x: 40, y: 35 }],
+  ])('mirrors a point about the centre with %j', (flips, expected) => {
+    closeTo(placePoint({ x: 20, y: 25 }, { ...box, ...flips }), expected);
+  });
+
+  it('mirrors before it turns', () => {
+    closeTo(placePoint({ x: 50, y: 30 }, { ...box, rotation: 90, flipX: true }), { x: 30, y: 10 });
+  });
+
+  it.each([{}, { flipX: true }, { flipY: true }, { flipX: true, flipY: true }])('is undone by unplacePoint with %j', (flips) => {
+    const placed = { ...box, rotation: 33, ...flips };
+    closeTo(unplacePoint(placePoint({ x: 3, y: -7 }, placed), placed), { x: 3, y: -7 });
+  });
+});
+
+describe('placeTurn', () => {
+  it.each([
+    [{}, 40],
+    [{ flipX: true }, -20],
+    [{ flipY: true }, -20],
+    [{ flipX: true, flipY: true }, 40],
+  ])('reverses an inner turn under one mirror only, with %j', (flips, expected) => {
+    expect(placeTurn(30, { x: 0, y: 0, w: 1, h: 1, rotation: 10, ...flips })).toBe(expected);
+  });
+
+  it('is undone by unplaceTurn', () => {
+    const box = { x: 0, y: 0, w: 1, h: 1, rotation: 10, flipY: true };
+    expect(unplaceTurn(placeTurn(30, box), box)).toBe(30);
   });
 });

@@ -1,6 +1,6 @@
 import type { Point } from '../../shared/model/types';
 import type { SizeSpec } from '../../shared/model/sizes';
-import type { Rect } from './geometry';
+import { intersectRects, type Rect } from './geometry';
 
 export type Size = { width: number; height: number };
 export type Insets = SizeSpec['safeArea'];
@@ -63,4 +63,21 @@ export const safeAreaFor = (spec: SizeSpec | undefined, target: Size): Insets =>
   const sy = target.height / spec.height;
   const { top, right, bottom, left } = spec.safeArea;
   return { top: top * sy, right: right * sx, bottom: bottom * sy, left: left * sx };
+};
+
+/** The image's rectangle when fitted into the box, zoomed by `scale` about the box centre and moved by `offset`; never changes its aspect. */
+export const fitRect = (image: Size, box: Rect, fit: 'cover' | 'contain', offset: Point, scale: number): Rect => {
+  const fitted = (fit === 'cover' ? Math.max : Math.min)(box.width / image.width, box.height / image.height) * scale;
+  const width = image.width * fitted;
+  const height = image.height * fitted;
+  return { x: box.x + (box.width - width) / 2 + offset.x, y: box.y + (box.height - height) / 2 + offset.y, width, height };
+};
+
+/** The part of an image placed at `placed` that falls inside the box, as image pixels and the box area they cover; null when none does. */
+export const cropToBox = (image: Size, placed: Rect, box: Rect): { source: Rect; target: Rect } | null => {
+  const target = intersectRects(placed, box);
+  if (!target) return null;
+  const sx = image.width / placed.width;
+  const sy = image.height / placed.height;
+  return { source: { x: (target.x - placed.x) * sx, y: (target.y - placed.y) * sy, width: target.width * sx, height: target.height * sy }, target };
 };

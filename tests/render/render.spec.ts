@@ -317,6 +317,122 @@ test('a pattern scale far below the schema minimum draws as the minimum', async 
   }
 });
 
+// Share of pixels in `flipped` that differ by more than two levels from the pixel mirrored across the vertical centre line of `plain`.
+const unmirroredShare = (plain: Buffer, flipped: Buffer): number => {
+  const { width, height } = readHeader(plain);
+  const a = readPixels(plain);
+  const b = readPixels(flipped);
+  let different = 0;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const i = (y * width + x) * 3;
+      const j = (y * width + (width - 1 - x)) * 3;
+      if ([0, 1, 2].some((c) => Math.abs((a[j + c] ?? 0) - (b[i + c] ?? 0)) > 2)) different += 1;
+    }
+  }
+  return different / (width * height);
+};
+
+const shapeLayer = (id: string, x: number, y: number, w: number, h: number, extra: Partial<Extract<Layer, { type: 'shape' }>>): Layer =>
+  ({ ...layerBase, id, name: id, x, y, w, h, type: 'shape', kind: 'arrow', fill: '#3D5AFE', ...extra });
+
+test.describe('a flip', () => {
+  test('mirrors a layer about its own centre', async () => {
+    const arrow = shapeLayer('arrow', 360, 1000, 600, 300, { cornerRadius: 20, rotation: 15 });
+    const plain = await render({ ...singleSlide('#FFFFFF', [arrow]), locale: 'en', ...designSize, path: 'export' });
+    const flipped = await render({ ...singleSlide('#FFFFFF', [{ ...arrow, flipX: true, rotation: -15 }]), locale: 'en', ...designSize, path: 'export' });
+    expect(flipped.warnings).toEqual([]);
+    expect(unmirroredShare(plain.png, flipped.png)).toBeLessThan(0.0005);
+  });
+
+  test('mirrors the children of a group as one unit', async () => {
+    // The group is centred on the slide, so mirroring it matches mirroring the whole slide.
+    const children = [shapeLayer('arrow', 260, 900, 500, 260, {}), shapeLayer('dot', 860, 1300, 200, 200, { kind: 'blob', blobSeed: 5, fill: '#FF8A65' })];
+    const group: Layer = { ...layerBase, id: 'group', name: 'group', x: 260, y: 900, w: 800, h: 600, type: 'group', children: ['arrow', 'dot'] };
+    const plain = await render({ ...singleSlide('#FFFFFF', [...children, group]), locale: 'en', ...designSize, path: 'export' });
+    const flipped = await render({ ...singleSlide('#FFFFFF', [...children, { ...group, flipX: true }]), locale: 'en', ...designSize, path: 'export' });
+    expect(unmirroredShare(plain.png, flipped.png)).toBeLessThan(0.0005);
+  });
+});
+
+test('a ring leaves its hole showing the slide below', async () => {
+  const ring = shapeLayer('ring', 360, 1000, 600, 600, { kind: 'ring', ringThickness: 0.3, fill: '#2EC4B6' });
+  const { png } = await render({ ...singleSlide('#FFFFFF', [ring]), locale: 'en', ...designSize, path: 'export' });
+  expect(pixelAt(png, 660, 1300)).toEqual([255, 255, 255]);
+  expect(pixelAt(png, 380, 1300)).toEqual([0x2e, 0xc4, 0xb6]);
+  expect(pixelAt(png, 520, 1300)).toEqual([255, 255, 255]);
+});
+
+test('a badge of an unknown type or variant draws a fallback and warns', async () => {
+  const project = structuredClone(projects.elements);
+  const slide = slideNamed(project, 'Badges');
+  const badge = slide.layers.find((layer) => layer.type === 'badge' && layer.badgeType === 'rank');
+  if (badge?.type !== 'badge') throw new Error('The badges slide needs a rank badge');
+  slide.layers = [badge];
+  const rank = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' });
+  expect(rank.warnings).toEqual([]);
+  slide.layers = [{ ...badge, badgeType: 'ribbon' }];
+  const unknown = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' });
+  expect(unknown.png.equals(rank.png)).toBe(true);
+  expect(unknown.warnings).toEqual([{ kind: 'unknown-badge', layerId: badge.id }]);
+  slide.layers = [{ ...badge, variant: 'glossy' }];
+  const glossy = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' });
+  expect(glossy.warnings).toEqual([{ kind: 'unknown-badge', layerId: badge.id }]);
+});
+
+test.describe('a badge or shape in a degenerate box', () => {
+  const badgeTypes = ['rating', 'rank', 'award', 'downloads', 'review', 'editors-choice', 'new', 'price', 'ribbon'];
+  const variants = ['filled', 'outline', 'glossy'];
+  const shapeKinds = ['rect', 'ellipse', 'line', 'star', 'arrow', 'blob', 'ring', 'burst'] as const;
+  const boxes = [[1, 1], [2, 2], [100, 1], [1, 100], [3, 100], [100, 1.4], [0, 0], [0, 300], [300, 0], [5, 900], [900, 5]] as const;
+
+  for (const [w, h] of boxes) {
+    for (const rotation of [0, 37]) {
+      test(`at ${String(w)}x${String(h)} turned ${String(rotation)} draws without throwing and paints only inside its box`, async () => {
+        const kinds: Partial<Layer>[] = [
+          ...badgeTypes.flatMap((badgeType) =>
+            variants.map((variant) => ({
+              type: 'badge' as const,
+              badgeType,
+              variant,
+              value: { en: '4.8' },
+              label: { en: 'Loved by sailors' },
+              colours: { background: '#3D5AFE', foreground: '#111111' },
+            })),
+          ),
+          ...shapeKinds.map((kind) => ({ type: 'shape' as const, kind, fill: '#FF0000', cornerRadius: 100_000 })),
+        ];
+        // Spread the layers across the long side of the box, so each stays on the slide.
+        const layers = kinds.map((kind, index) => {
+          const step = index / kinds.length;
+          const cx = w >= h ? 660 : 40 + step * 1240;
+          const cy = w >= h ? 100 + step * 2700 : 1434;
+          return { ...layerBase, id: `layer-${String(index)}`, name: 'layer', x: cx - w / 2, y: cy - h / 2, w, h, rotation, ...kind } as Layer;
+        });
+        const { png } = await render({ ...singleSlide('#FFFFFF', layers), locale: 'en', ...designSize, path: 'export' });
+        const turn = (rotation * Math.PI) / 180;
+        const reach = { x: (Math.abs(Math.cos(turn)) * w + Math.abs(Math.sin(turn)) * h) / 2, y: (Math.abs(Math.sin(turn)) * w + Math.abs(Math.cos(turn)) * h) / 2 };
+        // The turned box of each layer, widened by one pixel for antialiasing.
+        const areas = layers.map((layer) => {
+          const cx = layer.x + w / 2;
+          const cy = layer.y + h / 2;
+          return { left: Math.floor(cx - reach.x) - 1, right: Math.ceil(cx + reach.x) + 1, top: Math.floor(cy - reach.y) - 1, bottom: Math.ceil(cy + reach.y) + 1 };
+        });
+        const pixels = readPixels(png);
+        const strays: string[] = [];
+        for (let y = 0; y < designSize.height; y += 1) {
+          for (let x = 0; x < designSize.width; x += 1) {
+            const i = (y * designSize.width + x) * 3;
+            if ((pixels[i] ?? 0) === 255 && (pixels[i + 1] ?? 0) === 255 && (pixels[i + 2] ?? 0) === 255) continue;
+            if (!areas.some((area) => x >= area.left && x < area.right && y >= area.top && y < area.bottom)) strays.push(`${String(x)},${String(y)}`);
+          }
+        }
+        expect(strays.slice(0, 10)).toEqual([]);
+      });
+    }
+  }
+});
+
 test.describe('a strip of slides', () => {
   const stripProject = projects.strip;
   const design = stripProject.sizeGroups[0]?.designSpace ?? designSize;

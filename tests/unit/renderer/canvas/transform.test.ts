@@ -90,6 +90,21 @@ describe('layerFrame and frameToLayer', () => {
   });
 });
 
+describe('layerFrame and frameToLayer under a flipped group', () => {
+  it('mirror the child centre and reverse its turn, and map a move back', () => {
+    const child = shape('a', { x: 0, y: 0, w: 100, h: 100, rotation: 10 });
+    const layers = [child, group('g', ['a'], { x: 0, y: 0, w: 400, h: 200, flipX: true })];
+    const frame = layerFrame(layers, child);
+    expect(frame.cx).toBeCloseTo(350, 9);
+    expect(frame.cy).toBeCloseTo(50, 9);
+    expect(frame.rotation).toBe(-10);
+    const box = frameToLayer(layers, child, { ...frame, cx: frame.cx + 10, rotation: -20 });
+    expect(box.x).toBeCloseTo(-10, 9);
+    expect(box.y).toBeCloseTo(0, 9);
+    expect(box.rotation).toBe(20);
+  });
+});
+
 describe('scaleFrame', () => {
   it('maps a layer from the old common box into the new one', () => {
     const scaled = scaleFrame({ cx: 150, cy: 50, w: 100, h: 100, rotation: 0 }, { x: 0, y: 0, width: 200, height: 100 }, { x: 0, y: 0, width: 400, height: 50 });

@@ -1,4 +1,5 @@
 import { getSize } from '../../shared/model/sizes';
+import { rangeValue } from '../../shared/ranges';
 import type {
   AssetHash,
   BadgeLayer,
@@ -15,12 +16,14 @@ import type {
   Slide,
   TextLayer,
 } from '../../shared/model/types';
+import { badgeFont, badgeWeights, drawBadge, isKnownBadge } from './badge';
 import { paintedBounds, layerShadow } from './bounds';
-import { clamp, css, noShadow, offscreen, type Context2D } from './canvas';
+import { clamp, css, noShadow, offscreen, tracePolygon, type Context2D } from './canvas';
 import { drawDevice } from './device';
 import type { Rect } from './geometry';
+import { arrowOutline, blobOutline, burstOutline, ringInner, starOutline } from './shapes';
 import { layoutText } from './layout';
-import { backgroundTransform, contentTransform, safeAreaFor, type Size, type Transform } from './mapping';
+import { backgroundTransform, contentTransform, cropToBox, fitRect, safeAreaFor, type Size, type Transform } from './mapping';
 import { drawPattern } from './pattern';
 import { pixelNoise } from './random';
 import { groupedIds, panoramaStrip, visitingLayers } from './strip';
@@ -51,6 +54,8 @@ export type RenderWarningKind =
   | 'unknown-finish'
   | 'missing-element'
   | 'unknown-pattern'
+  | 'unknown-badge'
+  | 'render-failed'
   | 'missing-panorama';
 /** `layerId` is absent for warnings about the slide or its background. */
 export type RenderWarning = { kind: RenderWarningKind; layerId?: Id };
@@ -82,9 +87,6 @@ const fallbackColour = '#000000';
 const grainStrength = 48;
 // Device pixels after which Skia's gradient dither pattern repeats (measured: slices offset by 1080 or 448 pixels match the strip, by 452 they do not).
 const ditherPeriod = 8;
-// Badges carry no font of their own; they use the bundled sans-serif.
-const badgeFont = 'inter';
-const badgeWeights = { value: 700, label: 500 };
 
 const fontKey = (fontId: string, weight: number): string => `${fontId}:${String(weight)}`;
 
@@ -278,12 +280,14 @@ const drawGrain = (scene: Scene, amount: number, seed: string, originX: number):
   ctx.putImageData(pixels, 0, 0);
 };
 
-const rotateAboutCentre = (ctx: Context2D, layer: Layer): void => {
-  if (layer.rotation === 0) return;
+// Mirrors about the layer's centre, then turns about it.
+const placeLayer = (ctx: Context2D, layer: Layer): void => {
+  if (layer.rotation === 0 && !layer.flipX && !layer.flipY) return;
   const cx = layer.x + layer.w / 2;
   const cy = layer.y + layer.h / 2;
   ctx.translate(cx, cy);
   ctx.rotate((layer.rotation * Math.PI) / 180);
+  ctx.scale(layer.flipX ? -1 : 1, layer.flipY ? -1 : 1);
   ctx.translate(-cx, -cy);
 };
 
@@ -299,14 +303,56 @@ const applyPaint = (scene: Scene, layer: Layer, shadow = layer.shadow): void => 
   }
 };
 
+const traceEllipse = (ctx: Context2D, box: Rect, anticlockwise = false): void => {
+  ctx.ellipse(box.x + box.width / 2, box.y + box.height / 2, Math.max(0, box.width / 2), Math.max(0, box.height / 2), 0, 0, Math.PI * 2, anticlockwise);
+};
+
+const traceShape = (ctx: Context2D, layer: ShapeLayer): void => {
+  const box = { x: layer.x, y: layer.y, width: layer.w, height: layer.h };
+  const radius = rangeValue(layer.cornerRadius, 'cornerRadius');
+  switch (layer.kind) {
+    case 'rect':
+      ctx.roundRect(layer.x, layer.y, layer.w, layer.h, clamp(layer.cornerRadius ?? 0, 0, Math.min(layer.w, layer.h) / 2));
+      return;
+    case 'ellipse':
+      traceEllipse(ctx, box);
+      return;
+    case 'line':
+      ctx.moveTo(layer.x, layer.y + layer.h / 2);
+      ctx.lineTo(layer.x + layer.w, layer.y + layer.h / 2);
+      return;
+    case 'ring': {
+      const hole = ringInner(box, rangeValue(layer.ringThickness, 'ringThickness'));
+      traceEllipse(ctx, box);
+      // A new subpath, or the arc would join the outer edge with a line; it runs the other way, so the non-zero fill leaves the hole empty.
+      ctx.moveTo(hole.x + hole.width, hole.y + hole.height / 2);
+      traceEllipse(ctx, hole, true);
+      return;
+    }
+    case 'star':
+      tracePolygon(ctx, starOutline(box, rangeValue(layer.starPoints, 'starPoints'), rangeValue(layer.starInnerRatio, 'starInnerRatio')), radius);
+      return;
+    case 'burst':
+      tracePolygon(ctx, burstOutline(box, rangeValue(layer.burstPoints, 'burstPoints'), rangeValue(layer.burstDepth, 'burstDepth')), radius);
+      return;
+    case 'arrow':
+      tracePolygon(ctx, arrowOutline(box, rangeValue(layer.arrowHead, 'arrowHead')), radius);
+      return;
+    case 'blob': {
+      const { start, segments } = blobOutline(box, rangeValue(layer.blobSeed, 'blobSeed'));
+      ctx.moveTo(start.x, start.y);
+      for (const [c1, c2, end] of segments) ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, end.x, end.y);
+      ctx.closePath();
+      return;
+    }
+  }
+};
 
 const drawShape = (ctx: Context2D, layer: ShapeLayer): void => {
   ctx.beginPath();
-  if (layer.kind === 'ellipse') ctx.ellipse(layer.x + layer.w / 2, layer.y + layer.h / 2, layer.w / 2, layer.h / 2, 0, 0, Math.PI * 2);
-  else if (layer.kind === 'line') {
-    ctx.moveTo(layer.x, layer.y + layer.h / 2);
-    ctx.lineTo(layer.x + layer.w, layer.y + layer.h / 2);
-  } else ctx.roundRect(layer.x, layer.y, layer.w, layer.h, clamp(layer.cornerRadius ?? 0, 0, Math.min(layer.w, layer.h) / 2));
+  traceShape(ctx, layer);
+  // Round joins keep a stroke within half its width of the outline, which painted bounds rely on; a rect keeps its square corners.
+  if (layer.kind !== 'rect') ctx.lineJoin = 'round';
   if (layer.fill && layer.kind !== 'line') {
     ctx.fillStyle = css(layer.fill);
     ctx.fill();
@@ -328,18 +374,13 @@ const drawImageLayer = (scene: Scene, layer: ImageLayer): void => {
     return;
   }
   ctx.imageSmoothingQuality = 'high';
-  // Cover crops the source instead of clipping: a clip under rotation rasterises differently on page and offscreen canvases.
-  if (layer.fit === 'cover') {
-    const scale = Math.max(layer.w / bitmap.width, layer.h / bitmap.height);
-    const width = layer.w / scale;
-    const height = layer.h / scale;
-    ctx.drawImage(bitmap, (bitmap.width - width) / 2, (bitmap.height - height) / 2, width, height, layer.x, layer.y, layer.w, layer.h);
-    return;
-  }
-  const scale = Math.min(layer.w / bitmap.width, layer.h / bitmap.height);
-  const width = bitmap.width * scale;
-  const height = bitmap.height * scale;
-  ctx.drawImage(bitmap, layer.x + (layer.w - width) / 2, layer.y + (layer.h - height) / 2, width, height);
+  const box = { x: layer.x, y: layer.y, width: layer.w, height: layer.h };
+  const placed = fitRect(bitmap, box, layer.fit, layer.offset ?? { x: 0, y: 0 }, rangeValue(layer.scale, 'fitScale'));
+  // The part outside the box is cropped from the source instead of clipped: a clip under rotation rasterises differently on page and offscreen canvases.
+  const crop = cropToBox(bitmap, placed, box);
+  if (!crop) return;
+  const { source, target } = crop;
+  ctx.drawImage(bitmap, source.x, source.y, source.width, source.height, target.x, target.y, target.width, target.height);
 };
 
 const drawText = (scene: Scene, layer: TextLayer): void => {
@@ -402,53 +443,15 @@ const drawText = (scene: Scene, layer: TextLayer): void => {
   if (box) ctx.drawImage(box.canvas, layer.x, layer.y, box.canvas.width / scale, box.canvas.height / scale);
 };
 
-const drawBadge = (scene: Scene, layer: BadgeLayer): void => {
-  const { ctx, input } = scene;
+const drawBadgeLayer = (scene: Scene, layer: BadgeLayer): void => {
+  const { input } = scene;
   const value = textSource({ content: layer.value }, input.project.locales, input.locale);
   const label = textSource({ content: layer.label }, input.project.locales, input.locale);
   if (value?.fallback || label?.fallback) scene.warnings.push({ kind: 'locale-fallback', layerId: layer.id });
   if (!scene.fonts.get(fontKey(badgeFont, badgeWeights.value)) || !scene.fonts.get(fontKey(badgeFont, badgeWeights.label)))
     scene.warnings.push({ kind: 'missing-font', layerId: layer.id });
-  const side = Math.min(layer.w, layer.h);
-  const foreground = css(layer.colours.foreground);
-  ctx.beginPath();
-  if (layer.variant === 'outline') {
-    const line = side * 0.04;
-    ctx.roundRect(layer.x + line / 2, layer.y + line / 2, layer.w - line, layer.h - line, side * 0.2 - line / 2);
-    ctx.lineWidth = line;
-    ctx.strokeStyle = foreground;
-    ctx.stroke();
-  } else {
-    ctx.roundRect(layer.x, layer.y, layer.w, layer.h, side * 0.2);
-    ctx.fillStyle = css(layer.colours.background);
-    ctx.fill();
-  }
-  ctx.shadowColor = noShadow;
-  const inner = layer.w - side * 0.24;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.letterSpacing = '0px';
-  ctx.fillStyle = foreground;
-  // Each line shrinks until it fits the inner width; the pair stays centred in the box.
-  const lines = [
-    { source: value, weight: badgeWeights.value, size: layer.h * 0.42 },
-    { source: label, weight: badgeWeights.label, size: layer.h * 0.16 },
-  ].map(({ source, weight, size }) => {
-    const text = source?.runs.map((run) => run.text).join('') ?? '';
-    const font = (px: number): string => `${String(weight)} ${String(px)}px ${fontStack(badgeFont)}`;
-    ctx.font = font(size);
-    const width = ctx.measureText(text).width;
-    const fitted = width > inner ? (size * inner) / width : size;
-    return { text, font: font(fitted), size: fitted, direction: source?.direction ?? 'ltr' };
-  });
-  const gap = layer.h * 0.05;
-  let top = layer.y + (layer.h - lines.reduce((sum, line) => sum + line.size, gap)) / 2;
-  for (const line of lines) {
-    ctx.font = line.font;
-    ctx.direction = line.direction;
-    ctx.fillText(line.text, layer.x + layer.w / 2, top + line.size / 2);
-    top += line.size + gap;
-  }
+  if (!isKnownBadge(layer)) scene.warnings.push({ kind: 'unknown-badge', layerId: layer.id });
+  drawBadge(scene.ctx, layer, { value, label });
 };
 
 const drawElement = (scene: Scene, layer: ElementLayer): void => {
@@ -494,7 +497,7 @@ const drawLayer = (scene: Scene, layer: Layer, layers: readonly Layer[], groups:
   if (layer.hidden) return;
   const { ctx } = scene;
   ctx.save();
-  rotateAboutCentre(ctx, layer);
+  placeLayer(ctx, layer);
   ctx.globalAlpha *= layer.opacity;
   switch (layer.type) {
     case 'group':
@@ -523,7 +526,7 @@ const drawLayer = (scene: Scene, layer: Layer, layers: readonly Layer[], groups:
     }
     case 'badge':
       applyPaint(scene, layer);
-      drawBadge(scene, layer);
+      drawBadgeLayer(scene, layer);
       break;
     case 'element':
       applyPaint(scene, layer);

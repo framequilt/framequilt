@@ -1,4 +1,5 @@
 import type { Project, ShapeLayer, TextLayer } from '../shared/model/types';
+import { rangeValue } from '../shared/ranges';
 
 type Design = { width: number; height: number };
 
@@ -23,7 +24,7 @@ export const newTextLayer = (project: Project, design: Design, name: string, tex
     content: { [locale?.code ?? 'en']: text },
     fontId: 'inter',
     weight: 700,
-    size: Math.round(design.width * 0.09),
+    size: rangeValue(Math.round(design.width * 0.09), 'textSize'),
     lineHeight: 1.15,
     letterSpacing: -0.01,
     align: 'center',

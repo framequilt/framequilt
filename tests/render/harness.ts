@@ -6,12 +6,14 @@ import type { Harness, RenderRequest } from './page/main';
 
 export type GoldenCase = { name: string; fixture: string; slide: string; locale: string };
 
-// One slide each; together they cover every background type, devices, spanning, right-to-left and styled text, auto-fit and badges.
+// One slide each; together they cover every background type, devices, spanning, right-to-left and styled text, auto-fit, every badge and shape kind, and flips.
 export const goldenCases: GoldenCase[] = [
   { name: 'headline-rtl', fixture: 'text', slide: 'Headline', locale: 'ar' },
   { name: 'device-flat', fixture: 'devices', slide: 'Flat', locale: 'en' },
   { name: 'badges', fixture: 'elements', slide: 'Badges', locale: 'en' },
   { name: 'pattern', fixture: 'elements', slide: 'Dots', locale: 'en' },
+  { name: 'shapes', fixture: 'elements', slide: 'Shapes', locale: 'en' },
+  { name: 'flip', fixture: 'elements', slide: 'Flip', locale: 'en' },
   { name: 'mesh', fixture: 'golden', slide: 'Glow', locale: 'en' },
   { name: 'device-tilted', fixture: 'golden', slide: 'Tilted', locale: 'en' },
   { name: 'panorama-span', fixture: 'golden', slide: 'Shore one', locale: 'en' },

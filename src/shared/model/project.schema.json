@@ -704,6 +704,12 @@
         "spanSlides": {
           "type": "boolean"
         },
+        "flipX": {
+          "type": "boolean"
+        },
+        "flipY": {
+          "type": "boolean"
+        },
         "type": {
           "type": "string",
           "const": "text",
@@ -722,18 +728,18 @@
         },
         "size": {
           "type": "number",
-          "minimum": 1,
-          "maximum": 1000
+          "minimum": 12,
+          "maximum": 240
         },
         "lineHeight": {
           "type": "number",
-          "minimum": 0.5,
-          "maximum": 3
+          "minimum": 0.8,
+          "maximum": 1.6
         },
         "letterSpacing": {
           "type": "number",
-          "minimum": -1,
-          "maximum": 1
+          "minimum": -0.05,
+          "maximum": 0.2
         },
         "align": {
           "type": "string",
@@ -908,6 +914,12 @@
         "spanSlides": {
           "type": "boolean"
         },
+        "flipX": {
+          "type": "boolean"
+        },
+        "flipY": {
+          "type": "boolean"
+        },
         "type": {
           "type": "string",
           "const": "device",
@@ -936,13 +948,13 @@
           "properties": {
             "x": {
               "type": "number",
-              "minimum": -90,
-              "maximum": 90
+              "minimum": -35,
+              "maximum": 35
             },
             "y": {
               "type": "number",
-              "minimum": -90,
-              "maximum": 90
+              "minimum": -35,
+              "maximum": 35
             }
           },
           "additionalProperties": false
@@ -978,6 +990,11 @@
         },
         "glare": {
           "type": "boolean"
+        },
+        "glareStrength": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         }
       },
       "additionalProperties": false
@@ -1100,6 +1117,12 @@
           "additionalProperties": false
         },
         "spanSlides": {
+          "type": "boolean"
+        },
+        "flipX": {
+          "type": "boolean"
+        },
+        "flipY": {
           "type": "boolean"
         },
         "type": {
@@ -1257,6 +1280,12 @@
         "spanSlides": {
           "type": "boolean"
         },
+        "flipX": {
+          "type": "boolean"
+        },
+        "flipY": {
+          "type": "boolean"
+        },
         "type": {
           "type": "string",
           "const": "shape",
@@ -1267,7 +1296,12 @@
           "enum": [
             "rect",
             "ellipse",
-            "line"
+            "line",
+            "star",
+            "arrow",
+            "blob",
+            "ring",
+            "burst"
           ],
           "maxLength": 32
         },
@@ -1281,6 +1315,41 @@
           "type": "number",
           "minimum": 0,
           "maximum": 100000
+        },
+        "starPoints": {
+          "type": "integer",
+          "minimum": 3,
+          "maximum": 24
+        },
+        "starInnerRatio": {
+          "type": "number",
+          "minimum": 0.15,
+          "maximum": 0.9
+        },
+        "burstPoints": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 48
+        },
+        "burstDepth": {
+          "type": "number",
+          "minimum": 0.04,
+          "maximum": 0.5
+        },
+        "ringThickness": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 0.95
+        },
+        "arrowHead": {
+          "type": "number",
+          "minimum": 0.15,
+          "maximum": 0.85
+        },
+        "blobSeed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 99999
         }
       },
       "additionalProperties": false
@@ -1400,6 +1469,12 @@
           "additionalProperties": false
         },
         "spanSlides": {
+          "type": "boolean"
+        },
+        "flipX": {
+          "type": "boolean"
+        },
+        "flipY": {
           "type": "boolean"
         },
         "type": {
@@ -1536,6 +1611,12 @@
         "spanSlides": {
           "type": "boolean"
         },
+        "flipX": {
+          "type": "boolean"
+        },
+        "flipY": {
+          "type": "boolean"
+        },
         "type": {
           "type": "string",
           "const": "image",
@@ -1551,6 +1632,14 @@
             "contain"
           ],
           "maxLength": 32
+        },
+        "offset": {
+          "$ref": "#/$defs/pointUnits"
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 10
         }
       },
       "additionalProperties": false
@@ -1669,6 +1758,12 @@
           "additionalProperties": false
         },
         "spanSlides": {
+          "type": "boolean"
+        },
+        "flipX": {
+          "type": "boolean"
+        },
+        "flipY": {
           "type": "boolean"
         },
         "type": {
