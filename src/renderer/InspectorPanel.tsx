@@ -1,10 +1,14 @@
 import { CaretsToAxisDashedHorizontal, CaretsToAxisDashedVertical, MousePointer2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { Layer } from '../shared/model/types';
+import type { Layer, ShapeLayer, TextLayer } from '../shared/model/types';
 import { ranges } from '../shared/ranges';
+import { bundledFonts } from './assets/fonts/fonts';
 import { useEditorState, useEditorStore } from './editor';
+import { ColourControl } from './ColourControl';
 import { EmptyState } from './EmptyState';
+import { nearestWeight } from './font-picker';
+import { FontPicker } from './FontPicker';
 import { NumberField } from './NumberField';
 import { sharedValue, type NumberRange } from './number-field';
 import { normaliseRotation } from './state/tree';
@@ -22,6 +26,18 @@ const flips = [
   { key: 'flipX', label: 'inspector.flipX', step: 'history.flipX', Icon: CaretsToAxisDashedVertical },
   { key: 'flipY', label: 'inspector.flipY', step: 'history.flipY', Icon: CaretsToAxisDashedHorizontal },
 ] as const;
+
+// A shape without a fill draws none, which the colour control shows as fully transparent.
+const noFill = '#00000000';
+
+// Null when the values differ.
+const sharedText = (values: readonly string[]): string | null => {
+  const [first] = values;
+  return first !== undefined && values.every((value) => value.toUpperCase() === first.toUpperCase()) ? first : null;
+};
+
+const isText = (layer: Layer): layer is TextLayer => layer.type === 'text';
+const isShape = (layer: Layer): layer is ShapeLayer => layer.type === 'shape';
 
 const NameField = ({ layers }: { layers: Layer[] }) => {
   const { t } = useTranslation();
@@ -68,6 +84,8 @@ export const InspectorPanel = () => {
   if (layers.length === 0) return <EmptyState icon={MousePointer2} title={t('inspector.emptyTitle')} body={t('inspector.emptyBody')} />;
 
   const locked = layers.every((layer) => layer.locked);
+  // The store leaves locked layers as they are, so the style controls show what the unlocked ones share.
+  const editable = locked ? layers : layers.filter((layer) => !layer.locked);
   const ids = layers.map((layer) => layer.id);
   const shared = (read: (layer: Layer) => number, precision: number) => sharedValue(layers.map(read), precision) ?? 0;
   const run = (commands: Command[], gestureId: string): void => {
@@ -89,6 +107,8 @@ export const InspectorPanel = () => {
     );
   };
   const single = layers.length === 1 ? layers[0] : undefined;
+  const texts = layers.filter(isText);
+  const shapes = layers.filter(isShape);
 
   return (
     <div className="inspector-fields">
@@ -123,7 +143,7 @@ export const InspectorPanel = () => {
         />
         {flips.map(({ key, label, step, Icon }) => {
           // Pressed only when every selected layer is flipped; a press then flips them all, or unflips them all when all were.
-          const on = layers.every((layer) => layer[key] === true);
+          const on = editable.every((layer) => layer[key] === true);
           return (
             <button
               key={key}
@@ -145,14 +165,61 @@ export const InspectorPanel = () => {
       <NumberField
         label={t('inspector.opacity')}
         unit={t('unit.percent')}
-        value={shared((layer) => layer.opacity * 100, 0)}
+        value={sharedValue(editable.map((layer) => layer.opacity * 100), 0) ?? 0}
         range={percent}
         defaultValue={ranges.opacity.default * 100}
         slider
+        disabled={locked}
         onChange={(value, gestureId) => {
           run([{ type: 'setLayerProps', layerIds: ids, patch: { opacity: value / 100 }, label: 'history.opacity' }], gestureId);
         }}
       />
+      {texts.length === layers.length && (
+        <div className="style-row">
+          <FontPicker
+            label={t('inspector.font')}
+            value={sharedText(editable.filter(isText).map((layer) => layer.fontId))}
+            disabled={locked}
+            onChange={(fontId) => {
+              const font = bundledFonts.find((candidate) => candidate.id === fontId);
+              run(
+                texts.map((layer): Command => ({
+                  type: 'setLayerProps',
+                  layerIds: [layer.id],
+                  patch: { type: 'text', fontId, weight: font ? nearestWeight(font, layer.weight) : layer.weight },
+                  label: 'history.font',
+                })),
+                crypto.randomUUID(),
+              );
+            }}
+          />
+          <ColourControl
+            label={t('inspector.textColour')}
+            value={sharedText(editable.filter(isText).map((layer) => layer.colours.base))}
+            allowAlpha
+            disabled={locked}
+            onChange={(base, gestureId) => {
+              run(
+                texts.map((layer): Command => ({ type: 'setLayerProps', layerIds: [layer.id], patch: { type: 'text', colours: { ...layer.colours, base } }, label: 'history.textColour' })),
+                gestureId,
+              );
+            }}
+          />
+        </div>
+      )}
+      {shapes.length === layers.length && (
+        <div className="style-row">
+          <ColourControl
+            label={t('inspector.fill')}
+            value={sharedText(editable.filter(isShape).map((layer) => layer.fill ?? noFill))}
+            allowAlpha
+            disabled={locked}
+            onChange={(fill, gestureId) => {
+              run([{ type: 'setLayerProps', layerIds: ids, patch: { type: 'shape', fill }, label: 'history.fill' }], gestureId);
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 };

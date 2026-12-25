@@ -17,6 +17,12 @@ describe('createEditorStore', () => {
     expect(editor.getState().project.slides[0]?.layers[0]?.x).toBe(105);
   });
 
+  it('adds no undo step for a property edit of a locked layer', () => {
+    const editor = createEditorStore(projectWith([shape('a', { locked: true })]), deps());
+    editor.dispatch({ type: 'setLayerProps', layerIds: ['a'], patch: { opacity: 0.4 } });
+    expect(editor.canUndo()).toBe(false);
+  });
+
   it('does not call listeners for a command that changes nothing', () => {
     const editor = store();
     const listener = vi.fn();

@@ -36,8 +36,11 @@ export const sharedValue = (values: readonly number[], precision: number): numbe
   return values.every((value) => round(value, precision) === round(first, precision)) ? round(first, precision) : 'mixed';
 };
 
-/** One step up or down for a wheel turn, from the vertical delta or, when Shift made the turn sideways, the horizontal one. */
-export const wheelStep = (deltaX: number, deltaY: number): number => {
-  const delta = deltaY === 0 ? deltaX : deltaY;
+/**
+ * One step up or down for a wheel turn, from the vertical delta or, when Shift made the turn sideways, the horizontal one. A sideways
+ * swipe and a pinch (which arrives with Control) step nothing.
+ */
+export const wheelStep = ({ deltaX, deltaY, shiftKey, ctrlKey }: { deltaX: number; deltaY: number; shiftKey: boolean; ctrlKey: boolean }): number => {
+  const delta = ctrlKey ? 0 : deltaY !== 0 ? deltaY : shiftKey ? deltaX : 0;
   return delta === 0 ? 0 : delta < 0 ? 1 : -1;
 };

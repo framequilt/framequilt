@@ -14,6 +14,7 @@ import { HistoryControls } from './HistoryControls';
 import { InspectorPanel } from './InspectorPanel';
 import { useHistoryNames } from './history-names';
 import { ProjectTitle } from './ProjectTitle';
+import { pushRecent, recentColourLimit, recentFontLimit, RecentsContext, type Recents } from './recents';
 import { SectionPanel } from './SectionPanel';
 import { SettingsDialog } from './SettingsDialog';
 import { ShortcutsDialog } from './ShortcutsDialog';
@@ -248,6 +249,19 @@ export const App = () => {
     });
   };
 
+  const recentColours = settings?.recentColours ?? [];
+  const recentFonts = settings?.recentFonts ?? [];
+  const recents: Recents = {
+    colours: recentColours,
+    fonts: recentFonts,
+    addColour: (colour) => {
+      changeSettings({ recentColours: pushRecent(recentColours, colour, recentColourLimit) });
+    },
+    addFont: (fontId) => {
+      changeSettings({ recentFonts: pushRecent(recentFonts, fontId, recentFontLimit) });
+    },
+  };
+
   const InspectorToggleIcon = inspectorOpen ? PanelRightClose : PanelRightOpen;
 
   return (
@@ -314,7 +328,9 @@ export const App = () => {
         <h2 id="inspector-title" className="section-label">
           {t('inspector.title')}
         </h2>
-        <InspectorPanel />
+        <RecentsContext value={recents}>
+          <InspectorPanel />
+        </RecentsContext>
       </aside>
       <ShortcutsDialog
         open={shortcutsOpen}

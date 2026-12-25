@@ -6,7 +6,7 @@ import type { Harness, RenderRequest } from './page/main';
 
 export type GoldenCase = { name: string; fixture: string; slide: string; locale: string };
 
-// One slide each; together they cover every background type, devices, spanning, right-to-left and styled text, auto-fit, every badge and shape kind, and flips.
+// One slide each; together they cover every background type, devices, spanning, right-to-left and styled text, auto-fit, every badge and shape kind, flips and every bundled font.
 export const goldenCases: GoldenCase[] = [
   { name: 'headline-rtl', fixture: 'text', slide: 'Headline', locale: 'ar' },
   { name: 'device-flat', fixture: 'devices', slide: 'Flat', locale: 'en' },
@@ -18,6 +18,7 @@ export const goldenCases: GoldenCase[] = [
   { name: 'device-tilted', fixture: 'golden', slide: 'Tilted', locale: 'en' },
   { name: 'panorama-span', fixture: 'golden', slide: 'Shore one', locale: 'en' },
   { name: 'image-grain', fixture: 'golden', slide: 'Photo', locale: 'en' },
+  { name: 'font-specimen', fixture: 'fonts', slide: 'Specimen', locale: 'en' },
 ];
 
 export const goldenSizeIds = ['iphone-6.9', 'android-phone', 'ipad-13'];

@@ -228,3 +228,130 @@ test('flips the selection horizontally and vertically, one undo step per press',
   await horizontal.click();
   expect((await layers(page))[0]?.flipX).toBe(false);
 });
+
+test('changes a focused field under the pointer with the wheel, one undo step per wheel run', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  await field(page, 'Rotation').focus();
+  await field(page, 'Rotation').hover();
+  await page.mouse.wheel(0, -100);
+  await page.mouse.wheel(0, -100);
+  await expect(field(page, 'Rotation')).toHaveValue('2');
+  await undo(page).click();
+  expect((await layers(page))[0]?.rotation).toBe(0);
+});
+
+test('leaves a sideways wheel and a pinch on a focused field to the page, changing nothing', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  await field(page, 'Rotation').focus();
+  for (const init of [{ deltaX: -100 }, { deltaX: 100 }, { deltaY: -100, ctrlKey: true }]) {
+    const cancelled = await field(page, 'Rotation').evaluate((node, options) => {
+      const event = new WheelEvent('wheel', { ...options, bubbles: true, cancelable: true });
+      node.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, init);
+    expect(cancelled).toBe(false);
+  }
+  await expect(field(page, 'Rotation')).toHaveValue('0');
+  expect((await layers(page))[0]?.rotation).toBe(0);
+});
+
+test('changes nothing when the wheel turns elsewhere while a field has focus', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  await field(page, 'Rotation').focus();
+  await inspector(page).getByRole('textbox', { name: 'Name' }).hover();
+  await page.mouse.wheel(0, -100);
+  await expect(field(page, 'Rotation')).toBeFocused();
+  expect((await layers(page))[0]?.rotation).toBe(0);
+});
+
+test('steps the slider part with the wheel only while it has focus', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  const slider = inspector(page).getByRole('slider', { name: 'Opacity slider' });
+  await slider.hover();
+  await page.mouse.wheel(0, 100);
+  expect((await layers(page))[0]?.opacity).toBe(1);
+  await slider.focus();
+  await page.mouse.wheel(0, 100);
+  await page.mouse.wheel(0, 100);
+  await expect(field(page, 'Opacity')).toHaveValue('98');
+  await undo(page).click();
+  expect((await layers(page))[0]?.opacity).toBe(1);
+});
+
+// At the smallest window the inspector is a short sheet whose fields scroll.
+const scrollingInspector = async (): Promise<Page> => {
+  launched = await launch();
+  const { app, page } = launched;
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setSize(1100, 700);
+  });
+  await page.getByRole('tab', { name: 'Text' }).click();
+  await page.getByRole('button', { name: 'Add text' }).click();
+  await expect.poll(() => inspector(page).evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(20);
+  return page;
+};
+const geometry = async (page: Page) => (await layers(page)).map(({ x, y, w, h, rotation, opacity }) => ({ x, y, w, h, rotation, opacity }));
+const wheelTicks = async (page: Page, ticks: number, gapMs: number) => {
+  for (let tick = 0; tick < ticks; tick += 1) {
+    await page.mouse.wheel(0, 40);
+    await page.waitForTimeout(gapMs);
+  }
+};
+
+test('scrolls the panel and changes nothing when the wheel turns over a field without focus', async () => {
+  const page = await scrollingInspector();
+  const before = await geometry(page);
+  const box = await field(page, 'Opacity').boundingBox();
+  if (!box) throw new Error('no field');
+  await page.mouse.move(box.x + 40, box.y + box.height / 2);
+  await wheelTicks(page, 6, 16);
+  await expect.poll(() => inspector(page).evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+  expect(await geometry(page)).toEqual(before);
+});
+
+for (const gapMs of [16, 120, 300, 700]) {
+  test(`changes no field while a scroll that started on another field passes over fields, ${String(gapMs)} ms between ticks`, async () => {
+    const page = await scrollingInspector();
+    const before = await geometry(page);
+    const name = await inspector(page).getByRole('textbox', { name: 'Name' }).boundingBox();
+    if (!name) throw new Error('no name field');
+    await page.mouse.move(name.x + 40, name.y + name.height - 3);
+    await wheelTicks(page, 5, gapMs);
+    await expect.poll(() => inspector(page).evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    expect(await geometry(page)).toEqual(before);
+  });
+}
+
+test('steps the opacity slider by ten with Shift, jumps to the ends with Home and End, resets on double-click and announces the unit', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  const slider = inspector(page).getByRole('slider', { name: 'Opacity slider' });
+  await slider.focus();
+  await page.keyboard.press('Shift+ArrowLeft');
+  await expect(field(page, 'Opacity')).toHaveValue('90');
+  await expect(slider).toHaveAttribute('aria-valuetext', '90 %');
+  await page.keyboard.press('ArrowLeft');
+  await expect(field(page, 'Opacity')).toHaveValue('89');
+  // The key run is one undo step.
+  await undo(page).click();
+  expect((await layers(page))[0]?.opacity).toBe(1);
+  await slider.focus();
+  await page.keyboard.press('Home');
+  await expect(field(page, 'Opacity')).toHaveValue('0');
+  await page.keyboard.press('End');
+  await expect(field(page, 'Opacity')).toHaveValue('100');
+  await slider.focus();
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(field(page, 'Opacity')).toHaveValue('90');
+  await slider.dblclick();
+  await expect(field(page, 'Opacity')).toHaveValue('100');
+});

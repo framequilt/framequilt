@@ -21,6 +21,7 @@ const projects = {
   devices: await loadFixture('devices'),
   elements: await loadFixture('elements'),
   strip: await loadFixture('strip'),
+  fonts: await loadFixture('fonts'),
 };
 
 const overflowLayerId = projects.text.slides[1]?.layers.find((layer) => layer.name === 'Too long')?.id;

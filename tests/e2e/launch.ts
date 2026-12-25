@@ -29,6 +29,8 @@ export const launch = async (extraArgs: string[] = [], userData?: string, option
     ...(options.env === undefined ? {} : { env: { ...(process.env as Record<string, string>), ...options.env } }),
   });
   const page = await app.firstWindow();
+  // A test starts once the first view is drawn, so what it measures never includes the app's own first render.
+  await page.locator('#root > *').first().waitFor();
   return { app, page, userData: dir };
 };
 

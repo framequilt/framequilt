@@ -1,8 +1,7 @@
 import { securityViolations } from './violations';
-import { interFaces, interFontId, interWeights } from '../../../src/renderer/assets/fonts/inter';
-import { notoSansArabicFaces, notoSansArabicFontId, notoSansArabicWeights } from '../../../src/renderer/assets/fonts/noto-sans-arabic';
 import { createAssetStore } from '../../../src/renderer/asset-store';
 import { createPreview } from '../../../src/renderer/canvas/preview';
+import { provideFont } from '../../../src/renderer/canvas/providers';
 import { decodeImage } from '../../../src/renderer/decode-image';
 import { encodePng } from '../../../src/renderer/engine/png';
 import { renderSlide, type Context2D, type Providers, type RenderWarning } from '../../../src/renderer/engine/render';
@@ -100,29 +99,6 @@ const drawFixtureImage = (): ImageBitmap => {
   ctx.ellipse(520, 440, 300, 140, 0, 0, Math.PI * 2);
   ctx.fill();
   return ctx.canvas.transferToImageBitmap();
-};
-
-type BundledFont = { weights: string; faces: { url: string; unicodeRange: string }[] };
-
-const bundledFonts = new Map<string, BundledFont>([
-  [interFontId, { weights: interWeights, faces: interFaces }],
-  [notoSansArabicFontId, { weights: notoSansArabicWeights, faces: notoSansArabicFaces }],
-]);
-const fontsReady = new Map<string, Promise<boolean>>();
-
-const loadFont = async (fontId: string, font: BundledFont): Promise<boolean> => {
-  const faces = font.faces.map((face) => new FontFace(fontId, `url(${face.url})`, { weight: font.weights, unicodeRange: face.unicodeRange }));
-  await Promise.all(faces.map((face) => face.load()));
-  for (const face of faces) document.fonts.add(face);
-  return true;
-};
-
-const provideFont = (fontId: string): Promise<boolean> => {
-  const font = bundledFonts.get(fontId);
-  if (!font) return Promise.resolve(false);
-  const ready = fontsReady.get(fontId) ?? loadFont(fontId, font);
-  fontsReady.set(fontId, ready);
-  return ready;
 };
 
 const providers: Providers = {

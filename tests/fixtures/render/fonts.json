@@ -1,0 +1,843 @@
+{
+  "id": "5eed0000-0000-4000-8000-00000000001d",
+  "name": "Type specimen",
+  "schemaVersion": 1,
+  "createdAt": "2026-12-01T09:00:00.000Z",
+  "updatedAt": "2026-12-01T09:00:00.000Z",
+  "locales": [
+    {
+      "code": "en",
+      "label": "English",
+      "dir": "ltr",
+      "isDefault": true
+    }
+  ],
+  "sizeGroups": [
+    {
+      "id": "5eed0000-0000-4000-8000-000000000000",
+      "label": "Phone portrait",
+      "designSpace": {
+        "width": 1320,
+        "height": 2868
+      },
+      "targetSizeIds": [
+        "iphone-6.9",
+        "android-phone"
+      ]
+    }
+  ],
+  "slides": [
+    {
+      "id": "5eed0000-0000-4000-8000-00000000001e",
+      "groupId": "5eed0000-0000-4000-8000-000000000000",
+      "name": "Specimen",
+      "background": {
+        "type": "solid",
+        "colour": "#FFFFFF"
+      },
+      "layers": [
+        {
+          "id": "5eed0000-0000-4000-8000-000000000001",
+          "name": "Bebas Neue",
+          "x": 80,
+          "y": 90,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Bebas Neue · Ærø Łódź 42"
+          },
+          "fontId": "bebas-neue",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000002",
+          "name": "Bodoni Moda",
+          "x": 80,
+          "y": 198,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Bodoni Moda · Ærø Łódź 42"
+          },
+          "fontId": "bodoni-moda",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000003",
+          "name": "Bricolage Grotesque",
+          "x": 80,
+          "y": 306,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Bricolage Grotesque · Ærø Łódź 42"
+          },
+          "fontId": "bricolage-grotesque",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000004",
+          "name": "Caveat",
+          "x": 80,
+          "y": 414,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Caveat · Ærø Łódź 42"
+          },
+          "fontId": "caveat",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000005",
+          "name": "Crimson Pro",
+          "x": 80,
+          "y": 522,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Crimson Pro · Ærø Łódź 42"
+          },
+          "fontId": "crimson-pro",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000006",
+          "name": "DM Sans",
+          "x": 80,
+          "y": 630,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "DM Sans · Ærø Łódź 42"
+          },
+          "fontId": "dm-sans",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000007",
+          "name": "Figtree",
+          "x": 80,
+          "y": 738,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Figtree · Ærø Łódź 42"
+          },
+          "fontId": "figtree",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000008",
+          "name": "Fraunces",
+          "x": 80,
+          "y": 846,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Fraunces · Ærø Łódź 42"
+          },
+          "fontId": "fraunces",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000009",
+          "name": "Inter",
+          "x": 80,
+          "y": 954,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Inter · Ærø Łódź 42"
+          },
+          "fontId": "inter",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-00000000000a",
+          "name": "JetBrains Mono",
+          "x": 80,
+          "y": 1062,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "JetBrains Mono · Ærø Łódź 42"
+          },
+          "fontId": "jetbrains-mono",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-00000000000b",
+          "name": "Literata",
+          "x": 80,
+          "y": 1170,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Literata · Ærø Łódź 42"
+          },
+          "fontId": "literata",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-00000000000c",
+          "name": "Manrope",
+          "x": 80,
+          "y": 1278,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Manrope · Ærø Łódź 42"
+          },
+          "fontId": "manrope",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-00000000000d",
+          "name": "Montserrat",
+          "x": 80,
+          "y": 1386,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Montserrat · Ærø Łódź 42"
+          },
+          "fontId": "montserrat",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-00000000000e",
+          "name": "Newsreader",
+          "x": 80,
+          "y": 1494,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Newsreader · Ærø Łódź 42"
+          },
+          "fontId": "newsreader",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-00000000000f",
+          "name": "Noto Sans Arabic",
+          "x": 80,
+          "y": 1602,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "نوتو سانس عربي 42"
+          },
+          "fontId": "noto-sans-arabic",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000010",
+          "name": "Nunito",
+          "x": 80,
+          "y": 1710,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Nunito · Ærø Łódź 42"
+          },
+          "fontId": "nunito",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000011",
+          "name": "Outfit",
+          "x": 80,
+          "y": 1818,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Outfit · Ærø Łódź 42"
+          },
+          "fontId": "outfit",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000012",
+          "name": "Playpen Sans",
+          "x": 80,
+          "y": 1926,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Playpen Sans · Ærø Łódź 42"
+          },
+          "fontId": "playpen-sans",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000013",
+          "name": "Plus Jakarta Sans",
+          "x": 80,
+          "y": 2034,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Plus Jakarta Sans · Ærø Łódź 42"
+          },
+          "fontId": "plus-jakarta-sans",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000014",
+          "name": "Sora",
+          "x": 80,
+          "y": 2142,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Sora · Ærø Łódź 42"
+          },
+          "fontId": "sora",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000015",
+          "name": "Space Grotesk",
+          "x": 80,
+          "y": 2250,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Space Grotesk · Ærø Łódź 42"
+          },
+          "fontId": "space-grotesk",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000016",
+          "name": "Space Mono",
+          "x": 80,
+          "y": 2358,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Space Mono · Ærø Łódź 42"
+          },
+          "fontId": "space-mono",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000017",
+          "name": "Syne",
+          "x": 80,
+          "y": 2466,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Syne · Ærø Łódź 42"
+          },
+          "fontId": "syne",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000018",
+          "name": "Unbounded",
+          "x": 80,
+          "y": 2574,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Unbounded · Ærø Łódź 42"
+          },
+          "fontId": "unbounded",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-000000000019",
+          "name": "Work Sans",
+          "x": 80,
+          "y": 2682,
+          "w": 1160,
+          "h": 84,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Work Sans · Ærø Łódź 42"
+          },
+          "fontId": "work-sans",
+          "weight": 400,
+          "size": 60,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "start",
+          "colours": {
+            "base": "#16181D",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        }
+      ]
+    },
+    {
+      "id": "5eed0000-0000-4000-8000-00000000001f",
+      "groupId": "5eed0000-0000-4000-8000-000000000000",
+      "name": "Three faces",
+      "background": {
+        "type": "solid",
+        "colour": "#1F2229"
+      },
+      "layers": [
+        {
+          "id": "5eed0000-0000-4000-8000-00000000001a",
+          "name": "Headline",
+          "x": 120,
+          "y": 320,
+          "w": 1080,
+          "h": 420,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Plan a calmer week"
+          },
+          "fontId": "fraunces",
+          "weight": 700,
+          "size": 150,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "center",
+          "colours": {
+            "base": "#FFFFFF",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-00000000001b",
+          "name": "Note",
+          "x": 120,
+          "y": 800,
+          "w": 1080,
+          "h": 180,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "Little steps add up"
+          },
+          "fontId": "caveat",
+          "weight": 500,
+          "size": 110,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "center",
+          "colours": {
+            "base": "#F8E8B5",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        },
+        {
+          "id": "5eed0000-0000-4000-8000-00000000001c",
+          "name": "Code",
+          "x": 120,
+          "y": 1060,
+          "w": 1080,
+          "h": 110,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "text",
+          "content": {
+            "en": "streak = 42 days"
+          },
+          "fontId": "jetbrains-mono",
+          "weight": 400,
+          "size": 64,
+          "lineHeight": 1.15,
+          "letterSpacing": 0,
+          "align": "center",
+          "colours": {
+            "base": "#B5F8F5",
+            "highlight": "#2F6EDA",
+            "accent": "#DA2F3A"
+          },
+          "autoFit": false
+        }
+      ]
+    }
+  ],
+  "panoramas": [],
+  "assets": [],
+  "settings": {
+    "format": "png",
+    "namingTemplate": "{locale}/{store}/{size}/{index}-{slide}"
+  }
+}

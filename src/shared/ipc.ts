@@ -5,7 +5,8 @@ export type Appearance = 'system' | 'dark' | 'light';
 
 export type WindowState = { x: number; y: number; width: number; height: number; maximized: boolean };
 
-export type Settings = { appearance: Appearance; language: string; window?: WindowState };
+/** Recent lists are newest first: up to 12 colours as hex and 6 bundled font ids. */
+export type Settings = { appearance: Appearance; language: string; window?: WindowState; recentColours?: string[]; recentFonts?: string[] };
 
 export type SettingsPatch = Partial<Settings>;
 
@@ -48,6 +49,8 @@ export const settingsSchema = {
         maximized: { type: 'boolean' },
       },
     },
+    recentColours: { type: 'array', maxItems: 12, items: { type: 'string', pattern: '^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$' } },
+    recentFonts: { type: 'array', maxItems: 6, items: { type: 'string', maxLength: 64, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } },
   },
 } as const satisfies SchemaObject;
 

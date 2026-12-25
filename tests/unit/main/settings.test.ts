@@ -97,12 +97,23 @@ describe('settings store', () => {
       ['an invalid value', { appearance: 'purple' }],
       ['an unknown key', { theme: 'dark' }],
       ['a malformed window', { window: { x: 0, y: 0, width: 'wide', height: 700, maximized: false } }],
+      ['more than 12 recent colours', { recentColours: Array.from({ length: 13 }, (_, i) => `#0000${i.toString(16).padStart(2, '0')}`) }],
+      ['a recent colour that is not hex', { recentColours: ['red'] }],
+      ['more than 6 recent fonts', { recentFonts: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] }],
+      ['a recent font id with a path in it', { recentFonts: ['../inter'] }],
     ])('rejects %s and keeps the stored settings', async (_name, payload) => {
       const store = await createSettingsStore(file);
       const set = createHandler('settings:set', (patch) => store.set(patch));
       const result = await set(payload);
       expect(result).toMatchObject({ ok: false, error: { code: 'invalid-payload' } });
       expect(store.get()).toEqual(defaultSettings);
+    });
+
+    it('stores recent colours and fonts', async () => {
+      const store = await createSettingsStore(file);
+      const set = createHandler('settings:set', (patch) => store.set(patch));
+      const recents = { recentColours: ['#3D5AFE', '#16181D80'], recentFonts: ['fraunces', 'inter'] };
+      expect(await set(recents)).toEqual({ ok: true, value: { ...defaultSettings, ...recents } });
     });
   });
 });

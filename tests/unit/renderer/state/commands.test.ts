@@ -206,6 +206,48 @@ describe('layer commands', () => {
     expect(layer(after, 'a').locked).toBe(false);
   });
 
+  const picture = 'b'.repeat(64);
+  const common = { name: 'Layer', x: 100, y: 100, w: 200, h: 100, rotation: 0, opacity: 1, locked: false, hidden: false };
+  const colours = { base: '#000000', highlight: '#FF0000', accent: '#00FF00' };
+  it.each<[Layer['type'], Layer, LayerPatch]>([
+    ['text', { ...common, id: 'a', type: 'text', content: { en: 'Hi' }, fontId: 'inter', weight: 700, size: 80, lineHeight: 1.1, letterSpacing: 0, align: 'center', colours, autoFit: false }, { type: 'text', size: 60, colours: { ...colours, base: '#3D5AFE' } }],
+    ['device', { ...deviceLayer('a', picture), name: 'Layer' }, { type: 'device', finishId: 'silver', glare: true }],
+    ['badge', { ...common, id: 'a', type: 'badge', badgeType: 'rating', value: { en: '4.9' }, label: { en: 'Rating' }, colours: { background: '#000000', foreground: '#FFFFFF' }, variant: 'pill' }, { type: 'badge', colours: { background: '#3D5AFE', foreground: '#FFFFFF' } }],
+    ['shape', shape('a'), { type: 'shape', fill: '#00FF00', cornerRadius: 8 }],
+    ['element', { ...common, id: 'a', type: 'element', packId: 'core', elementId: 'star' }, { type: 'element', tint: '#3D5AFE' }],
+    ['image', imageLayer('a', picture), { type: 'image', fit: 'contain', scale: 1.5 }],
+    ['group', group('a', ['child']), { opacity: 0.4 }],
+  ])('leaves a locked %s layer unchanged by an edit of its own and shared properties that changes it when unlocked', (_type, target, own) => {
+    const start = (locked: boolean): EditorState => {
+      const state = stateWith([{ ...target, locked }, shape('child')]);
+      return { ...state, project: { ...state.project, assets: [{ sha256: picture, ext: 'png', kind: 'image' }] } };
+    };
+    const patch: LayerPatch = { ...own, opacity: 0.4, flipX: true, blendMode: 'multiply', shadow: { colour: '#000000', blur: 4, offsetX: 0, offsetY: 2 } };
+    const command: Command = { type: 'setLayerProps', layerIds: ['a'], patch };
+    expect(layer(run(start(false), command), 'a')).toMatchObject(patch);
+    unchanged(start(true), command);
+  });
+
+  it('changes only the unlocked layers of a selection that mixes locked and unlocked ones', () => {
+    const after = run(stateWith([shape('a', { locked: true }), shape('b')]), { type: 'setLayerProps', layerIds: ['a', 'b'], patch: { opacity: 0.4, flipX: true } });
+    expect(layer(after, 'a')).toMatchObject({ opacity: 1, locked: true });
+    expect(layer(after, 'a').flipX).toBeUndefined();
+    expect(layer(after, 'b')).toMatchObject({ opacity: 0.4, flipX: true });
+  });
+
+  it.each<[string, LayerPatch, Partial<Layer>]>([
+    ['name', { name: 'Hero' }, { name: 'Hero' }],
+    ['hidden', { hidden: true }, { hidden: true }],
+    ['locked', { locked: false }, { locked: false }],
+  ])('still sets the %s of a locked layer', (_field, patch, expected) => {
+    const after = run(stateWith([shape('a', { locked: true })]), { type: 'setLayerProps', layerIds: ['a'], patch });
+    expect(layer(after, 'a')).toMatchObject(expected);
+  });
+
+  it('leaves a locked layer unchanged by a patch that mixes a field allowed on it with one that is not', () => {
+    unchanged(stateWith([shape('a', { locked: true })]), { type: 'setLayerProps', layerIds: ['a'], patch: { name: 'Hero', opacity: 0.4 } });
+  });
+
   it('clears optional fields listed in unset', () => {
     const start = stateWith([shape('a', { shadow: { colour: '#000000', blur: 4, offsetX: 0, offsetY: 2 }, blendMode: 'multiply', cornerRadius: 8 })]);
     const after = run(start, { type: 'setLayerProps', layerIds: ['a'], patch: { type: 'shape' }, unset: ['shadow', 'cornerRadius'] });

@@ -256,8 +256,14 @@ const patchApplies = (layer: Layer, patch: LayerPatch, unset: readonly UnsetKey[
   ('type' in patch ? patch.type === layer.type : true) &&
   (Object.entries(patch).some(([key, value]) => !Object.is((layer as Record<string, unknown>)[key], value)) || unsetFor(layer, unset).length > 0);
 
+// A locked layer keeps its look and place; only its name, visibility and the lock itself still change.
+const allowedWhenLocked = new Set(['name', 'hidden', 'locked']);
+const changesLocked = (patch: LayerPatch, unset: readonly UnsetKey[]): boolean =>
+  unset.length === 0 && Object.keys(patch).every((key) => allowedWhenLocked.has(key));
+
 const setLayerProps = (layers: Layer[], ids: readonly Id[], patch: LayerPatch, unset: readonly UnsetKey[]): Layer[] | null => {
-  const targets = new Set(ids.filter((id) => {
+  const reachable = changesLocked(patch, unset) ? ids : unlocked(layers, ids);
+  const targets = new Set(reachable.filter((id) => {
     const layer = layerIn(layers, id);
     return layer !== undefined && patchApplies(layer, patch, unset);
   }));

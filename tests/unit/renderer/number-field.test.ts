@@ -82,15 +82,19 @@ describe('number field logic', () => {
 });
 
 describe('wheelStep', () => {
-  // macOS turns Shift plus the wheel into a sideways scroll, so the step reads whichever delta moved.
+  // macOS turns Shift plus the wheel into a sideways scroll, so with Shift the horizontal delta counts; a sideways swipe or a pinch does not.
   it.each([
-    [0, -100, 1],
-    [0, 100, -1],
-    [-100, 0, 1],
-    [100, 0, -1],
-    [30, -100, 1],
-    [0, 0, 0],
-  ])('reads deltaX %s and deltaY %s as %s steps', (dx, dy, expected) => {
-    expect(wheelStep(dx, dy)).toBe(expected);
+    [0, -100, false, false, 1],
+    [0, 100, false, false, -1],
+    [-100, 0, true, false, 1],
+    [100, 0, true, false, -1],
+    [30, -100, false, false, 1],
+    [0, 0, false, false, 0],
+    [-100, 0, false, false, 0],
+    [100, 0, false, false, 0],
+    [0, -100, false, true, 0],
+    [0, 100, true, true, 0],
+  ])('reads deltaX %s, deltaY %s, Shift %s and Control %s as %s steps', (deltaX, deltaY, shiftKey, ctrlKey, expected) => {
+    expect(wheelStep({ deltaX, deltaY, shiftKey, ctrlKey })).toBe(expected);
   });
 });

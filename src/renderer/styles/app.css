@@ -723,6 +723,15 @@ select {
     grid-row: 3;
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+
+  .inspector .style-row {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .inspector .style-row .font-picker {
+    grid-column: span 2;
+  }
 }
 
 .settings-dialog {
@@ -1395,7 +1404,7 @@ select {
     color var(--motion-fast) var(--ease-out);
 }
 
-.flip-toggle:hover {
+.flip-toggle:hover:not(:disabled) {
   border-color: var(--control-border);
   color: var(--text);
 }
@@ -1404,11 +1413,6 @@ select {
   border-color: var(--accent);
   background: var(--surface-raised);
   color: var(--accent);
-}
-
-.flip-toggle:disabled {
-  color: color-mix(in srgb, var(--text-muted) 45%, transparent);
-  cursor: default;
 }
 
 .field-grid {
@@ -1448,6 +1452,7 @@ select {
   align-self: stretch;
   display: flex;
   align-items: center;
+  min-width: 24px;
   padding-inline: var(--space-1) 6px;
   color: var(--text-muted);
   cursor: ew-resize;
@@ -1478,8 +1483,13 @@ select {
   color: var(--text-muted);
 }
 
-.number-field[data-disabled='true'] {
+/* Every disabled inspector control fades the same way, border and fill included, so it reads as disabled in both themes. */
+.number-field[data-disabled='true'],
+.flip-toggle:disabled,
+.colour-trigger:disabled,
+.font-trigger:disabled {
   opacity: 0.5;
+  cursor: default;
 }
 
 .number-field[data-disabled='true'] .number-label {
@@ -1488,8 +1498,354 @@ select {
 
 .number-slider {
   width: 100%;
+  height: 24px;
   margin: 0;
   accent-color: var(--accent);
+}
+
+/* A slider with a track picture keeps a 24 px tall target; the picture shows only in the middle 12 px. The important clip overrides the inline background shorthand. */
+.number-slider[data-track] {
+  appearance: none;
+  height: 24px;
+  padding-block: 6px;
+  border-radius: 6px / 12px;
+  background-clip: content-box !important;
+  cursor: pointer;
+}
+
+.number-slider[data-track]::-webkit-slider-runnable-track {
+  height: 12px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+/* A ring with a clear middle, so the track colour under it stays visible; the white and dark rims read on any track. */
+.number-slider[data-track]::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -3px;
+  border: 3px solid #ffffff;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.55),
+    inset 0 0 0 1px rgb(0 0 0 / 0.35);
+}
+
+.number-slider[data-track]:focus-visible {
+  outline-offset: 0;
+}
+
+.style-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+
+/* The button shows the family name in its own face and never cuts it short, so it takes the whole row. */
+.style-row .font-picker {
+  grid-column: 1 / -1;
+}
+
+.colour-control,
+.font-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  min-width: 0;
+}
+
+.colour-trigger,
+.font-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  height: 30px;
+  padding-inline: 6px var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: var(--text-sm);
+  text-align: start;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-out);
+}
+
+.font-trigger {
+  padding-inline: var(--space-1);
+}
+
+.colour-trigger:hover:not(:disabled),
+.font-trigger:hover:not(:disabled) {
+  border-color: var(--control-border);
+}
+
+.colour-trigger[aria-expanded='true'],
+.font-trigger[aria-expanded='true'] {
+  border-color: var(--focus-ring);
+}
+
+.colour-chip {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  /* Strong enough to outline a colour equal to the surface it sits on, in both themes. */
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 45%, transparent);
+}
+
+/* Mixed shows two halves, so it never reads as one real colour. */
+.colour-chip[data-mixed='true'] {
+  background: linear-gradient(135deg, var(--text-muted) 0 50%, var(--surface-raised) 50% 100%);
+}
+
+.colour-value,
+.font-trigger-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.colour-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-trigger-name {
+  font-size: var(--text-md);
+}
+
+.popover {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 264px;
+  padding: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.28);
+  animation: popover-in var(--motion-fast) var(--ease-out);
+}
+
+/* The panel takes focus only from a press on its empty space; its controls show their own rings. */
+.popover:focus {
+  outline: none;
+}
+
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+
+.swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(24px, 1fr));
+  gap: 4px;
+}
+
+.swatch {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 45%, transparent);
+  cursor: pointer;
+  transition: box-shadow var(--motion-fast) var(--ease-out);
+}
+
+.swatch[data-tone='dark'] {
+  color: #000000;
+}
+
+.swatch[data-tone='light'] {
+  color: #ffffff;
+}
+
+.swatch:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 45%, transparent), 0 0 0 2px var(--control-border);
+}
+
+/* The chosen swatch has a ring and a check mark, not only a colour. */
+.swatch[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 45%, transparent), 0 0 0 2px var(--surface), 0 0 0 4px var(--text);
+}
+
+.swatch-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hex-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.hex-input {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.hex-input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.eyedropper {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+/* The line keeps its space while empty, so a message never moves the controls under a pointer that is pressing one. */
+.hex-error {
+  min-height: 16px;
+  margin-block: -8px -4px;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  color: var(--danger);
+}
+
+.colour-mode {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.colour-mode .segment span {
+  padding-block: 3px;
+}
+
+.colour-channels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.colour-channels .number-field {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.font-popover {
+  overflow: hidden;
+}
+
+.font-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.font-chip {
+  min-height: 26px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.font-chip:hover {
+  border-color: var(--control-border);
+  color: var(--text);
+}
+
+.font-chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.font-list {
+  /* A fixed height, so filtering never resizes the popover; it gives way when the window is short. */
+  flex: 0 1 300px;
+  min-height: 96px;
+  margin-inline: -6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.font-group-label {
+  padding: 8px 10px 4px;
+  font-size: var(--text-label);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.font-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 18px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.font-option:hover {
+  background: var(--surface-raised);
+}
+
+/* The row the arrow keys reached; focus stays in the search field, so this ring stands in for it. */
+.font-option[data-active='true'] {
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+.font-option-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.font-sample {
+  flex: 0 0 auto;
+  margin-inline-end: auto;
+  color: var(--text-muted);
+}
+
+.font-option-check {
+  flex: 0 0 auto;
+  color: var(--text);
+}
+
+.font-empty .action-button {
+  color: var(--text);
+}
+
+.font-empty {
+  display: flex;
+  flex: 0 1 300px;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 96px;
+  padding-block-start: var(--space-1);
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
 }
 
 .shortcuts-dialog {

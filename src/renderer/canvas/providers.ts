@@ -1,28 +1,23 @@
-import { interFaces, interFontId, interWeights } from '../assets/fonts/inter';
-import { notoSansArabicFaces, notoSansArabicFontId, notoSansArabicWeights } from '../assets/fonts/noto-sans-arabic';
+import { bundledFonts, type BundledFont } from '../assets/fonts/fonts';
 import type { AssetStore } from '../asset-store';
 import type { Providers } from '../engine/render';
 
-type BundledFont = { weights: string; faces: { url: string; unicodeRange: string }[] };
-
-const bundledFonts = new Map<string, BundledFont>([
-  [interFontId, { weights: interWeights, faces: interFaces }],
-  [notoSansArabicFontId, { weights: notoSansArabicWeights, faces: notoSansArabicFaces }],
-]);
+const fontsById = new Map(bundledFonts.map((font) => [font.id, font]));
 const fontsReady = new Map<string, Promise<boolean>>();
 
 // The faces load from the app's own files, which the content security policy allows as 'self'.
-const loadFont = async (fontId: string, font: BundledFont): Promise<boolean> => {
-  const faces = font.faces.map((face) => new FontFace(fontId, `url(${face.url})`, { weight: font.weights, unicodeRange: face.unicodeRange }));
+const loadFont = async (font: BundledFont): Promise<boolean> => {
+  const faces = font.files.map((file) => new FontFace(font.id, `url(${file.url})`, { weight: file.weight, unicodeRange: file.unicodeRange }));
   await Promise.all(faces.map((face) => face.load()));
   for (const face of faces) document.fonts.add(face);
   return true;
 };
 
-const provideFont = (fontId: string): Promise<boolean> => {
-  const font = bundledFonts.get(fontId);
+/** Registers a bundled family under its id, once; resolves false for an id the table does not have. */
+export const provideFont = (fontId: string): Promise<boolean> => {
+  const font = fontsById.get(fontId);
   if (!font) return Promise.resolve(false);
-  const ready = fontsReady.get(fontId) ?? loadFont(fontId, font);
+  const ready = fontsReady.get(fontId) ?? loadFont(font);
   fontsReady.set(fontId, ready);
   return ready;
 };

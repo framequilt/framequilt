@@ -15,6 +15,8 @@ type Props = {
   /** Double-click on the label or slider returns to this. */
   defaultValue: number;
   slider?: boolean;
+  /** A CSS background for the slider track that shows what the range changes, such as a gradient. */
+  track?: string;
   disabled?: boolean;
   /** Calls sharing a gesture id belong to one drag, wheel run or arrow run, so the caller makes them one undo step. */
   onChange: (value: number, gestureId: string) => void;
@@ -22,18 +24,21 @@ type Props = {
 
 // Wheel turns and arrow presses closer together than this are one undo step.
 const runMs = 500;
+const sliderArrows: Partial<Record<string, number>> = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 };
 
-/** A number with its unit that changes by typing, dragging the label, the wheel while focused, and arrow keys. */
-export const NumberField = ({ label, name = label, unit, value, range, defaultValue, slider = false, disabled = false, onChange }: Props) => {
+/** A number with its unit that changes by typing, dragging the label or the slider, the wheel while focused and under the pointer, and arrow keys. */
+export const NumberField = ({ label, name = label, unit, value, range, defaultValue, slider = false, track, disabled = false, onChange }: Props) => {
   const { t } = useTranslation();
   const id = useId();
-  const input = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const run = useRef<{ id: string; at: number } | null>(null);
   const drag = useRef<{ pointerId: number; x: number; start: number; id: string } | null>(null);
   const stopFollowing = useRef<(() => void) | null>(null);
   const sliderDrag = useRef<string | null>(null);
+  const stopSlider = useRef<(() => void) | null>(null);
   const shown = value === 'mixed' ? '' : formatNumber(value, range.precision);
+  const valueText = value === 'mixed' ? t('field.mixed') : `${shown} ${unit}`.trim();
 
   const runId = (): string => {
     const now = performance.now();
@@ -47,7 +52,7 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
   };
 
   const step = (steps: number, large: boolean): void => {
-    if (value === 'mixed') return;
+    if (value === 'mixed' || disabled) return;
     setDraft(null);
     change(stepBy(value, steps, large, range), runId());
   };
@@ -59,15 +64,16 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
     if (parsed !== null) change(parsed, crypto.randomUUID());
   };
 
-  // React's wheel listener is passive, and a turn over a focused field must not scroll the panel.
+  // React's wheel listener is passive, and a turn that changes the value must not scroll the panel.
+  // Without focus the turn is always the panel's scroll, so a field passing under the pointer never catches it.
   const stepRef = useRef(step);
   stepRef.current = step;
   useEffect(() => {
-    const node = input.current;
+    const node = root.current;
     if (!node) return;
     const onWheel = (event: WheelEvent): void => {
-      const steps = wheelStep(event.deltaX, event.deltaY);
-      if (document.activeElement !== node || steps === 0) return;
+      const steps = wheelStep(event);
+      if (steps === 0 || !node.contains(document.activeElement)) return;
       event.preventDefault();
       stepRef.current(steps, event.shiftKey);
     };
@@ -110,6 +116,7 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
   useEffect(
     () => () => {
       stopFollowing.current?.();
+      stopSlider.current?.();
     },
     [],
   );
@@ -134,7 +141,7 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
   };
 
   return (
-    <div className="number-field" data-disabled={disabled ? 'true' : undefined}>
+    <div ref={root} className="number-field" data-disabled={disabled ? 'true' : undefined}>
       <div className="number-box">
         <label
           htmlFor={id}
@@ -146,17 +153,16 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
           {label}
         </label>
         <input
-          ref={input}
           id={id}
           className="number-input"
           type="text"
           inputMode="decimal"
           role="spinbutton"
           aria-label={name}
-          aria-valuenow={value === 'mixed' ? undefined : value}
+          aria-valuenow={value === 'mixed' ? undefined : Number(shown)}
           aria-valuemin={range.min}
           aria-valuemax={range.max}
-          aria-valuetext={value === 'mixed' ? t('field.mixed') : `${shown} ${unit}`}
+          aria-valuetext={valueText}
           placeholder={value === 'mixed' ? t('field.mixed') : undefined}
           disabled={disabled}
           value={draft ?? shown}
@@ -174,17 +180,32 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
         <input
           type="range"
           className="number-slider"
+          data-track={track === undefined ? undefined : 'true'}
+          style={track === undefined ? undefined : { background: track }}
           aria-label={t('field.slider', { name })}
+          aria-valuenow={value === 'mixed' ? undefined : Number(shown)}
+          aria-valuetext={valueText}
           min={range.min}
           max={range.max}
           step={range.step}
           disabled={disabled}
           value={value === 'mixed' ? defaultValue : value}
-          onPointerDown={() => {
+          onPointerDown={(event) => {
             sliderDrag.current = crypto.randomUUID();
+            stopSlider.current?.();
+            stopSlider.current = followPointer(event.pointerId, {
+              move: () => undefined,
+              end: () => {
+                sliderDrag.current = null;
+                stopSlider.current = null;
+              },
+            });
           }}
-          onPointerUp={() => {
-            sliderDrag.current = null;
+          onKeyDown={(event) => {
+            const direction = sliderArrows[event.key];
+            if (!event.shiftKey || direction === undefined) return;
+            event.preventDefault();
+            step(direction, true);
           }}
           onChange={(event) => {
             change(clampTo(Number(event.target.value), range), sliderDrag.current ?? runId());
