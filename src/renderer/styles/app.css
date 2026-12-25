@@ -2178,9 +2178,7 @@ select {
 }
 
 .asset-tile {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: flow-root;
   min-width: 0;
   padding: 5px 5px 8px;
   border: 1px solid transparent;
@@ -2204,23 +2202,33 @@ select {
   cursor: grabbing;
 }
 
-/* A soft checkerboard shows where a picture is transparent. */
+/* The checkerboard is a bitmap tile (--text-muted at 9 % alpha per scheme): without a GPU a gradient is drawn again on every repaint. */
+/* Containment makes the frame a layout root, which a flex or grid item cannot be; hence the tile is a plain block. */
 .asset-thumb-frame {
   position: relative;
   display: grid;
   place-items: center;
   aspect-ratio: 1;
-  margin-block-end: 4px;
+  margin-block-end: 6px;
   padding: 6px;
   border-radius: 8px;
   background:
-    repeating-conic-gradient(color-mix(in srgb, var(--text-muted) 9%, transparent) 0% 25%, transparent 0% 50%) 50% / 12px 12px,
+    url('../assets/checker-dark.png?no-inline') 50% / 12px 12px,
     var(--bg);
+  image-rendering: pixelated;
   overflow: hidden;
+  contain: size layout;
+}
+
+@media (prefers-color-scheme: light) {
+  .asset-thumb-frame {
+    background-image: url('../assets/checker-light.png?no-inline');
+  }
 }
 
 .asset-thumb {
   display: block;
+  image-rendering: auto;
   max-width: 100%;
   max-height: 100%;
   border-radius: 3px;
@@ -2228,6 +2236,7 @@ select {
 }
 
 .asset-name {
+  display: block;
   overflow: hidden;
   font-size: var(--text-xs);
   font-weight: 600;
@@ -2236,6 +2245,8 @@ select {
 }
 
 .asset-size {
+  display: block;
+  margin-block-start: 2px;
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
@@ -2245,7 +2256,6 @@ select {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  align-self: flex-start;
   max-width: 100%;
   margin-block-start: 4px;
   padding: 1px 7px;
@@ -2281,7 +2291,7 @@ select {
 
 .asset-fit {
   display: flex;
-  margin-block-start: 2px;
+  width: fit-content;
 }
 
 .asset-fit svg,

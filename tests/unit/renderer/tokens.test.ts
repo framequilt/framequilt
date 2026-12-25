@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { contrastRatio, parseHex } from '../../../src/shared/colour';
 
@@ -13,6 +14,29 @@ const tokens = (part: string): Map<string, string> => {
 
 const schemes = { dark: tokens(darkPart), light: tokens(lightPart) };
 
+// RGBA pixels of an 8-bit RGBA PNG whose rows all use filter type 0, as the checkerboard tiles are written.
+const pngPixels = (file: string): { width: number; pixel: (x: number, y: number) => number[] } => {
+  const bytes = readFileSync(join(import.meta.dirname, '../../../src/renderer/assets', file));
+  const data: Buffer[] = [];
+  let width = 0;
+  for (let at = 8; at < bytes.length; ) {
+    const length = bytes.readUInt32BE(at);
+    const type = bytes.toString('latin1', at + 4, at + 8);
+    if (type === 'IHDR') width = bytes.readUInt32BE(at + 8);
+    if (type === 'IDAT') data.push(bytes.subarray(at + 8, at + 8 + length));
+    at += length + 12;
+  }
+  const raw = inflateSync(Buffer.concat(data));
+  const row = width * 4 + 1;
+  return {
+    width,
+    pixel: (x, y) => {
+      if (raw[y * row] !== 0) throw new Error(`${file}: row ${String(y)} is filtered`);
+      return [...raw.subarray(y * row + 1 + x * 4, y * row + 5 + x * 4)];
+    },
+  };
+};
+
 const ratio = (scheme: Map<string, string>, fg: string, bg: string): number => {
   const a = parseHex(scheme.get(fg) ?? '');
   const b = parseHex(scheme.get(bg) ?? '');
@@ -20,7 +44,7 @@ const ratio = (scheme: Map<string, string>, fg: string, bg: string): number => {
   return contrastRatio(a, b);
 };
 
-describe.each(Object.entries(schemes))('%s tokens', (_name, scheme) => {
+describe.each(Object.entries(schemes))('%s tokens', (name, scheme) => {
   it.each([
     ['text', 'bg'],
     ['text', 'surface'],
@@ -41,6 +65,15 @@ describe.each(Object.entries(schemes))('%s tokens', (_name, scheme) => {
     ['control-border', 'surface-raised'],
   ])('keep --%s on --%s at 3:1 or more', (fg, bg) => {
     expect(ratio(scheme, fg, bg)).toBeGreaterThanOrEqual(3);
+  });
+
+  it('paint the thumbnail checkerboard in --text-muted at 9 percent alpha', () => {
+    const { width, pixel } = pngPixels(`checker-${name}.png`);
+    const muted = parseHex(scheme.get('text-muted') ?? '');
+    const square = [muted?.r, muted?.g, muted?.b, Math.round(0.09 * 255)];
+    expect(width).toBe(12);
+    expect([pixel(6, 0), pixel(0, 6), pixel(11, 5)]).toEqual([square, square, square]);
+    expect([pixel(0, 0), pixel(6, 6), pixel(11, 11)].map((rgba) => rgba[3])).toEqual([0, 0, 0]);
   });
 
   it('define every colour role', () => {
