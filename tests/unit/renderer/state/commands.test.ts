@@ -3,8 +3,8 @@ import { placePoint, rotatePoint } from '../../../../src/renderer/engine/geometr
 import { panoramaStrip } from '../../../../src/renderer/engine/strip';
 import { applyCommand, type Command, type LayerPatch, type UnsetKey } from '../../../../src/renderer/state/commands';
 import { createEditorState, type EditorState } from '../../../../src/renderer/state/editor';
-import type { Layer, Point, Project } from '../../../../src/shared/model/types';
-import { deps, group, layer, layersOf, projectWith, run, shape, stateWith } from './fixtures';
+import type { Asset, Layer, Point, Project } from '../../../../src/shared/model/types';
+import { deps, deviceLayer, group, imageLayer, layer, layersOf, projectWith, run, shape, stateWith } from './fixtures';
 
 const ids = (state: EditorState, slideIndex = 0): string[] => layersOf(state, slideIndex).map((candidate) => candidate.id);
 const box = (target: Layer) => ({ x: target.x, y: target.y, width: target.w, height: target.h });
@@ -663,5 +663,74 @@ describe('selection and view commands', () => {
     const project: Project = { ...base, sizeGroups: [...base.sizeGroups, tablet], slides: [...base.slides, { ...(base.slides[0] ?? ({} as never)), id: 'tab-0', groupId: 'tablet', layers: [] }] };
     const after = apply(createEditorState(project), { type: 'setSizeGroup', groupId: 'tablet' });
     expect(after).toMatchObject({ sizeGroupId: 'tablet', slideId: 'tab-0', selection: [] });
+  });
+});
+
+describe('asset commands', () => {
+  const photo = 'a'.repeat(64);
+  const screen = 'b'.repeat(64);
+  const asset = (sha256: string): Asset => ({ sha256, ext: 'png', kind: 'image', width: 1290, height: 2796 });
+  const withAssets = (state: EditorState, ...hashes: string[]): EditorState => ({ ...state, project: { ...state.project, assets: hashes.map(asset) } });
+
+  it('adds an image asset to the project', () => {
+    const after = run(stateWith([]), { type: 'addAsset', asset: asset(photo) });
+    expect(after.project.assets).toEqual([asset(photo)]);
+  });
+
+  it.each<[string, Asset]>([
+    ['an asset the project already has', asset(photo)],
+    ['a hash that is not lowercase hex SHA-256', asset('A'.repeat(64))],
+    ['a font', { ...asset(photo), kind: 'font', ext: 'ttf' }],
+    ['an SVG image, which the editor cannot draw', { ...asset('b'.repeat(64)), ext: 'svg' }],
+    ['an asset without a pixel size', { sha256: photo, ext: 'png', kind: 'image' }],
+    ['an asset of fractional width', { ...asset(photo), width: 10.5 }],
+  ])('refuses %s', (_name, added) => {
+    unchanged(withAssets(stateWith([]), photo), { type: 'addAsset', asset: added });
+  });
+
+  it('lets a slide use an asset once the project has it', () => {
+    const background = { type: 'image', asset: photo, blur: 0, darken: 0, position: { x: 0.5, y: 0.5 }, scale: 1 } as const;
+    const state = stateWith([]);
+    const slideId = state.project.slides[0]?.id ?? '';
+    unchanged(state, { type: 'setSlideBackground', slideId, background });
+    const added = run(state, { type: 'addAsset', asset: asset(photo) });
+    expect(run(added, { type: 'setSlideBackground', slideId, background }).project.slides[0]?.background).toEqual(background);
+  });
+
+  it('removes an asset and every use of it in one undo step, and leaves other assets alone', () => {
+    const start = withAssets(stateWith([imageLayer('photo', photo, { locked: true }), group('g', ['inside']), imageLayer('inside', photo), deviceLayer('phone', photo), imageLayer('other', screen)], []), photo, screen);
+    const project: Project = {
+      ...start.project,
+      slides: start.project.slides.map((slide, index) =>
+        index === 1 ? { ...slide, background: { type: 'image', asset: photo, blur: 4, darken: 0.2, position: { x: 0.5, y: 0.5 }, scale: 1 } } : slide,
+      ),
+    };
+    const after = run({ ...start, project }, { type: 'removeAsset', sha256: photo });
+    expect(after.project.assets).toEqual([asset(screen)]);
+    expect(ids(after)).toEqual(['phone', 'other']);
+    expect(layer(after, 'phone')).toMatchObject({ screenshotAsset: null });
+    expect(after.project.slides[1]?.background).toEqual({ type: 'solid', colour: '#FFFFFF' });
+  });
+
+  it('clears a panorama image and the brand icon when their asset is removed', () => {
+    const start = withAssets(stateWith([]), photo);
+    const project: Project = {
+      ...start.project,
+      brand: { name: 'Brand', icon: photo, palette: [], fontIds: [] },
+      panoramas: [{ id: 'pano', background: { type: 'image', asset: photo, blur: 0, darken: 0, position: { x: 0, y: 0 }, scale: 1 } }],
+    };
+    const after = run({ ...start, project }, { type: 'removeAsset', sha256: photo });
+    expect(after.project.panoramas).toEqual([{ id: 'pano', background: { type: 'solid', colour: '#FFFFFF' } }]);
+    expect(after.project.brand).toEqual({ name: 'Brand', palette: [], fontIds: [] });
+  });
+
+  it('keeps the slides that do not use a removed asset as they were', () => {
+    const start = withAssets(stateWith([imageLayer('photo', photo)], [shape('plain')]), photo);
+    const after = run(start, { type: 'removeAsset', sha256: photo });
+    expect(after.project.slides[1]).toBe(start.project.slides[1]);
+  });
+
+  it('ignores removing an asset the project does not have', () => {
+    unchanged(withAssets(stateWith([]), photo), { type: 'removeAsset', sha256: screen });
   });
 });

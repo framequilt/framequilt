@@ -17,7 +17,7 @@ import type { Id } from '../../shared/model/types';
 import { safeAreaFor, type Size } from '../engine/mapping';
 import type { RenderWarning } from '../engine/render';
 import { announce } from '../announce';
-import { useEditorState, useEditorStore } from '../editor';
+import { useAssetStore, useEditorState, useEditorStore } from '../editor';
 import { runLayerAction } from '../layer-actions';
 import { followPointer } from '../pointer';
 import { copyName, dropSlot, reorderedSlides, reorderMoves } from '../slide-order';
@@ -98,6 +98,7 @@ const stepKeys: Partial<Record<string, (index: number, count: number) => number>
 export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
   const { t } = useTranslation();
   const store = useEditorStore();
+  const assets = useAssetStore();
   const state = useEditorState();
   const { project, locale, sizeGroupId, slideId, selection } = state;
   const viewport = useRef<HTMLDivElement>(null);
@@ -125,10 +126,14 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
 
   const preview = useMemo(
     () =>
-      createPreview(previewProviders, (id, list) => {
-        setWarnings((current) => new Map(current).set(id, list));
-      }),
-    [],
+      createPreview(
+        previewProviders(assets),
+        (id, list) => {
+          setWarnings((current) => new Map(current).set(id, list));
+        },
+        assets.trim,
+      ),
+    [assets],
   );
 
   const group = project.sizeGroups.find((candidate) => candidate.id === sizeGroupId);

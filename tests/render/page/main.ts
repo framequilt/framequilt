@@ -1,6 +1,9 @@
 import { securityViolations } from './violations';
 import { interFaces, interFontId, interWeights } from '../../../src/renderer/assets/fonts/inter';
 import { notoSansArabicFaces, notoSansArabicFontId, notoSansArabicWeights } from '../../../src/renderer/assets/fonts/noto-sans-arabic';
+import { createAssetStore } from '../../../src/renderer/asset-store';
+import { createPreview } from '../../../src/renderer/canvas/preview';
+import { decodeImage } from '../../../src/renderer/decode-image';
 import { encodePng } from '../../../src/renderer/engine/png';
 import { renderSlide, type Context2D, type Providers, type RenderWarning } from '../../../src/renderer/engine/render';
 import type { Project } from '../../../src/shared/model/types';
@@ -9,8 +12,11 @@ import type { Project } from '../../../src/shared/model/types';
 export type RenderRequest = { project: Project; slideId: string; locale: string; width: number; height: number; path: 'preview' | 'export'; sizeId?: string };
 /** `png` is base64 so it crosses the evaluate boundary as a plain string. */
 export type RenderResult = { png: string; warnings: RenderWarning[] };
+/** PNGs, as base64, of one slide drawn by the app's preview (once, then again after a change that keeps the background) and by an export render, with the fixture images added to an asset store as PNG, JPEG and WebP bytes. */
+export type StoreRenderResult = { preview: string; previewAgain: string; exported: string; warnings: RenderWarning[] };
 export type Harness = {
   renderFixture: (request: RenderRequest) => Promise<RenderResult>;
+  renderThroughStore: (request: Omit<RenderRequest, 'path'>) => Promise<StoreRenderResult>;
   securityViolations: () => string[];
   /** Test-only: tries one fetch so the offline spec can show that a blocked attempt is recorded. */
   attemptFetch: (url: string) => Promise<void>;
@@ -150,9 +156,55 @@ const renderFixture = async (request: RenderRequest): Promise<RenderResult> => {
   return { png: toBase64(png), warnings };
 };
 
+const encode = async (bitmap: ImageBitmap, type: string): Promise<Uint8Array<ArrayBuffer>> => {
+  const ctx = cpuCanvas(bitmap.width, bitmap.height);
+  ctx.drawImage(bitmap, 0, 0);
+  return new Uint8Array(await (await ctx.canvas.convertToBlob({ type, quality: 0.9 })).arrayBuffer());
+};
+
+const pngOf = (ctx: Context2D, width: number, height: number): string => toBase64(encodePng(ctx.getImageData(0, 0, width, height), { r: 0, g: 0, b: 0 }));
+
+const renderThroughStore = async (request: Omit<RenderRequest, 'path'>): Promise<StoreRenderResult> => {
+  const assets = createAssetStore(decodeImage);
+  const photo = await assets.add(await encode(drawFixtureImage(), 'image/png'));
+  const screen = await assets.add(await encode(drawScreenshot(), 'image/jpeg'));
+  const leaf = await assets.addElement(elementPackId, 'leaf', await encode(drawLeaf(), 'image/webp'));
+  if (!photo.ok || !screen.ok || !leaf.ok) throw new Error('A fixture image was refused');
+  const json = JSON.stringify(request.project).replaceAll(fixtureImageHash, photo.asset.sha256).replaceAll(screenshotHash, screen.asset.sha256);
+  const project = JSON.parse(json) as Project;
+  const { slideId, locale, sizeId, width, height } = request;
+  const slide = project.slides.find((candidate) => candidate.id === slideId);
+  if (!slide) throw new Error('No such slide');
+  const storeProviders: Providers = { image: assets.image, element: assets.element, font: provideFont };
+
+  const exportContext = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
+  if (!exportContext) throw new Error('No 2D context');
+  const size = { width, height };
+  const warnings = await renderSlide({ project, slideId, locale, size, providers: storeProviders, context: exportContext, ...(sizeId === undefined ? {} : { sizeId }) });
+
+  const canvas = document.createElement('canvas');
+  let rendered: () => void = () => undefined;
+  const nextDraw = () => new Promise<void>((resolve) => { rendered = resolve; });
+  const preview = createPreview(storeProviders, () => { rendered(); }, assets.trim);
+  preview.attach(slideId, canvas);
+  const first = nextDraw();
+  preview.setSize(slideId, width, height);
+  preview.setVisible([slideId]);
+  preview.update({ project, locale, groupId: slide.groupId, sizeId });
+  await first;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) throw new Error('No 2D context');
+  const previewPng = pngOf(context, width, height);
+  // A new layer list marks the slide changed while its background stays the same object.
+  const again = nextDraw();
+  preview.update({ project: { ...project, slides: project.slides.map((candidate) => (candidate === slide ? { ...slide, layers: [...slide.layers] } : candidate)) }, locale, groupId: slide.groupId, sizeId });
+  await again;
+  return { preview: previewPng, previewAgain: pngOf(context, width, height), exported: pngOf(exportContext, width, height), warnings };
+};
+
 const attemptFetch = async (url: string): Promise<void> => {
   await fetch(url).catch(() => undefined);
 };
 
-const harness: Harness = { renderFixture, securityViolations: () => [...securityViolations], attemptFetch };
+const harness: Harness = { renderFixture, renderThroughStore, securityViolations: () => [...securityViolations], attemptFetch };
 Object.assign(window, harness);

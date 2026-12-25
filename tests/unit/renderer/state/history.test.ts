@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { historyLabels, type Command } from '../../../../src/renderer/state/commands';
-import { cancelGesture, canRedo, canUndo, createSession, dispatch, markSaved, redo, redoLabel, undo, undoLabel, type Session } from '../../../../src/renderer/state/history';
+import { assetsInUse, cancelGesture, canRedo, canUndo, createSession, dispatch, markSaved, redo, redoLabel, undo, undoAssetBytes, undoLabel, type Session } from '../../../../src/renderer/state/history';
 import { checkIntegrity } from '../../../../src/shared/model/integrity';
 import catalog from '../../../../src/shared/locales/en.json';
+import type { Asset } from '../../../../src/shared/model/types';
 import { deps, group, layer, projectWith, shape } from './fixtures';
 
 const start = (): Session => createSession(projectWith([shape('a'), shape('b')], [shape('c')]));
@@ -131,6 +132,45 @@ const seeded = (seed: number): (() => number) => {
     return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
   };
 };
+
+describe('images kept for undo', () => {
+  const asset = (n: number): Asset => ({ sha256: n.toString(16).padStart(64, '0'), ext: 'png', kind: 'image', width: 10, height: 10 });
+  // Each image is a quarter of the limit, so the fifth removed image passes it.
+  const imageDeps = { ...deps(), assetBytes: () => undoAssetBytes / 4 };
+  const addThenRemove = (count: number): Session => {
+    let session = start();
+    for (let n = 1; n <= count; n += 1) session = dispatch(session, { type: 'addAsset', asset: asset(n) }, imageDeps);
+    for (let n = 1; n <= count; n += 1) session = dispatch(session, { type: 'removeAsset', sha256: asset(n).sha256 }, imageDeps);
+    return session;
+  };
+
+  it('lists the images of the present project apart from those only undo or redo can bring back', () => {
+    const added = dispatch(dispatch(start(), { type: 'addAsset', asset: asset(1) }, imageDeps), { type: 'addAsset', asset: asset(2) }, imageDeps);
+    const removed = dispatch(added, { type: 'removeAsset', sha256: asset(1).sha256 }, imageDeps);
+    expect(assetsInUse(removed)).toEqual({ present: new Set([asset(2).sha256]), kept: new Set([asset(1).sha256]) });
+    expect(assetsInUse(undo(undo(removed)))).toEqual({ present: new Set([asset(1).sha256]), kept: new Set([asset(2).sha256]) });
+  });
+
+  it('keeps every step while the images only undo needs stay within the limit', () => {
+    expect(steps(addThenRemove(4))).toBe(8);
+  });
+
+  it('drops the oldest steps, with the images only they need, once those images pass the limit', () => {
+    const session = addThenRemove(6);
+    expect(assetsInUse(session).kept.size).toBeLessThanOrEqual(4);
+    expect(steps(session)).toBeLessThan(12);
+  });
+
+  it('still undoes the newest removal back to the picture after dropping old steps', () => {
+    expect(undo(addThenRemove(6)).state.project.assets.map((entry) => entry.sha256)).toEqual([asset(6).sha256]);
+  });
+
+  it('never counts images the present project uses', () => {
+    let session = start();
+    for (let n = 1; n <= 8; n += 1) session = dispatch(session, { type: 'addAsset', asset: asset(n) }, imageDeps);
+    expect(steps(session)).toBe(8);
+  });
+});
 
 describe('random command sequences', () => {
   it('keep the project consistent and undo back to the start', () => {

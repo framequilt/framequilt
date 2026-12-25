@@ -1,4 +1,4 @@
-import type { Project } from '../../shared/model/types';
+import type { AssetHash, Project } from '../../shared/model/types';
 import type { Command } from './commands';
 import type { EditorDeps, EditorState } from './editor';
 import * as history from './history';
@@ -15,6 +15,8 @@ export type EditorStore = {
   canRedo: () => boolean;
   undoLabel: () => string | null;
   redoLabel: () => string | null;
+  /** The images of the present project, and those only undo or redo can bring back. */
+  assetsInUse: () => { present: Set<AssetHash>; kept: Set<AssetHash> };
   subscribe: (listener: () => void) => () => void;
 };
 
@@ -37,6 +39,7 @@ export const createEditorStore = (initialProject: Project, deps: EditorDeps): Ed
     canRedo: () => history.canRedo(session),
     undoLabel: () => history.undoLabel(session),
     redoLabel: () => history.redoLabel(session),
+    assetsInUse: () => history.assetsInUse(session),
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {

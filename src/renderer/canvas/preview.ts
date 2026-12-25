@@ -1,11 +1,11 @@
-import { renderSlide, type Providers, type RenderWarning } from '../engine/render';
+import { renderSlide, type BackgroundCache, type Providers, type RenderWarning } from '../engine/render';
 import type { Id, Project } from '../../shared/model/types';
 import { slidesToRender } from './dirty';
 
 export type PreviewScene = { project: Project; locale: string; groupId: Id; sizeId: string | undefined };
 
 // stale: the picture no longer matches the slide or its size, and waits until the slide is in view.
-type Entry = { canvas: HTMLCanvasElement; width: number; height: number; token: number; renders: number; stale: boolean };
+type Entry = { canvas: HTMLCanvasElement; width: number; height: number; token: number; renders: number; stale: boolean; background: BackgroundCache };
 
 export type Preview = {
   /** Returns a function that detaches the canvas. */
@@ -19,14 +19,23 @@ export type Preview = {
 
 /**
  * Draws slides off screen with the same CPU-backed canvas kind as export, then copies the pixels to the visible canvas.
- * Requests made within one animation frame are drawn once, at the next frame, and only for slides in view.
+ * Requests made within one animation frame are drawn once, from the next frame, and only for slides in view. Slides are drawn one
+ * at a time, so only one slide's full-size images need to be decoded at once.
+ * `onIdle` runs after each draw, when no draw holds an image from the providers, and once more after a quiet spell with no draw,
+ * so images the last draws asked for can go once the slides keep them as cached pictures.
  */
-export const createPreview = (providers: Providers, onRendered: (slideId: Id, warnings: RenderWarning[]) => void): Preview => {
+// Long enough that the frames of a drag never leave this much time between draws.
+const quietMs = 300;
+
+export const createPreview = (providers: Providers, onRendered: (slideId: Id, warnings: RenderWarning[]) => void, onIdle: () => void = () => undefined): Preview => {
   const entries = new Map<Id, Entry>();
   const pending = new Set<Id>();
   let scene: PreviewScene | null = null;
   let visible: ReadonlySet<Id> = new Set();
   let frame: number | null = null;
+  let drawing = 0;
+  let quiet: ReturnType<typeof setTimeout> | undefined;
+  let queue: Promise<void> = Promise.resolve();
 
   const draw = async (slideId: Id, entry: Entry, current: PreviewScene): Promise<void> => {
     entry.stale = false;
@@ -36,22 +45,16 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
     const context = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
     if (!context) return;
     const latest = (): boolean => token === entry.token && entries.get(slideId) === entry;
-    let warnings: RenderWarning[];
-    try {
-      warnings = await renderSlide({
-        project: current.project,
-        slideId,
-        locale: current.locale,
-        size: { width, height },
-        ...(current.sizeId === undefined ? {} : { sizeId: current.sizeId }),
-        providers,
-        context,
-      });
-    } catch {
-      // The old picture stays; the slide is drawn again on its next change.
-      if (latest()) onRendered(slideId, [{ kind: 'render-failed' }]);
-      return;
-    }
+    const warnings = await renderSlide({
+      project: current.project,
+      slideId,
+      locale: current.locale,
+      size: { width, height },
+      ...(current.sizeId === undefined ? {} : { sizeId: current.sizeId }),
+      providers,
+      context,
+      backgroundCache: entry.background,
+    });
     // A newer request for this slide started while this one waited for fonts.
     if (!latest()) return;
     const { canvas } = entry;
@@ -59,19 +62,46 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
       canvas.width = width;
       canvas.height = height;
     }
-    canvas.getContext('2d', { willReadFrequently: true })?.putImageData(context.getImageData(0, 0, width, height), 0, 0);
+    const shown = canvas.getContext('2d', { willReadFrequently: true });
+    if (shown) {
+      // 'copy' replaces the old pixels, transparent ones included, without reading the picture back into script.
+      shown.globalCompositeOperation = 'copy';
+      shown.drawImage(context.canvas, 0, 0);
+    }
     entry.renders += 1;
     canvas.dataset['renders'] = String(entry.renders);
     onRendered(slideId, warnings);
   };
 
+  // Runs when its turn comes, with the scene as it is then; a slide drawn since it was queued is not drawn again.
+  const turn = async (slideId: Id): Promise<void> => {
+    const entry = entries.get(slideId);
+    const current = scene;
+    if (entry?.stale && current && visible.has(slideId) && entry.width > 0 && entry.height > 0) await draw(slideId, entry, current);
+  };
+
   const flush = (): void => {
     frame = null;
-    const current = scene;
-    if (!current) return;
+    if (!scene) return;
     for (const slideId of pending) {
-      const entry = entries.get(slideId);
-      if (entry?.stale && visible.has(slideId) && entry.width > 0 && entry.height > 0) void draw(slideId, entry, current);
+      drawing += 1;
+      clearTimeout(quiet);
+      queue = queue
+        .then(() => turn(slideId))
+        // A failed step must not reject the queue, or no later step would run; the slide keeps its old picture.
+        .catch((error: unknown) => {
+          console.error('Drawing a slide failed', error);
+          if (entries.has(slideId)) onRendered(slideId, [{ kind: 'render-failed' }]);
+        })
+        .finally(() => {
+          drawing -= 1;
+          onIdle();
+          if (drawing > 0) return;
+          clearTimeout(quiet);
+          quiet = setTimeout(() => {
+            if (drawing === 0) onIdle();
+          }, quietMs);
+        });
     }
     pending.clear();
   };
@@ -87,7 +117,7 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
 
   return {
     attach: (slideId, canvas) => {
-      const entry: Entry = { canvas, width: 0, height: 0, token: 0, renders: 0, stale: true };
+      const entry: Entry = { canvas, width: 0, height: 0, token: 0, renders: 0, stale: true, background: { current: null } };
       entries.set(slideId, entry);
       return () => {
         if (entries.get(slideId) === entry) entries.delete(slideId);
@@ -107,6 +137,7 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
         // A zero-size canvas releases its backing store; the newest draw for it is dropped by the token.
         entry.canvas.width = 0;
         entry.canvas.height = 0;
+        entry.background.current = null;
         entry.token += 1;
         entry.stale = true;
       }

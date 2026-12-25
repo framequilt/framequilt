@@ -2,6 +2,7 @@ import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron as electron, type ElectronApplication, type JSHandle, type Page } from '@playwright/test';
+import type { AssetStore } from '../../src/renderer/asset-store';
 import type { EditorStore } from '../../src/renderer/state/store';
 import type { FramequiltApi } from '../../src/shared/ipc';
 
@@ -31,17 +32,24 @@ export const launch = async (extraArgs: string[] = [], userData?: string, option
   return { app, page, userData: dir };
 };
 
-/** Test-only: the editor store is the value React holds for the provider above the app; this reads it through React's internal fiber. */
-export const editorStore = async (page: Page): Promise<JSHandle<EditorStore>> => {
+type EditorProps = { store: EditorStore; assets: AssetStore<ImageBitmap> };
+
+// Test-only: the stores are props of the provider above the app; this reads them through React's internal fiber.
+const providerProp = async <K extends keyof EditorProps>(page: Page, name: K): Promise<JSHandle<EditorProps[K]>> => {
   await page.locator('#root > *').first().waitFor();
-  return page.evaluateHandle(() => {
+  const handle = await page.evaluateHandle((prop) => {
     const node = document.getElementById('root')?.firstElementChild as (Element & Record<string, unknown>) | null;
-    const key = Object.keys(node ?? {}).find((name) => name.startsWith('__reactFiber$')) ?? '';
-    type Fiber = { memoizedProps?: { store?: EditorStore }; return: Fiber | null };
+    const key = Object.keys(node ?? {}).find((candidate) => candidate.startsWith('__reactFiber$')) ?? '';
+    type Fiber = { memoizedProps?: Partial<Record<string, unknown>>; return: Fiber | null };
     let fiber = (node?.[key] ?? null) as Fiber | null;
-    while (fiber && !fiber.memoizedProps?.store) fiber = fiber.return;
-    const store = fiber?.memoizedProps?.store;
-    if (!store) throw new Error('no store');
-    return store;
-  });
+    while (fiber && fiber.memoizedProps?.[prop] === undefined) fiber = fiber.return;
+    const value = fiber?.memoizedProps?.[prop];
+    if (value === undefined) throw new Error(`no ${prop}`);
+    return value;
+  }, name);
+  return handle as JSHandle<EditorProps[K]>;
 };
+
+export const editorStore = (page: Page): Promise<JSHandle<EditorStore>> => providerProp(page, 'store');
+
+export const assetStore = (page: Page): Promise<JSHandle<AssetStore<ImageBitmap>>> => providerProp(page, 'assets');

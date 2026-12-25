@@ -1,4 +1,4 @@
-import type { Id, Project } from '../../shared/model/types';
+import type { AssetHash, Id, Project } from '../../shared/model/types';
 
 /** Selection holds layer ids of the current slide in the order they were selected. */
 export type EditorState = {
@@ -11,7 +11,8 @@ export type EditorState = {
   dirty: boolean;
 };
 
-export type EditorDeps = { newId: () => Id };
+/** `assetBytes` gives the encoded size of an image, so undo can limit the bytes it keeps alive. */
+export type EditorDeps = { newId: () => Id; assetBytes: (hash: AssetHash) => number };
 
 /** Throws when the project has no slide; a valid project always has one. */
 export const createEditorState = (project: Project): EditorState => {

@@ -70,7 +70,12 @@ export type RenderInput = {
   sizeId?: string;
   providers: Providers;
   context: Context2D;
+  /** Keeps the drawn background of one slide between calls, so it is drawn again only when something it depends on changes. */
+  backgroundCache?: BackgroundCache;
 };
+
+/** Pass the same object on each call for a slide; the pixels match a call without it. */
+export type BackgroundCache = { current: { key: readonly unknown[]; picture: OffscreenCanvas; warnings: RenderWarning[] } | null };
 
 type Scene = {
   ctx: Context2D;
@@ -259,6 +264,33 @@ const drawBackground = (scene: Scene, design: Size): void => {
   scene.ctx.setTransform(1, 0, 0, 1, 0, 0);
   scene.ctx.drawImage(slice.canvas, -pad, 0);
   if (panorama.background.grain) drawGrain(scene, panorama.background.grain, lead.id, left);
+};
+
+type CachedBackground = NonNullable<BackgroundCache['current']>;
+
+// Everything drawBackground reads apart from images, which an asset hash names for good; model objects are replaced, never changed.
+const backgroundKey = (input: RenderInput, slide: Slide, design: Size, fill: PanoramaFill | undefined): unknown[] => {
+  const strip = slide.background.type === 'panorama' ? panoramaStrip(input.project, slide, slide.background.panoramaId) : null;
+  const lead = strip?.slides[0];
+  return [fill, slide.id, slide.focalPoint, input.size.width, input.size.height, design.width, design.height, strip?.index, strip?.slides.length, lead?.id, lead?.focalPoint];
+};
+
+const sameKey = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
+
+const drawBackgroundCached = (scene: Scene, design: Size, cache: BackgroundCache, key: unknown[], reuse: CachedBackground | null): void => {
+  const picture =
+    reuse ??
+    (() => {
+      const target = offscreen(scene.input.size.width, scene.input.size.height);
+      const warnings: RenderWarning[] = [];
+      drawBackground({ ...scene, ctx: target, warnings }, design);
+      return { key, picture: target.canvas, warnings };
+    })();
+  cache.current = picture;
+  scene.warnings.push(...picture.warnings);
+  // Drawn at one to one over the cleared canvas, the copy has the same bytes as drawing the background in place.
+  scene.ctx.setTransform(1, 0, 0, 1, 0, 0);
+  scene.ctx.drawImage(picture.picture, 0, 0);
 };
 
 // Noise follows the pixel's place in the strip, so slides of one panorama share one grain field.
@@ -555,7 +587,13 @@ export const renderSlide = async (input: RenderInput): Promise<RenderWarning[]> 
   const { background } = slide;
   const fill = background.type === 'panorama' ? project.panoramas.find((candidate) => candidate.id === background.panoramaId)?.background : background;
   const layers = [...slide.layers, ...visitors.flatMap((visitor) => withChildren(visitor.layer, visitor.layers))].filter((layer) => !layer.hidden);
-  const hashes = [...new Set(assetsOf(fill, layers))];
+  const { backgroundCache } = input;
+  const key = backgroundCache ? backgroundKey(input, slide, design, fill) : [];
+  const kept = backgroundCache?.current;
+  // A picture drawn with a warning, such as a missing image, is drawn again in case the image has arrived since.
+  const reuse = kept && kept.warnings.length === 0 && sameKey(kept.key, key) ? kept : null;
+  // A reused background needs no image, so its bitmap may be let go between draws.
+  const hashes = [...new Set(assetsOf(reuse ? undefined : fill, layers))];
   const elementLayers = [...new Map(layers.flatMap((layer) => (layer.type === 'element' ? [[elementKey(layer), layer] as const] : []))).values()];
   const faces = [
     ...layers.flatMap((layer) => (layer.type === 'text' ? [{ fontId: layer.fontId, weight: layer.weight }] : [])),
@@ -578,7 +616,8 @@ export const renderSlide = async (input: RenderInput): Promise<RenderWarning[]> 
   const scene: Scene = { ctx, input, slide, images, elements, fonts, content, warnings };
 
   ctx.reset();
-  drawBackground(scene, design);
+  if (backgroundCache) drawBackgroundCached(scene, design, backgroundCache, key, reuse);
+  else drawBackground(scene, design);
   // Skia anti-aliases a path that crosses the canvas edge differently from one inside it. Layers of a slide that spans draw on a canvas
   // widened to the painted bounds of its spanned layers (at most a slide each side), so they rasterise as in the strip; the slide is then copied back.
   const spanned = [

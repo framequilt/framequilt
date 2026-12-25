@@ -1,5 +1,6 @@
 import { interFaces, interFontId, interWeights } from '../assets/fonts/inter';
 import { notoSansArabicFaces, notoSansArabicFontId, notoSansArabicWeights } from '../assets/fonts/noto-sans-arabic';
+import type { AssetStore } from '../asset-store';
 import type { Providers } from '../engine/render';
 
 type BundledFont = { weights: string; faces: { url: string; unicodeRange: string }[] };
@@ -26,9 +27,4 @@ const provideFont = (fontId: string): Promise<boolean> => {
   return ready;
 };
 
-// Uploads and element packs come later; until then every image is reported missing by the engine.
-export const previewProviders: Providers = {
-  image: () => Promise.resolve(null),
-  element: () => Promise.resolve(null),
-  font: provideFont,
-};
+export const previewProviders = (assets: AssetStore<ImageBitmap>): Providers => ({ image: assets.image, element: assets.element, font: provideFont });

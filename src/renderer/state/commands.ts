@@ -3,7 +3,7 @@ import { placePoint, rotatedBounds, unplacePoint } from '../engine/geometry';
 import { checkIntegrity } from '../../shared/model/integrity';
 import { getSize } from '../../shared/model/sizes';
 import projectSchema from '../../shared/model/project.schema.json';
-import type { Background, GroupLayer, Id, Layer, LayerBase, Project, SizeGroup, Slide } from '../../shared/model/types';
+import type { Asset, AssetHash, Background, GroupLayer, Id, Layer, LayerBase, PanoramaFill, Project, SizeGroup, Slide } from '../../shared/model/types';
 import { backgroundInRange, layerInRange } from '../../shared/ranges';
 import type { EditorDeps, EditorState } from './editor';
 import {
@@ -64,7 +64,11 @@ export type EditCommand =
   | { type: 'renameSlide'; slideId: Id; name: string }
   | { type: 'renameProject'; name: string }
   | { type: 'setSlideNotes'; slideId: Id; notes: string }
-  | { type: 'setSlideBackground'; slideId: Id; background: Background };
+  | { type: 'setSlideBackground'; slideId: Id; background: Background }
+  /** The asset's bytes must already be in the asset store. */
+  | { type: 'addAsset'; asset: Asset }
+  /** Removes the asset and every use of it: image layers go, device screenshots empty, image backgrounds turn white. */
+  | { type: 'removeAsset'; sha256: AssetHash };
 
 export type ViewCommand =
   | { type: 'select'; layerIds: Id[] }
@@ -103,11 +107,14 @@ export const historyLabels: Record<EditCommand['type'], string> = {
   renameProject: 'history.renameProject',
   setSlideNotes: 'history.setSlideNotes',
   setSlideBackground: 'history.setSlideBackground',
+  addAsset: 'history.addAsset',
+  removeAsset: 'history.removeAsset',
 };
 
 const offsetOnDuplicate = 20;
 const maxSlides = 200;
 const maxLayers = 500;
+const maxAssets = 5000;
 const coordinateLimit = 100_000;
 
 const between = (value: number, low: number, high: number): boolean => value >= low && value <= high;
@@ -349,6 +356,37 @@ const ungroupLayer = (layers: Layer[], id: Id): Layer[] | null => {
   });
 };
 
+const assetOk = (asset: Asset): boolean =>
+  /^[0-9a-f]{64}$/.test(asset.sha256) &&
+  asset.kind === 'image' &&
+  ['png', 'jpg', 'webp', 'avif'].includes(asset.ext) &&
+  [asset.width, asset.height].every((side) => Number.isInteger(side) && between(side ?? 0, 1, coordinateLimit));
+
+const white: PanoramaFill = { type: 'solid', colour: '#FFFFFF' };
+
+const withoutAsset = (project: Project, hash: AssetHash): Project => {
+  const clearFill = <B extends Background>(fill: B): B | PanoramaFill => (fill.type === 'image' && fill.asset === hash ? white : fill);
+  const slides = project.slides.map((slide) => {
+    const layers = pruneGroups(
+      slide.layers.flatMap((layer): Layer[] => {
+        if (layer.type === 'image' && layer.asset === hash) return [];
+        return layer.type === 'device' && layer.screenshotAsset === hash ? [{ ...layer, screenshotAsset: null }] : [layer];
+      }),
+    );
+    const background = clearFill(slide.background);
+    const same = background === slide.background && layers.length === slide.layers.length && layers.every((layer, index) => layer === slide.layers[index]);
+    return same ? slide : { ...slide, background, layers };
+  });
+  const brand = project.brand?.icon === hash ? without(project.brand, ['icon']) : project.brand;
+  return {
+    ...project,
+    ...(brand ? { brand } : {}),
+    assets: project.assets.filter((asset) => asset.sha256 !== hash),
+    slides,
+    panoramas: project.panoramas.map((panorama) => ({ ...panorama, background: clearFill(panorama.background) })),
+  };
+};
+
 const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): Edit => {
   const { project, slideId } = state;
   const onSlide = (change: (layers: Layer[]) => Layer[] | null): Project | null => editLayers(project, slideId, change);
@@ -446,6 +484,11 @@ const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): 
     case 'setSlideBackground':
       if (!backgroundInRange(command.background)) return null;
       return withProject(editSlide(project, command.slideId, (slide) => ({ ...slide, background: command.background })));
+    case 'addAsset':
+      if (!assetOk(command.asset) || project.assets.some((asset) => asset.sha256 === command.asset.sha256) || project.assets.length >= maxAssets) return null;
+      return { project: { ...project, assets: [...project.assets, { ...command.asset }] } };
+    case 'removeAsset':
+      return project.assets.some((asset) => asset.sha256 === command.sha256) ? { project: withoutAsset(project, command.sha256) } : null;
   }
 };
 

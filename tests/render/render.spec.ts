@@ -121,6 +121,28 @@ for (const { label, file, project, slideId, locale, warnings } of cases) {
   });
 }
 
+test.describe('images from the asset store', () => {
+  const storeCases = [
+    { fixture: 'golden', slide: 'Photo' },
+    { fixture: 'golden', slide: 'Tilted' },
+    { fixture: 'golden', slide: 'Shore one' },
+    { fixture: 'elements', slide: 'Elements' },
+  ];
+  for (const { fixture, slide } of storeCases) {
+    test(`${fixture} / ${slide}: the app's preview gives the bytes of an export render, also when it reuses the background`, async () => {
+      const project = await loadFixture(fixture);
+      const slideId = project.slides.find((candidate) => candidate.name === slide)?.id ?? '';
+      for (const size of [previewSize, exportSize]) {
+        const result = await page.evaluate((input) => (window as unknown as Harness).renderThroughStore(input), { project, slideId, locale: 'en', ...size, sizeId: 'iphone-6.9' });
+        const expected = await render({ project, slideId, locale: 'en', ...size, sizeId: 'iphone-6.9', path: 'export' });
+        expect(result.warnings).toEqual(expected.warnings);
+        expect(Buffer.from(result.preview, 'base64').equals(Buffer.from(result.exported, 'base64'))).toBe(true);
+        expect(Buffer.from(result.previewAgain, 'base64').equals(Buffer.from(result.exported, 'base64'))).toBe(true);
+      }
+    });
+  }
+});
+
 test('a text layer too long for its box produces an overflow warning', async () => {
   const slideId = projects.text.slides[1]?.id ?? '';
   for (const locale of ['en', 'ar']) {

@@ -1,12 +1,25 @@
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react';
+import type { AssetStore } from './asset-store';
 import type { EditorState } from './state/editor';
 import type { EditorStore } from './state/store';
 
 const EditorContext = createContext<EditorStore | null>(null);
+const AssetContext = createContext<AssetStore<ImageBitmap> | null>(null);
 
-export const EditorProvider = ({ store, children }: { store: EditorStore; children: ReactNode }) => (
-  <EditorContext value={store}>{children}</EditorContext>
+type EditorProviderProps = { store: EditorStore; assets: AssetStore<ImageBitmap>; children: ReactNode };
+
+export const EditorProvider = ({ store, assets, children }: EditorProviderProps) => (
+  <EditorContext value={store}>
+    <AssetContext value={assets}>{children}</AssetContext>
+  </EditorContext>
 );
+
+/** The images of the open project; a project command refers to an image by the hash this store gave it. */
+export const useAssetStore = (): AssetStore<ImageBitmap> => {
+  const assets = useContext(AssetContext);
+  if (!assets) throw new Error('useAssetStore needs an EditorProvider');
+  return assets;
+};
 
 export const useEditorStore = (): EditorStore => {
   const store = useContext(EditorContext);

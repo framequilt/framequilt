@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { Command } from '../../src/renderer/state/commands';
 import type { Layer, Project } from '../../src/shared/model/types';
+import { addPictures } from './images';
 import { editorStore, launch, root, type Launched } from './launch';
 import { perfLimit } from './limits';
 import { canvasCorner, strayMove } from './pointer';
@@ -730,31 +731,37 @@ const fixtureLayer = async (fixture: string, slide: string, layer: string): Prom
   return found;
 };
 
-test('reports frame times while dragging a layer on ten heavy slides', async () => {
+test('holds 60 frames per second while dragging a layer on ten slides with images', async () => {
   launched = await launch();
   const { page } = launched;
   const device = await fixtureLayer('golden', 'Tilted', 'Phone');
   const headline = await fixtureLayer('text', 'Headline', 'Headline');
-  // No command adds an image asset yet and the preview draws no images, so the device has no screenshot and grain sits on a solid background.
   const base = { rotation: 0, opacity: 1, locked: false, hidden: false, type: 'shape' } as const;
   const layers: Layer[] = [
-    { ...device, screenshotAsset: null } as Layer,
+    device,
     { ...headline, shadow: { colour: '#0000006B', blur: 30, offsetX: 0, offsetY: 16 } },
     { ...base, id: headline.id, name: 'Card', kind: 'rect', x: 140, y: 2300, w: 1040, h: 360, fill: '#FFFFFFCC', cornerRadius: 48 },
     { ...base, id: headline.id, name: 'Dot', kind: 'ellipse', x: 980, y: 160, w: 220, h: 220, fill: '#E8590C' },
   ];
   await expect(page.getByRole('option')).toHaveCount(1);
+  // A 4K photo for each slide's background and one phone screenshot for the devices.
+  const { assets } = await addPictures(page, [
+    ...Array.from({ length: 10 }, (_, index) => ({ width: 3840, height: 2160, colour: `hsl(${String(index * 36)}, 60%, 55%)`, detail: 400 })),
+    { width: 1290, height: 2796, colour: '#F4F6FA', detail: 40 },
+  ]);
+  const hashes = assets.map((asset) => asset.sha256);
   const store = await editorStore(page);
-  await store.evaluate((editor, added) => {
+  await store.evaluate((editor, { added, photos, screen }) => {
     for (let i = 0; i < 9; i += 1) editor.dispatch({ type: 'addSlide', name: `Slide ${String(i + 2)}` });
-    for (const slide of editor.getState().project.slides) {
+    editor.getState().project.slides.forEach((slide, index) => {
       editor.dispatch({ type: 'setCurrentSlide', slideId: slide.id });
-      editor.dispatch({ type: 'setSlideBackground', slideId: slide.id, background: { type: 'solid', colour: '#E9EEF3', grain: 0.12 } });
-      for (const layer of added) editor.dispatch({ type: 'addLayer', layer } as Command);
-    }
+      const background = { type: 'image', asset: photos[index] ?? '', blur: 10, darken: 0.25, position: { x: 0.4, y: 0.5 }, scale: 1.2, grain: 0.12 } as const;
+      editor.dispatch({ type: 'setSlideBackground', slideId: slide.id, background });
+      for (const layer of added) editor.dispatch({ type: 'addLayer', layer: layer.type === 'device' ? { ...layer, screenshotAsset: screen } : layer } as Command);
+    });
     const middle = editor.getState().project.slides[4];
     if (middle) editor.dispatch({ type: 'setCurrentSlide', slideId: middle.id });
-  }, layers);
+  }, { added: layers, photos: hashes.slice(0, 10), screen: hashes[10] ?? '' });
   await expect(page.getByRole('option')).toHaveCount(10);
   await expect.poll(async () => currentSlide(page).locator('canvas').getAttribute('data-renders')).not.toBeNull();
   await page.waitForTimeout(500);
@@ -775,11 +782,12 @@ test('reports frame times while dragging a layer on ten heavy slides', async () 
         frameStart = performance.now();
         callback(time);
       });
-    const put = Reflect.get(CanvasRenderingContext2D.prototype, 'putImageData');
-    CanvasRenderingContext2D.prototype.putImageData = function (this: CanvasRenderingContext2D, ...args: Parameters<typeof put>) {
-      put.apply(this, args);
+    // The preview draws off screen, then copies the picture onto the visible canvas with drawImage.
+    const copy = Reflect.get(CanvasRenderingContext2D.prototype, 'drawImage');
+    CanvasRenderingContext2D.prototype.drawImage = function (this: CanvasRenderingContext2D, ...args: Parameters<typeof copy>) {
+      copy.apply(this, args);
       if (record.recording) record.drawTimes.push(performance.now() - frameStart);
-    } as typeof put;
+    } as typeof copy;
     const loop = (time: number): void => {
       record.frameTimes.push(time);
       if (record.recording) request(loop);
@@ -804,13 +812,16 @@ test('reports frame times while dragging a layer on ten heavy slides', async () 
     record.recording = false;
     return { frames: record.frameTimes.slice(1).map((time, index) => time - (record.frameTimes[index] ?? time)), draws: record.drawTimes };
   });
-  const stats = (values: number[]) => {
+  const percentile = (values: number[], share: number) => {
     const sorted = [...values].sort((a, b) => a - b);
-    const pick = (share: number) => (sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? 0).toFixed(1);
-    return `median ${pick(0.5)}, 95th percentile ${pick(0.95)}, worst ${(sorted.at(-1) ?? 0).toFixed(1)}`;
+    return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? 0;
   };
+  const stats = (values: number[]) => `median ${percentile(values, 0.5).toFixed(1)}, 95th percentile ${percentile(values, 0.95).toFixed(1)}, worst ${percentile(values, 1).toFixed(1)}`;
   const renders = Number(await canvas.getAttribute('data-renders')) - rendersBefore;
   console.log(`heavy drag, picture ${picture} px: frame ms over ${String(frames.length)} frames: ${stats(frames)}; renderSlide and copy ms over ${String(draws.length)} draws: ${stats(draws)}; pointer moves ${String(moves)}, slide renders ${String(renders)}`);
+  expect(percentile(frames, 0.5)).toBeLessThan(perfLimit(16.7, 'time'));
+  expect(percentile(frames, 0.95)).toBeLessThan(perfLimit(16.7, 'time'));
   // Each pointer move draws the slide again, unless two moves fall in one frame.
   expect(renders).toBeGreaterThanOrEqual(moves * perfLimit(0.8, 'ratio'));
+  await expect(page.getByRole('button', { name: /warning/ })).toBeHidden();
 });
