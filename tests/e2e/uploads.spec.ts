@@ -271,7 +271,18 @@ test('drags a library image onto a slide and onto a device with the pointer', as
   if (!box) throw new Error('no slide');
   await tiles(page).nth(1).dragTo(frame, { targetPosition: { x: 8, y: 8 } });
   await expect.poll(async () => (await layersOf(page)).map((layer) => layer.name)).toEqual(['Generic phone', 'Sticker.png']);
-  await tiles(page).nth(2).dragTo(frame, { targetPosition: { x: box.width / 2, y: box.height / 2 } });
+  // The first drop selects the new layer, which can resize the canvas and refit the slide, so the centre comes from the settled frame.
+  let settled = await frame.boundingBox();
+  await expect
+    .poll(async () => {
+      const next = await frame.boundingBox();
+      const same = JSON.stringify(next) === JSON.stringify(settled);
+      settled = next;
+      return same;
+    })
+    .toBe(true);
+  if (!settled) throw new Error('no slide');
+  await tiles(page).nth(2).dragTo(frame, { targetPosition: { x: settled.width / 2, y: settled.height / 2 } });
   const other = (await project(page)).assets[2]?.sha256;
   await expect.poll(async () => ((await layersOf(page))[0] as DeviceLayer).screenshotAsset).toBe(other);
   await expect(tiles(page).nth(2)).toHaveAccessibleName(/Used on Slide 1/);
