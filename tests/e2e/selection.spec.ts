@@ -490,8 +490,8 @@ test('nudges by 1 and 10 design units and folds a quick run into one undo step',
   const { page } = launched;
   await addShape(page, 'Rectangle');
   await clickAt(page, 660, 1434);
-  for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('Shift+ArrowDown');
+  // Sent at once: a slow runner must not put more than the length of one nudge run between two keys.
+  await Promise.all([...[0, 1, 2].map(() => page.keyboard.press('ArrowRight')), page.keyboard.press('Shift+ArrowDown')]);
   expect(await boxOf(page)).toMatchObject({ x: square.x + 3, y: square.y + 10 });
   await page.getByRole('button', { name: 'Undo Move' }).click();
   expect(await boxOf(page)).toMatchObject({ x: square.x, y: square.y });

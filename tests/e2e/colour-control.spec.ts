@@ -109,9 +109,8 @@ test('changes a channel with a slider key run as one undo step, with the track a
   await openByKeyboard(page, 'Fill');
   const red = popover(page, 'Fill').getByRole('slider', { name: 'Red slider' });
   await red.focus();
-  await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('Shift+ArrowRight');
+  // The three keys are sent at once: a slow runner must not put more than the length of one key run between them.
+  await Promise.all([page.keyboard.press('ArrowRight'), page.keyboard.press('ArrowRight'), page.keyboard.press('Shift+ArrowRight')]);
   expect(await fills(page)).toEqual(['#495AFE']);
   await expect(red).toHaveAttribute('aria-valuetext', '73');
   expect(await red.evaluate((node) => getComputedStyle(node).backgroundImage)).toContain('linear-gradient');
