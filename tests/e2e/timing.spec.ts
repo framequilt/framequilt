@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { bundledFonts } from '../../src/renderer/assets/fonts/fonts';
 import { addPictures, chooseDrawnFiles, drawFiles } from './images';
 import { lowestSample, perfLimit } from './limits';
-import { close, launch, type Launched, root } from './launch';
+import { close, editorStore, launch, type Launched, root } from './launch';
 
 // The configuration runs this file on its own, after every other test, so no other app shares the CPU while it measures.
 let launched: Launched | undefined;
@@ -311,4 +311,133 @@ test('makes an imported 2 MB font usable within the time limit', async () => {
   }, grown.toString('base64'));
   console.log(`2 MB font import usable ms ${ms.toFixed(1)}; load average ${loadavg().map((load) => load.toFixed(2)).join(' ')}`);
   expect(ms).toBeLessThan(perfLimit(1000, 'time'));
+});
+
+test.describe('a pattern fill on a strip of ten slides', () => {
+  type Strip = 'panorama' | 'separate';
+  type Fill = { type: 'pattern'; patternId: string; scale: number; opacity: number; colours: string[] };
+  const fillOf = (patternId: string, scale: number): Fill => ({ type: 'pattern', patternId, scale, opacity: 0.35, colours: ['#F4F1FF', '#7C6CF0'] });
+  const percentile = (values: number[], share: number) => [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * share))] ?? 0;
+  const stats = (values: number[]) => `median ${percentile(values, 0.5).toFixed(1)}, 95th percentile ${percentile(values, 0.95).toFixed(1)}, worst ${percentile(values, 1).toFixed(1)}`;
+  const load = () => loadavg().map((value) => value.toFixed(2)).join(' ');
+  const renders = (page: Page) => page.evaluate(() => [...document.querySelectorAll<HTMLCanvasElement>('canvas.slide-canvas')].reduce((sum, canvas) => sum + Number(canvas.dataset['renders'] ?? 0), 0));
+
+  type FillSetter = (strip: Strip, fill: Fill, gestureId?: string) => void;
+
+  // No command makes or changes a panorama, so the project's list holds one panorama, replaced on each change, and the
+  // slides point at it. A list that grew on every frame would slow each later measurement.
+  const installFillSetter = async (page: Page) => {
+    const store = await editorStore(page);
+    await store.evaluate((editor) => {
+      const setPatternFill: FillSetter = (strip, fill, gestureId) => {
+        const { project } = editor.getState();
+        const id = '00000000-0000-4000-8000-000000000001';
+        if (strip === 'panorama') project.panoramas.splice(0, project.panoramas.length, { id, background: fill });
+        for (const slide of project.slides) {
+          const background = strip === 'panorama' ? { type: 'panorama' as const, panoramaId: id } : fill;
+          editor.dispatch({ type: 'setSlideBackground', slideId: slide.id, background, ...(gestureId === undefined ? {} : { gestureId }) });
+        }
+      };
+      Object.assign(window, { setPatternFill });
+    });
+  };
+
+  const showFill = (page: Page, strip: Strip, fill: Fill) =>
+    page.evaluate(({ kind, background }) => { (window as unknown as { setPatternFill: FillSetter }).setPatternFill(kind, background); }, { kind: strip, background: fill });
+
+  const tenSlides = async (page: Page) => {
+    const store = await editorStore(page);
+    await store.evaluate((editor) => {
+      for (let i = 0; i < 9; i += 1) editor.dispatch({ type: 'addSlide', name: `Slide ${String(i + 2)}` });
+    });
+    await expect(page.getByRole('option')).toHaveCount(10);
+    // The measurements count on at least three slides in view, each drawn again for every change.
+    await expect.poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLCanvasElement>('canvas.slide-canvas')].filter((canvas) => canvas.width > 0).length)).toBeGreaterThanOrEqual(3);
+  };
+
+  // Waits until no slide has drawn for a while, so a measurement starts with no draw left over from the setup.
+  const settled = async (page: Page) => {
+    let before = -1;
+    for (let now = await renders(page); now !== before; now = await renders(page)) {
+      before = now;
+      await page.waitForTimeout(400);
+    }
+  };
+
+  // Runs `change` in every frame for a second, then waits one frame more so the last draw is counted; returns the frame intervals.
+  const framesWhile = (page: Page, change: string): Promise<number[]> =>
+    page.evaluate(
+      (name) =>
+        new Promise<number[]>((resolve) => {
+          const run = (window as unknown as Record<string, (frame: number) => void>)[name];
+          const times: number[] = [];
+          const step = (time: number): void => {
+            times.push(time);
+            run?.(times.length);
+            if (time - (times[0] ?? time) < 1000) requestAnimationFrame(step);
+            else requestAnimationFrame((last) => { resolve([...times, last].slice(1).map((at, index) => at - (times[index] ?? at))); });
+          };
+          requestAnimationFrame(step);
+        }),
+      change,
+    );
+
+  for (const strip of ['panorama', 'separate'] as const) {
+    test(`keeps a drag that changes the fill on every frame within the time limit, as ${strip === 'panorama' ? 'one panorama' : 'ten separate fills'}`, async () => {
+      test.setTimeout(240_000);
+      launched = await launch();
+      const { page } = launched;
+      await tenSlides(page);
+      await installFillSetter(page);
+      const results: { label: string; p95: number }[] = [];
+      for (const patternId of ['dots', 'stripes', 'grid']) {
+        for (const scale of [0.1, 0.2, 1, 2.6, 10]) {
+          await showFill(page, strip, fillOf(patternId, scale));
+          await settled(page);
+          const before = await renders(page);
+          // Each frame sets a new strength, as dragging a strength control does, in one undo step.
+          await page.evaluate(({ kind, fill, gestureId }) => {
+            const { setPatternFill } = window as unknown as { setPatternFill: FillSetter };
+            Object.assign(window, { patternDrag: (frame: number) => { setPatternFill(kind, { ...fill, opacity: 0.2 + (frame % 60) / 100 }, gestureId); } });
+          }, { kind: strip, fill: fillOf(patternId, scale), gestureId: `drag-${patternId}-${String(scale)}` });
+          const frames = await framesWhile(page, 'patternDrag');
+          const drawn = (await renders(page)) - before;
+          const label = `${strip}, ${patternId} at ${String(scale * 100)} %`;
+          console.log(`pattern fill drag, ${label}: frame ms over ${String(frames.length)} frames: ${stats(frames)}; slide renders ${String(drawn)}; load average ${load()}`);
+          results.push({ label, p95: percentile(frames, 0.95) });
+          expect.soft(drawn, `slides drawn during the drag, ${label}`).toBeGreaterThan(0);
+        }
+      }
+      for (const { label, p95 } of results) expect.soft(p95, `95th percentile frame ms, ${label}`).toBeLessThan(perfLimit(33.4, 'time'));
+    });
+  }
+
+  test('keeps a layer drag over a fine pattern panorama within the frame budget', async () => {
+    test.setTimeout(120_000);
+    launched = await launch();
+    const { page } = launched;
+    await tenSlides(page);
+    await installFillSetter(page);
+    await addRectangle(page);
+    const store = await editorStore(page);
+    const layerId = await store.evaluate((editor) => editor.getState().selection[0] ?? '');
+    expect(layerId).not.toBe('');
+    for (const patternId of ['dots', 'stripes', 'grid']) {
+      await showFill(page, 'panorama', fillOf(patternId, 0.1));
+      await settled(page);
+      const before = await renders(page);
+      await store.evaluate((editor, { id, gestureId }) => {
+        Object.assign(window, {
+          layerDrag: (frame: number) => {
+            editor.dispatch({ type: 'moveLayers', moves: [{ id, dx: Math.sin(frame / 10) * 8, dy: Math.cos(frame / 13) * 6 }], gestureId });
+          },
+        });
+      }, { id: layerId, gestureId: `layer-drag-${patternId}` });
+      const frames = await framesWhile(page, 'layerDrag');
+      const drawn = (await renders(page)) - before;
+      console.log(`layer drag over a ${patternId} panorama at 10 %: frame ms over ${String(frames.length)} frames: ${stats(frames)}; slide renders ${String(drawn)}; load average ${load()}`);
+      expect(drawn).toBeGreaterThanOrEqual(frames.length * perfLimit(0.8, 'ratio'));
+      expect.soft(percentile(frames, 0.95), `95th percentile frame ms, ${patternId}`).toBeLessThan(perfLimit(16.7, 'time'));
+    }
+  });
 });

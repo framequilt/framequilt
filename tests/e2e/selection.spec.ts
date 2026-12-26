@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { Command } from '../../src/renderer/state/commands';
 import type { Layer, Project } from '../../src/shared/model/types';
+import { pauseClock } from './clock';
 import { addPictures } from './images';
 import { close, editorStore, launch, type Launched, root } from './launch';
 import { perfLimit } from './limits';
@@ -495,8 +496,8 @@ test('nudges by 1 and 10 design units and folds a quick run into one undo step',
   const { page } = launched;
   await addShape(page, 'Rectangle');
   await clickAt(page, 660, 1434);
-  // Sent at once: a slow runner must not put more than the length of one nudge run between two keys.
-  await Promise.all([...[0, 1, 2].map(() => page.keyboard.press('ArrowRight')), page.keyboard.press('Shift+ArrowDown')]);
+  await pauseClock(page);
+  for (const key of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'Shift+ArrowDown']) await page.keyboard.press(key);
   expect(await boxOf(page)).toMatchObject({ x: square.x + 3, y: square.y + 10 });
   await page.getByRole('button', { name: 'Undo Move' }).click();
   expect(await boxOf(page)).toMatchObject({ x: square.x, y: square.y });

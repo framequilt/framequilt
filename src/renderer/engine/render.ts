@@ -231,7 +231,7 @@ const drawFill = (scene: Scene, background: PanoramaFill, design: Size, transfor
       drawImageBackground(scene, background, design, transform, area);
       break;
     case 'pattern':
-      if (!drawPattern(ctx, background, area)) scene.warnings.push({ kind: 'unknown-pattern' });
+      if (!drawPattern(ctx, background, transform)) scene.warnings.push({ kind: 'unknown-pattern' });
       break;
   }
 };
