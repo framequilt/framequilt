@@ -32,8 +32,12 @@ test('fails a close that hangs within the limit, attaches what the app was doing
   expect(performance.now() - started).toBeLessThan(closeLimitMs + 10_000);
   expect(error).toBeInstanceOf(Error);
   expect(String(error)).toContain(`did not close within ${String(closeLimitMs)} ms`);
+  // The time of each step tells a slow stop or removal from a slow report.
+  const steps = /report taken after \d+ ms, stop took \d+ ms, wait for the close took \d+ ms, removal took \d+ ms \(removed\); stopped by /;
+  expect(String(error)).toMatch(steps);
   const attachment = test.info().attachments.find(({ name }) => name === 'close hang');
   const report = attachment?.body?.toString() ?? '';
+  expect(report).toMatch(steps);
   expect(report).toContain(`main process ${String(child.pid)}: alive`);
   expect(report).toMatch(/before-quit[\s\S]*window close[\s\S]*window closed[\s\S]*will-quit held/);
   expect(report).toContain('settings.json');
@@ -106,7 +110,7 @@ test('leaves alone a process that holds the number of an app whose main process 
   const members = groupMembers(pid);
   try {
     const { stop } = await inspect(exitedApp(pid), join(tmpdir(), 'no-such-profile'), 'exited');
-    stop();
+    await stop();
     // A signal, if one went out, lands at once; half a second covers the reaping.
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(members.filter(alive)).toEqual(members);
@@ -126,7 +130,7 @@ test('stops the processes left in the group of an app whose main process has exi
   await gone;
   try {
     const { stop } = await inspect(exitedApp(pid), join(tmpdir(), 'no-such-profile'), 'exited');
-    stop();
+    await stop();
     await expect.poll(() => orphans.filter(alive)).toEqual([]);
   } finally {
     for (const orphan of orphans.filter(alive)) process.kill(orphan, 'SIGKILL');

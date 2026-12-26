@@ -229,8 +229,18 @@ export const inspect = async (app: { process: () => Pick<ChildProcess, 'pid' | '
     'settings files in the profile:',
     ...(await settingsFiles(userData, now)).map((line) => `  ${line}`),
   ].join('\n');
-  const stop = (): void => {
-    if (process.platform === 'win32') child.kill();
+  const stop = async (): Promise<string> => {
+    if (process.platform === 'win32') {
+      // Helpers left alive hold the output pipes and profile files; the number is used only while the main process lives, as it may be reused.
+      const tree = exited || pid === 0 ? Promise.reject(new Error('main process exited')) : promisify(execFile)('taskkill', ['/PID', String(pid), '/T', '/F'], { timeout: 10_000 });
+      return tree.then(
+        () => 'by taskkill',
+        (error: unknown) => {
+          child.kill();
+          return `by child.kill(), as taskkill failed: ${String(error)}`;
+        },
+      );
+    }
     // The group signal also reaches helpers started after the listing; once the main process is gone, only listed processes are signalled.
     for (const target of [...(exited || pid === 0 ? [] : [-pid]), ...own.map((row) => row.pid)]) {
       try {
@@ -239,6 +249,7 @@ export const inspect = async (app: { process: () => Pick<ChildProcess, 'pid' | '
         // Gone already.
       }
     }
+    return 'by signals';
   };
   const last = lines.filter(({ line }) => line.startsWith('[out] [quit] ')).at(-1)?.line.slice('[out] [quit] '.length) ?? 'none';
   return { report, stop, summary: `main process ${exited ? 'exited' : 'alive'}, ${String(own.length)} app processes, last quit step: ${last}` };
@@ -259,22 +270,35 @@ export const closeLimitMs = 20_000;
  */
 export const close = async ({ app, userData }: Launched): Promise<void> => {
   const info = test.info();
+  let removing = false;
   try {
     if (info.status === 'failed' || info.status === 'timedOut') {
       const { report } = await inspect(app, userData, `The test ended as ${info.status}; the app before its close`);
       await attach(info, 'app at failure', report);
     }
+    const started = Date.now();
     const closing = app.close();
     if ((await within(closing, closeLimitMs)) !== 'late') return;
     const { report, stop, summary } = await inspect(app, userData, `The app did not close within ${String(closeLimitMs)} ms`);
-    await attach(info, 'close hang', report);
-    stop();
-    const stopped = (await within(closing, 10_000)) !== 'late';
+    const reported = Date.now();
+    const how = await stop();
+    const stopped = Date.now();
+    const closed = (await within(closing, 10_000)) !== 'late';
+    const waited = Date.now();
+    removing = true;
+    const removal = await rm(userData, { recursive: true, force: true, maxRetries: 5 }).then(
+      () => 'removed',
+      (error: unknown) => `not removed: ${String(error)}`,
+    );
+    const steps =
+      `report taken after ${String(reported - started)} ms, stop took ${String(stopped - reported)} ms, ` +
+      `wait for the close took ${String(waited - stopped)} ms, removal took ${String(Date.now() - waited)} ms (${removal}); stopped ${how}`;
+    await attach(info, 'close hang', `${report}\nsteps: ${steps}`);
     throw new Error(
-      `The app did not close within ${String(closeLimitMs)} ms: ${summary}; ${stopped ? 'stopped' : 'still not closed 10 s after the stop'}. See the "close hang" attachment.`,
+      `The app did not close within ${String(closeLimitMs)} ms: ${summary}; ${closed ? 'closed after the stop' : 'still not closed 10 s after the stop'}; ${steps}. See the "close hang" attachment.`,
     );
   } finally {
-    await rm(userData, { recursive: true, force: true, maxRetries: 5 });
+    if (!removing) await rm(userData, { recursive: true, force: true, maxRetries: 5 });
   }
 };
 
