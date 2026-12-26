@@ -6,6 +6,7 @@ import type { Layer, Project } from '../../src/shared/model/types';
 import { addPictures } from './images';
 import { assetStore, editorStore, launch, root, type Launched } from './launch';
 import { perfLimit } from './limits';
+import { recordRedraws, zoomSettled } from './settle';
 
 let launched: Launched | undefined;
 
@@ -22,46 +23,53 @@ for (const failure of ['while it traces a shape', 'before it starts drawing'] as
     const { page } = launched;
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    const canvas = page.locator('canvas.slide-canvas').first();
     const width = page.getByRole('complementary', { name: 'Inspector' }).getByRole('spinbutton', { name: 'Width', exact: true });
     const warnings = page.getByRole('button', { name: '1 warning' });
     await page.getByRole('tab', { name: 'Elements' }).click();
     await page.getByRole('button', { name: 'Rectangle' }).click();
-    await expect.poll(() => canvas.getAttribute('data-renders')).toBe('2');
-    await page.evaluate((kind) => {
-      if (kind === 'while it traces a shape') {
-        // The preview draws off screen; the next rounded rectangle it traces throws once.
-        const proto = OffscreenCanvasRenderingContext2D.prototype;
-        const original = Object.getOwnPropertyDescriptor(proto, 'roundRect');
-        Object.defineProperty(proto, 'roundRect', {
-          configurable: true,
-          value: () => {
-            if (original) Object.defineProperty(proto, 'roundRect', original);
-            throw new Error('draw failed');
-          },
-        });
-        return;
-      }
-      // The next off-screen canvas cannot be made, as when the page is out of memory.
-      const original = globalThis.OffscreenCanvas;
-      Object.defineProperty(globalThis, 'OffscreenCanvas', {
-        configurable: true,
-        writable: true,
-        value: function failing() {
-          globalThis.OffscreenCanvas = original;
-          throw new Error('no canvas');
-        },
-      });
-    }, failure);
+    await expect.poll(() => colourAt(page, 660, 1434)).toBe('#3D5AFE');
+    await zoomSettled(page);
+    const redraws = await recordRedraws(page);
+    await page.evaluate(
+      ({ kind, store }) => {
+        // The changed rectangle fails once per picture size, so a draw for a new window size fails as well and only a second try would succeed.
+        const failed = new Set<number>();
+        const fail = (pictureWidth: number) => {
+          if (store.getState().project.slides[0]?.layers[0]?.w !== 300 || failed.has(pictureWidth)) return;
+          failed.add(pictureWidth);
+          throw new Error('draw failed');
+        };
+        if (kind === 'while it traces a shape') {
+          // The preview draws off screen.
+          const proto = OffscreenCanvasRenderingContext2D.prototype;
+          const original = Object.getOwnPropertyDescriptor(proto, 'roundRect')?.value as typeof proto.roundRect;
+          proto.roundRect = function (...box) {
+            fail(this.canvas.width);
+            original.apply(this, box);
+          };
+          return;
+        }
+        // The off-screen canvas cannot be made, as when the page is out of memory.
+        globalThis.OffscreenCanvas = class extends OffscreenCanvas {
+          constructor(pictureWidth: number, pictureHeight: number) {
+            fail(pictureWidth);
+            super(pictureWidth, pictureHeight);
+          }
+        };
+      },
+      { kind: failure, store: await editorStore(page) },
+    );
     await width.fill('300');
     await page.keyboard.press('Enter');
     await expect(warnings).toBeVisible();
     await warnings.click();
     await expect(page.getByText('This slide could not be drawn.', { exact: false })).toBeVisible();
-    expect(await canvas.getAttribute('data-renders')).toBe('2');
+    expect(await redraws()).toBe(0);
     await page.getByRole('button', { name: /^Undo/ }).click();
-    await expect.poll(() => canvas.getAttribute('data-renders')).toBe('3');
+    // Only a new draw takes the warning away; it is one draw, and it changes the size if the window did while the draws failed.
     await expect(warnings).toBeHidden();
+    await zoomSettled(page);
+    expect(await redraws()).toBeLessThanOrEqual(1);
     expect(errors).toEqual([]);
   });
 }
@@ -90,7 +98,7 @@ const fixtureLayer = async (fixture: string, slide: string, layer: string): Prom
 test('draws images added through the asset store as the background, an image layer and a device screen', async () => {
   launched = await launch();
   const { page } = launched;
-  await expect.poll(() => slideCanvas(page).getAttribute('data-renders')).toBe('1');
+  await expect.poll(async () => Number(await slideCanvas(page).getAttribute('data-renders'))).toBeGreaterThanOrEqual(1);
   const { assets } = await addPictures(page, [
     { width: 1320, height: 2868, colour: '#2F6FED', detail: 0 },
     { width: 400, height: 400, colour: '#E8590C', detail: 0 },
@@ -122,7 +130,7 @@ test('draws images added through the asset store as the background, an image lay
 test('holds ten slides with a 4K image each under the memory budget', async () => {
   launched = await launch();
   const { app, page } = launched;
-  await expect.poll(() => slideCanvas(page).getAttribute('data-renders')).toBe('1');
+  await expect.poll(async () => Number(await slideCanvas(page).getAttribute('data-renders'))).toBeGreaterThanOrEqual(1);
   const { assets, addMs } = await addPictures(
     page,
     Array.from({ length: 10 }, (_, index) => ({ width: 3840, height: 2160, colour: `hsl(${String(index * 36)}, 70%, 50%)`, detail: 400 })),
@@ -174,7 +182,7 @@ test('frees removed images once undo no longer needs them, so memory falls back 
     await page.waitForTimeout(1000);
     return processMegabytes(app);
   };
-  await expect.poll(() => slideCanvas(page).getAttribute('data-renders')).toBe('1');
+  await expect.poll(async () => Number(await slideCanvas(page).getAttribute('data-renders'))).toBeGreaterThanOrEqual(1);
   const store = await editorStore(page);
   const assetsInPage = await assetStore(page);
   const before = await collected();
@@ -218,7 +226,7 @@ for (const where of ['visible', 'out of view'] as const) {
     test.setTimeout(180_000);
     launched = await launch();
     const { app, page } = launched;
-    await expect.poll(() => slideCanvas(page).getAttribute('data-renders')).toBe('1');
+    await expect.poll(async () => Number(await slideCanvas(page).getAttribute('data-renders'))).toBeGreaterThanOrEqual(1);
     const store = await editorStore(page);
     const index = where === 'visible' ? 0 : 9;
     const slideId = await store.evaluate((editor, last) => {
@@ -242,6 +250,8 @@ for (const where of ['visible', 'out of view'] as const) {
       await store.evaluate((editor, asset) => {
         editor.dispatch({ type: 'removeAsset', sha256: asset });
       }, sha256);
+      // The white picture of the removal must land here, or the next cycle takes it for the draw of its own image.
+      if (where === 'visible') await expect.poll(() => colourAt(page, 10, 10, index)).toBe('#FFFFFF');
     }
     await page.waitForTimeout(800);
     if (where === 'out of view') expect(await slideCanvas(page, index).evaluate((node) => (node as HTMLCanvasElement).width)).toBe(0);

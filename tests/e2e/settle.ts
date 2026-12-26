@@ -25,3 +25,36 @@ export const zoomSettled = async (page: Page) => {
   await expect.poll(drawnForZoom, { message: 'the current slide picture is drawn for the zoom shown' }).toBe(true);
   await settle(page);
 };
+
+// Runs in the page, so it must not use anything from this module.
+const countRedraws = (): void => {
+  const page = window as unknown as { redraws: number };
+  const sizes = new WeakMap<HTMLCanvasElement, string>();
+  const sizeOf = (canvas: HTMLCanvasElement) => `${String(canvas.width)}x${String(canvas.height)}`;
+  page.redraws = 0;
+  for (const canvas of document.querySelectorAll<HTMLCanvasElement>('canvas.slide-canvas[data-renders]')) sizes.set(canvas, sizeOf(canvas));
+  new MutationObserver((draws) => {
+    for (const { target } of draws) {
+      const canvas = target as HTMLCanvasElement;
+      const size = sizeOf(canvas);
+      if (sizes.get(canvas) === size) page.redraws += 1;
+      sizes.set(canvas, size);
+    }
+  }).observe(document, { subtree: true, attributeFilter: ['data-renders'] });
+};
+
+/**
+ * Counts, from now on and again from the start of the page after a reload, the slide draws that keep the picture size of the draw before.
+ * Only the project asks for those: a draw for a new window size, which can come at any time, always changes the size.
+ */
+export const recordRedraws = async (page: Page): Promise<() => Promise<number>> => {
+  await page.clock.install();
+  await page.addInitScript(countRedraws);
+  await page.evaluate(countRedraws);
+  return async () => {
+    // Runs the page's timers ahead, so a draw that one of them still holds back is counted too.
+    await page.clock.runFor(1000);
+    await settle(page);
+    return page.evaluate(() => (window as unknown as { redraws: number }).redraws);
+  };
+};
