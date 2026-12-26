@@ -5,6 +5,8 @@ import { provideFont } from '../../../src/renderer/canvas/providers';
 import { decodeImage } from '../../../src/renderer/decode-image';
 import { encodePng } from '../../../src/renderer/engine/png';
 import { renderSlide, type Context2D, type Providers, type RenderWarning } from '../../../src/renderer/engine/render';
+import { applyCommand, type EditCommand } from '../../../src/renderer/state/commands';
+import { createEditorState } from '../../../src/renderer/state/editor';
 import { placeScreenshots } from '../../../src/renderer/state/screenshots';
 import type { Project } from '../../../src/shared/model/types';
 
@@ -19,6 +21,8 @@ export type Harness = {
   renderThroughStore: (request: Omit<RenderRequest, 'path'>) => Promise<StoreRenderResult>;
   /** The app's bulk screenshot placement, run here because the device pack it reads is JSON only the page bundle can import. */
   placeScreenshots: typeof placeScreenshots;
+  /** One editor command applied to the project, as the app applies it; ids it makes up are counted from 1. */
+  runCommand: (project: Project, command: EditCommand) => Project;
   securityViolations: () => string[];
   /** Test-only: tries one fetch so the offline spec can show that a blocked attempt is recorded. */
   attemptFetch: (url: string) => Promise<void>;
@@ -185,5 +189,10 @@ const attemptFetch = async (url: string): Promise<void> => {
   await fetch(url).catch(() => undefined);
 };
 
-const harness: Harness = { renderFixture, renderThroughStore, placeScreenshots, securityViolations: () => [...securityViolations], attemptFetch };
+const runCommand = (project: Project, command: EditCommand): Project => {
+  let next = 0;
+  return applyCommand(createEditorState(project), command, { newId: () => `made-${String((next += 1))}`, assetBytes: () => 0 }).project;
+};
+
+const harness: Harness = { renderFixture, renderThroughStore, placeScreenshots, runCommand, securityViolations: () => [...securityViolations], attemptFetch };
 Object.assign(window, harness);

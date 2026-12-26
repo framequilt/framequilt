@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { placePoint, rotatePoint } from '../../../../src/renderer/engine/geometry';
 import { panoramaStrip } from '../../../../src/renderer/engine/strip';
 import { applyCommand, type Command, type LayerPatch, type UnsetKey } from '../../../../src/renderer/state/commands';
 import { createEditorState, type EditorState } from '../../../../src/renderer/state/editor';
-import type { Asset, Layer, Point, Project } from '../../../../src/shared/model/types';
+import type { Asset, Layer, PanoramaFill, Point, Project } from '../../../../src/shared/model/types';
 import { deps, deviceLayer, group, imageLayer, layer, layersOf, projectWith, run, shape, stateWith } from './fixtures';
 
 const ids = (state: EditorState, slideIndex = 0): string[] => layersOf(state, slideIndex).map((candidate) => candidate.id);
@@ -639,6 +639,145 @@ describe('slide commands', () => {
     const glow = { colour: '#FFFFFF', x: 0.5, y: 0.5, radius: 0.5, opacity: 1 };
     unchanged(three(), { type: 'setSlideBackground', slideId: 'slide-1', background: { type: 'mesh', base: '#000000', glows: Array.from({ length: 6 }, () => glow) } });
     unchanged(three(), { type: 'setSlideBackground', slideId: 'slide-1', background: { type: 'solid', colour: '#000000', grain: 1.5 } });
+  });
+});
+
+describe('background and panorama commands', () => {
+  const sea: PanoramaFill = { type: 'gradient', kind: 'linear', angle: 90, stops: [{ colour: '#003366', position: 0 }, { colour: '#66CCFF', position: 1 }] };
+  const four = (): EditorState => stateWith([], [], [], []);
+  // One id source per test, so panoramas made in later steps never reuse an earlier id.
+  let editorDeps = deps();
+  beforeEach(() => {
+    editorDeps = deps();
+  });
+  const step = (state: EditorState, command: Command): EditorState => run(state, command, editorDeps);
+  const backgrounds = (state: EditorState) => state.project.slides.map((slide) => slide.background);
+  const panoramaOf = (state: EditorState, index: number): string | undefined => {
+    const background = state.project.slides[index]?.background;
+    return background?.type === 'panorama' ? background.panoramaId : undefined;
+  };
+  const strip = (state: EditorState, index: number) => {
+    const slide = state.project.slides[index];
+    const id = panoramaOf(state, index);
+    if (!slide || id === undefined) return null;
+    const { index: at, slides } = panoramaStrip(state.project, slide, id);
+    return { at, count: slides.length };
+  };
+  const panoramic = (slideIds: string[] = ['slide-0', 'slide-1', 'slide-2']): EditorState => step(four(), { type: 'createPanorama', slideIds, background: sea });
+
+  it('sets one fill on every listed slide as one undo step', () => {
+    const after = step(four(), { type: 'setSlidesBackground', slideIds: ['slide-1', 'slide-3'], background: { type: 'solid', colour: '#123456' } });
+    expect(backgrounds(after).map((background) => background.type === 'solid' && background.colour)).toEqual(['#FFFFFF', '#123456', '#FFFFFF', '#123456']);
+  });
+
+  it('refuses a fill for no slide, a missing slide or a fill out of range', () => {
+    unchanged(four(), { type: 'setSlidesBackground', slideIds: [], background: sea });
+    unchanged(four(), { type: 'setSlidesBackground', slideIds: ['missing'], background: sea });
+    unchanged(four(), { type: 'setSlidesBackground', slideIds: ['slide-0'], background: { ...sea, angle: 400 } });
+    // The same fill object again changes nothing and leaves no undo step.
+    const set = step(four(), { type: 'setSlidesBackground', slideIds: ['slide-0'], background: sea });
+    unchanged(set, { type: 'setSlidesBackground', slideIds: ['slide-0'], background: sea });
+  });
+
+  it('joins neighbouring slides into one panorama that holds the fill once', () => {
+    const after = panoramic(['slide-2', 'slide-1']);
+    expect(after.project.panoramas).toEqual([{ id: panoramaOf(after, 1), background: sea }]);
+    expect(panoramaOf(after, 2)).toBe(panoramaOf(after, 1));
+    expect([panoramaOf(after, 0), panoramaOf(after, 3)]).toEqual([undefined, undefined]);
+    expect([strip(after, 1), strip(after, 2)]).toEqual([{ at: 0, count: 2 }, { at: 1, count: 2 }]);
+  });
+
+  it('refuses a panorama of one slide, of slides with a gap, or of slides from two size groups', () => {
+    unchanged(four(), { type: 'createPanorama', slideIds: ['slide-1'], background: sea });
+    unchanged(four(), { type: 'createPanorama', slideIds: ['slide-0', 'slide-2'], background: sea });
+    const start = four();
+    const other = { ...start, project: { ...start.project, sizeGroups: [...start.project.sizeGroups, { id: 'tablet', label: 'Tablet', designSpace: { width: 100, height: 100 }, targetSizeIds: ['ipad-13'] }], slides: start.project.slides.map((slide, index) => (index === 1 ? { ...slide, groupId: 'tablet' } : slide)) } };
+    unchanged(other, { type: 'createPanorama', slideIds: ['slide-0', 'slide-1'], background: sea });
+  });
+
+  it('changes the fill of the whole panorama', () => {
+    const start = panoramic();
+    const after = step(start, { type: 'setPanoramaBackground', panoramaId: panoramaOf(start, 0) ?? '', background: { type: 'solid', colour: '#ABCDEF' } });
+    expect(after.project.panoramas[0]?.background).toEqual({ type: 'solid', colour: '#ABCDEF' });
+    expect(backgrounds(after)).toEqual(backgrounds(start));
+  });
+
+  it('gives a slide removed from a panorama its own copy of the fill and keeps the others joined', () => {
+    const after = step(panoramic(), { type: 'leavePanorama', slideId: 'slide-0' });
+    expect(after.project.slides[0]?.background).toEqual(sea);
+    expect([strip(after, 1), strip(after, 2)]).toEqual([{ at: 0, count: 2 }, { at: 1, count: 2 }]);
+  });
+
+  it('turns a panorama with one slide left into a plain background', () => {
+    const after = step(panoramic(['slide-0', 'slide-1']), { type: 'leavePanorama', slideId: 'slide-1' });
+    expect(backgrounds(after).slice(0, 2)).toEqual([sea, sea]);
+    expect(after.project.panoramas).toEqual([]);
+  });
+
+  it('ends a panorama whose slides all get another fill', () => {
+    const after = step(panoramic(), { type: 'setSlidesBackground', slideIds: ['slide-0', 'slide-1', 'slide-2', 'slide-3'], background: { type: 'solid', colour: '#000000' } });
+    expect(after.project.panoramas).toEqual([]);
+  });
+
+  it('keeps the rest of a panorama joined when one of its slides is deleted, and ends it at one slide', () => {
+    const fewer = step(panoramic(), { type: 'deleteSlide', slideId: 'slide-1' });
+    expect([strip(fewer, 0), strip(fewer, 1)]).toEqual([{ at: 0, count: 2 }, { at: 1, count: 2 }]);
+    const last = step(fewer, { type: 'deleteSlide', slideId: 'slide-0' });
+    expect(last.project.slides[0]?.background).toEqual(sea);
+    expect(last.project.panoramas).toEqual([]);
+  });
+
+  it('lets the copy of a panorama slide join the panorama beside its original', () => {
+    const after = step(panoramic(), { type: 'duplicateSlide', slideId: 'slide-1', name: 'Copy' });
+    expect([0, 1, 2, 3].map((index) => strip(after, index))).toEqual([0, 1, 2, 3].map((at) => ({ at, count: 4 })));
+  });
+
+  it('splits a panorama that a move breaks apart, giving each run of slides its own panorama and a lone slide its own fill', () => {
+    // slide-0 moves to the end: slides 1 and 2 stay joined, slide-0 stands alone after the plain slide-3.
+    const moved = step(panoramic(), { type: 'reorderSlide', slideId: 'slide-0', index: 3 });
+    expect(moved.project.slides.map((slide) => slide.id)).toEqual(['slide-1', 'slide-2', 'slide-3', 'slide-0']);
+    expect([strip(moved, 0), strip(moved, 1)]).toEqual([{ at: 0, count: 2 }, { at: 1, count: 2 }]);
+    expect(moved.project.slides[3]?.background).toEqual(sea);
+    // A plain slide moved into the middle of four: two runs of two, each its own panorama with the same fill.
+    const wide = step(four(), { type: 'createPanorama', slideIds: ['slide-0', 'slide-1', 'slide-2', 'slide-3'], background: sea });
+    const added = step(wide, { type: 'addSlide', name: 'Plain' });
+    const split = step(added, { type: 'reorderSlide', slideId: added.slideId, index: 2 });
+    expect(split.project.panoramas).toHaveLength(2);
+    expect(split.project.panoramas.map((panorama) => panorama.background)).toEqual([sea, sea]);
+    expect([0, 1, 3, 4].map((index) => strip(split, index))).toEqual([{ at: 0, count: 2 }, { at: 1, count: 2 }, { at: 0, count: 2 }, { at: 1, count: 2 }]);
+  });
+
+  it('gives every slide its own copy of a fill in one step, ending the panorama they shared', () => {
+    const after = step(panoramic(), { type: 'setSlidesBackground', slideIds: ['slide-0', 'slide-1', 'slide-2', 'slide-3'], background: sea });
+    expect(after.project.panoramas).toEqual([]);
+    expect(backgrounds(after)).toEqual([sea, sea, sea, sea]);
+  });
+
+  it('puts the slides in a new order as one step, keeping a panorama moved as a block joined', () => {
+    const start = panoramic(['slide-1', 'slide-2']);
+    const after = step(start, { type: 'setSlideOrder', slideIds: ['slide-1', 'slide-2', 'slide-0', 'slide-3'] });
+    expect(after.project.slides.map((slide) => slide.id)).toEqual(['slide-1', 'slide-2', 'slide-0', 'slide-3']);
+    expect(after.project.panoramas).toEqual(start.project.panoramas);
+    expect([strip(after, 0), strip(after, 1)]).toEqual([{ at: 0, count: 2 }, { at: 1, count: 2 }]);
+  });
+
+  it('reverses the whole order in one step', () => {
+    const after = step(four(), { type: 'setSlideOrder', slideIds: ['slide-3', 'slide-2', 'slide-1', 'slide-0'] });
+    expect(after.project.slides.map((slide) => slide.id)).toEqual(['slide-3', 'slide-2', 'slide-1', 'slide-0']);
+  });
+
+  it('refuses an order that is not the slides of the project', () => {
+    unchanged(four(), { type: 'setSlideOrder', slideIds: ['slide-0', 'slide-1', 'slide-2'] });
+    unchanged(four(), { type: 'setSlideOrder', slideIds: ['slide-0', 'slide-1', 'slide-2', 'slide-2'] });
+    unchanged(four(), { type: 'setSlideOrder', slideIds: ['slide-0', 'slide-1', 'slide-2', 'slide-3'] });
+  });
+
+  it('moves slides out of an older panorama into a new one, ending the older one when one slide is left', () => {
+    const start = panoramic(['slide-0', 'slide-1']);
+    const after = step(start, { type: 'createPanorama', slideIds: ['slide-1', 'slide-2'], background: { type: 'solid', colour: '#00FF00' } });
+    expect(after.project.panoramas).toHaveLength(1);
+    expect(after.project.slides[0]?.background).toEqual(sea);
+    expect([strip(after, 1), strip(after, 2)]).toEqual([{ at: 0, count: 2 }, { at: 1, count: 2 }]);
   });
 });
 

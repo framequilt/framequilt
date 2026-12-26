@@ -21,7 +21,7 @@ import { announce } from '../announce';
 import { useAssetStore, useEditorState, useEditorStore } from '../editor';
 import { runLayerAction } from '../layer-actions';
 import { followPointer } from '../pointer';
-import { copyName, dropSlot, reorderedSlides, reorderMoves } from '../slide-order';
+import { copyName, dropSlot, reorderedSlides } from '../slide-order';
 import { alignCommand, distributeCommand, nudgeCommand, selectionBounds, type NudgeDirection } from '../state/selection';
 import { slideCorners } from '../state/tree';
 import { canAct, type LayerAction } from './actions';
@@ -43,6 +43,7 @@ import { Warnings } from './Warnings';
 import { assetDragType, carriesImages, transferredFiles } from '../import-files';
 import { addToLibrary, placeImages, setScreenshot } from '../upload-actions';
 import { useUploads } from '../uploads';
+import { chosenSlides, useSlidePick } from '../slide-pick';
 
 export type CanvasHandle = {
   zoomIn: () => void;
@@ -116,7 +117,7 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
   const [dpr, setDpr] = useState(window.devicePixelRatio);
   const [snap, setSnap] = useState(true);
   const [menu, setMenu] = useState<{ at: { x: number; y: number }; onLayer: boolean } | null>(null);
-  const [picked, setPicked] = useState<Id[]>([]);
+  const [picked, setPicked] = useSlidePick();
   const [renaming, setRenaming] = useState<Id | null>(null);
   const [notesFor, setNotesFor] = useState<{ id: Id; at: { x: number; y: number } } | null>(null);
   const [slideDrop, setSlideDrop] = useState<number | null>(null);
@@ -152,7 +153,7 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
   const addSlideWidth = (zoom: number): number => Math.max(44, currentBox.width * zoom * 0.4);
   // The slides acted on together; the current slide is always one of them.
   const slideIds = slides.map((slide) => slide.id);
-  const chosen = picked.includes(slideId) ? slideIds.filter((id) => picked.includes(id)) : [slideId];
+  const chosen = chosenSlides(slideIds, picked, slideId);
 
   useEffect(() => {
     preview.update({ project, locale, groupId: sizeGroupId, sizeId });
@@ -449,14 +450,11 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
     return current.project.slides.filter((slide) => slide.groupId === current.sizeGroupId).map((slide) => slide.id);
   };
 
-  // Several commands share one gesture id, so acting on several slides is one undo step.
+  // One command for the whole move, so a panorama moved as a block is never split on the way.
   const moveSlides = (ids: readonly Id[], slot: number): void => {
-    const current = store.getState().project.slides.map((slide) => slide.id);
-    const group = groupOrder();
-    const moves = reorderMoves(current, reorderedSlides(current, group, ids, slot));
-    if (moves.length === 0) return;
-    const gestureId = crypto.randomUUID();
-    for (const move of moves) store.dispatch({ type: 'reorderSlide', slideId: move.id, index: move.index, gestureId });
+    const before = store.getState().project;
+    store.dispatch({ type: 'setSlideOrder', slideIds: reorderedSlides(before.slides.map((slide) => slide.id), groupOrder(), ids, slot) });
+    if (store.getState().project === before) return;
     const after = groupOrder();
     const [only] = ids;
     announce(ids.length === 1 && only !== undefined ? t('announce.slideMoved', { position: after.indexOf(only) + 1, total: after.length }) : t('announce.slidesMoved', { count: ids.length }));

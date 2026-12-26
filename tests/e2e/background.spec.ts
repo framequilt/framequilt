@@ -1,0 +1,894 @@
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import type { Background, PanoramaFill, Project } from '../../src/shared/model/types';
+import { addPictures } from './images';
+import { editorStore, launch, type Launched } from './launch';
+import { settle } from './settle';
+
+let launched: Launched | undefined;
+
+test.afterEach(async () => {
+  if (!launched) return;
+  await launched.app.close();
+  await rm(launched.userData, { recursive: true, force: true });
+  launched = undefined;
+});
+
+const project = async (page: Page): Promise<Project> => (await editorStore(page)).evaluate((store) => store.getState().project);
+const backgrounds = async (page: Page): Promise<Background[]> => (await project(page)).slides.map((slide) => slide.background);
+const fillOf = async (page: Page, index = 0): Promise<PanoramaFill | undefined> => {
+  const current = await project(page);
+  const background = current.slides[index]?.background;
+  return background?.type === 'panorama' ? current.panoramas.find((panorama) => panorama.id === background.panoramaId)?.background : background;
+};
+const undo = (page: Page) => page.getByRole('button', { name: /^Undo/ });
+const panel = (page: Page) => page.getByRole('tabpanel', { name: 'Background' });
+const announcement = (page: Page) => page.getByTestId('announcement');
+const white: Background = { type: 'solid', colour: '#FFFFFF' };
+
+const open = async (page: Page): Promise<void> => {
+  await page.getByRole('tab', { name: 'Background' }).click();
+  await expect(panel(page).getByRole('group', { name: 'Presets' })).toBeVisible();
+};
+
+const addSlides = async (page: Page, count: number): Promise<void> => {
+  await (await editorStore(page)).evaluate((store, total) => {
+    for (let index = 0; index < total; index += 1) store.dispatch({ type: 'addSlide', name: `Slide ${String(index + 2)}` });
+    store.dispatch({ type: 'setCurrentSlide', slideId: store.getState().project.slides[0]?.id ?? '' });
+  }, count);
+  await expect(page.getByRole('listbox', { name: 'Slides' }).getByRole('option')).toHaveCount(count + 1);
+};
+
+// Two equal readings of the box, so a layout still settling after the last action never moves the target.
+const stillBox = async (page: Page, locator: ReturnType<Page['locator']>) => {
+  let before = await locator.boundingBox();
+  for (;;) {
+    await settle(page);
+    const after = await locator.boundingBox();
+    if (before && after && before.x === after.x && before.y === after.y && before.width === after.width && before.height === after.height) return after;
+    before = after;
+  }
+};
+
+test('applies a preset from the grid by pointer or keyboard as one undo step, and finds presets by name', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  const presets = panel(page).getByRole('group', { name: 'Presets' });
+  await presets.getByRole('button', { name: 'Tide' }).click();
+  expect(await fillOf(page)).toMatchObject({ type: 'gradient', kind: 'linear', stops: [{ colour: '#0E4D64' }, { colour: '#3FB5A3' }] });
+  await expect(presets.getByRole('button', { name: 'Tide' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(undo(page)).toHaveAccessibleName('Undo Background preset');
+  await expect(announcement(page)).toHaveText('Tide background applied.');
+  await undo(page).click();
+  expect(await backgrounds(page)).toEqual([white]);
+
+  // One tab stop: the arrow keys move between presets and Enter applies the focused one.
+  await presets.getByRole('button', { name: 'Paper' }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(presets.getByRole('button', { name: 'Frost' })).toBeFocused();
+  await expect(presets.locator('[tabindex="0"]')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  expect(await fillOf(page)).toMatchObject({ type: 'gradient', angle: 200 });
+
+  await panel(page).getByRole('searchbox', { name: 'Search presets' }).fill('NÎGHT BLOOM');
+  await expect(presets.getByRole('button')).toHaveCount(1);
+  await panel(page).getByRole('searchbox', { name: 'Search presets' }).fill('lagôon');
+  await expect(presets.getByRole('button', { name: 'Lagoon' })).toBeVisible();
+});
+
+test('switches style keeping the first colour and grain, and gets back the values a style had in the same visit', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('group', { name: 'Presets' }).getByRole('button', { name: 'Ember' }).click();
+  await panel(page).getByRole('radio', { name: 'Solid' }).check();
+  expect(await fillOf(page)).toEqual({ type: 'solid', colour: '#3A0F2E', grain: 0.06 });
+  await expect(undo(page)).toHaveAccessibleName('Undo Background style');
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  expect(await fillOf(page)).toMatchObject({ type: 'gradient', angle: 135, stops: [{ colour: '#3A0F2E' }, { colour: '#C2374F' }, { colour: '#F59E57' }] });
+});
+
+test('builds a three-stop gradient by keyboard alone, each change one undo step', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Solid' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(panel(page).getByRole('radio', { name: 'Gradient' })).toBeChecked();
+  const fill = await fillOf(page);
+  expect(fill?.type === 'gradient' && fill.stops).toHaveLength(2);
+  await panel(page).getByRole('button', { name: 'Add stop' }).focus();
+  await page.keyboard.press('Enter');
+  const third = panel(page).getByRole('slider', { name: 'Stop 3' });
+  await expect(third).toBeFocused();
+  await expect(announcement(page)).toHaveText('Stop added at 50 %.');
+  await Promise.all([page.keyboard.press('ArrowRight'), page.keyboard.press('ArrowRight'), page.keyboard.press('ArrowRight')]);
+  await expect(third).toHaveAttribute('aria-valuenow', '53');
+  const built = await fillOf(page);
+  expect(built?.type === 'gradient' && built.stops.map((stop) => stop.position)).toEqual([0, 1, 0.53]);
+  await undo(page).click();
+  const unmoved = await fillOf(page);
+  expect(unmoved?.type === 'gradient' && unmoved.stops.map((stop) => stop.position)).toEqual([0, 1, 0.5]);
+  await undo(page).click();
+  const removed = await fillOf(page);
+  expect(removed?.type === 'gradient' && removed.stops).toHaveLength(2);
+  // Delete on a focused stop removes it, but never below two.
+  await panel(page).getByRole('slider', { name: 'Stop 1' }).focus();
+  await page.keyboard.press('Delete');
+  const kept = await fillOf(page);
+  expect(kept?.type === 'gradient' && kept.stops).toHaveLength(2);
+});
+
+test('adds a stop where the bar is clicked and moves a stop by dragging, one undo step per drag', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  const bar = panel(page).getByRole('group', { name: 'Colour stops' });
+  await bar.scrollIntoViewIfNeeded();
+  const box = await stillBox(page, bar);
+  await page.mouse.click(box.x + box.width * 0.25, box.y + box.height / 2);
+  const added = await fillOf(page);
+  expect(added?.type === 'gradient' && added.stops[2]?.position).toBeCloseTo(0.25, 1);
+  const handle = panel(page).getByRole('slider', { name: 'Stop 3' });
+  const start = await stillBox(page, handle);
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  for (const fraction of [0.4, 0.55, 0.7]) await page.mouse.move(box.x + box.width * fraction, box.y + box.height / 2);
+  await page.mouse.up();
+  const moved = await fillOf(page);
+  expect(moved?.type === 'gradient' && moved.stops[2]?.position).toBeCloseTo(0.7, 1);
+  await undo(page).click();
+  const back = await fillOf(page);
+  expect(back?.type === 'gradient' && back.stops[2]?.position).toBeCloseTo(0.25, 1);
+});
+
+test('moves a mesh glow with the pad by pointer and arrow keys, and adds glows that do not cover each other', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+  const pad = panel(page).getByRole('group', { name: 'Glow positions' });
+  await pad.scrollIntoViewIfNeeded();
+  const box = await stillBox(page, pad);
+  const dot = pad.getByRole('button', { name: /^Glow 1,/ });
+  const start = await stillBox(page, dot);
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  for (const fraction of [0.5, 0.6, 0.7]) await page.mouse.move(box.x + box.width * fraction, box.y + box.height * fraction);
+  await page.mouse.up();
+  const dragged = await fillOf(page);
+  expect(dragged?.type === 'mesh' && dragged.glows[0]?.x).toBeCloseTo(0.7, 1);
+  expect(dragged?.type === 'mesh' && dragged.glows[0]?.y).toBeCloseTo(0.7, 1);
+  await expect(undo(page)).toHaveAccessibleName('Undo Background change');
+  await dot.focus();
+  await Promise.all([page.keyboard.press('ArrowUp'), page.keyboard.press('ArrowLeft'), page.keyboard.press('ArrowLeft')]);
+  const before = dragged?.type === 'mesh' ? dragged.glows[0] : undefined;
+  await expect.poll(async () => {
+    const keyed = await fillOf(page);
+    return keyed?.type === 'mesh' ? [keyed.glows[0]?.x, keyed.glows[0]?.y] : [];
+  }).toEqual([Number(((before?.x ?? 0) - 0.02).toFixed(2)), Number(((before?.y ?? 0) - 0.01).toFixed(2))]);
+  await undo(page).click();
+  expect(await fillOf(page)).toEqual(dragged);
+  await panel(page).getByRole('button', { name: 'Add glow' }).click();
+  await expect(announcement(page)).toHaveText('Glow added.');
+  const two = await fillOf(page);
+  const [first, second] = two?.type === 'mesh' ? two.glows : [];
+  expect(second).toBeDefined();
+  expect([second?.x, second?.y]).not.toEqual([first?.x, first?.y]);
+});
+
+test('sets an image from the library as the background with blur, and shows plainly when that image is deleted', async () => {
+  launched = await launch();
+  const { page } = launched;
+  const { assets } = await addPictures(page, [{ width: 600, height: 1200, colour: '#2F6FED', detail: 0, name: 'Sky.png' }]);
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Image' }).check();
+  // Choosing the style alone changes nothing until an image is picked.
+  expect(await backgrounds(page)).toEqual([white]);
+  await panel(page).getByRole('group', { name: 'Library images' }).getByRole('button').first().click();
+  expect(await fillOf(page)).toMatchObject({ type: 'image', asset: assets[0]?.sha256, blur: 0 });
+  await expect(announcement(page)).toHaveText('Image 600 × 1200 set as the background.');
+  const blur = panel(page).getByRole('spinbutton', { name: 'Blur' });
+  await blur.fill('24');
+  await blur.press('Enter');
+  expect(await fillOf(page)).toMatchObject({ type: 'image', blur: 24 });
+  await undo(page).click();
+  expect(await fillOf(page)).toMatchObject({ type: 'image', blur: 0 });
+
+  await page.getByRole('tab', { name: 'Uploads' }).click();
+  await page.getByRole('button', { name: 'Delete image', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('the background');
+  await dialog.getByRole('button', { name: 'Delete image' }).click();
+  expect(await backgrounds(page)).toEqual([white]);
+  await open(page);
+  await expect(panel(page).getByRole('status')).toHaveText(/deleted from the library, so the background is plain white/);
+});
+
+test('applies the background to every slide of the size group as one undo step', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addSlides(page, 2);
+  await open(page);
+  await panel(page).getByRole('group', { name: 'Presets' }).getByRole('button', { name: 'Halo' }).click();
+  await panel(page).getByRole('radio', { name: 'All slides' }).check();
+  const [first, ...rest] = await backgrounds(page);
+  expect(rest).toEqual([first, first]);
+  await expect(announcement(page)).toHaveText('Background applied to all 3 slides.');
+  // While All slides is on, an edit goes to every slide.
+  await panel(page).getByRole('radio', { name: 'Solid' }).check();
+  expect(new Set((await backgrounds(page)).map((background) => JSON.stringify(background))).size).toBe(1);
+  await undo(page).click();
+  await undo(page).click();
+  expect((await backgrounds(page)).slice(1)).toEqual([white, white]);
+});
+
+const edgeColumns = (page: Page, index: number) =>
+  page.locator('canvas.slide-canvas').nth(index).evaluate((node) => {
+    const canvas = node as HTMLCanvasElement;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    const column = (x: number): number[] => [...(context?.getImageData(x, 0, 1, canvas.height).data ?? [])];
+    return { left: column(0), right: column(canvas.width - 1), width: canvas.width };
+  });
+
+test('makes a panorama across three picked slides that joins at the seams, edits it as one, removes a slide and refuses a gap', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addSlides(page, 3);
+  for (let step = 0; step < 6; step += 1) await page.getByRole('button', { name: 'Zoom out' }).click();
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  const angle = panel(page).getByRole('spinbutton', { name: 'Angle' });
+  await angle.fill('90');
+  await angle.press('Enter');
+  const captions = page.getByTestId('slide-caption');
+  await captions.nth(0).click();
+  await captions.nth(2).click({ modifiers: ['Shift'] });
+  await expect(page.locator('[role="option"][aria-selected="true"]')).toHaveCount(3);
+  await panel(page).getByRole('radio', { name: 'Panorama' }).check();
+  await expect(announcement(page)).toHaveText('Panorama made across 3 slides.');
+  const made = await project(page);
+  expect(made.panoramas).toHaveLength(1);
+  expect(made.slides.slice(0, 3).map((slide) => slide.background)).toEqual(Array.from({ length: 3 }, () => ({ type: 'panorama', panoramaId: made.panoramas[0]?.id })));
+  expect(made.slides[3]?.background).toEqual(white);
+  await expect(panel(page).getByText('This slide shares one panorama with 3 slides.', { exact: false })).toBeVisible();
+  await expect(undo(page)).toHaveAccessibleName('Undo Make panorama');
+
+  // A gradient across the strip changes slowly from column to column; a slide drawn on its own would jump back to the first colour.
+  await expect.poll(async () => {
+    const strips = await Promise.all([0, 1, 2].map((index) => edgeColumns(page, index)));
+    let largest = 0;
+    for (const [left, right] of [[strips[0], strips[1]], [strips[1], strips[2]]] as const) {
+      left?.right.forEach((value, i) => {
+        largest = Math.max(largest, Math.abs(value - (right?.left[i] ?? 0)));
+      });
+    }
+    return largest;
+  }).toBeLessThanOrEqual(4);
+
+  // An edit while the panorama is shown changes the shared fill.
+  await panel(page).getByRole('radio', { name: 'Radial' }).check();
+  expect((await project(page)).panoramas[0]?.background).toMatchObject({ kind: 'radial' });
+  await panel(page).getByRole('button', { name: 'Remove from panorama' }).click();
+  await expect(announcement(page)).toHaveText('This slide now has its own background.');
+  const left = await project(page);
+  expect(left.slides[0]?.background).toMatchObject({ type: 'gradient', kind: 'radial' });
+  expect(left.slides.slice(1, 3).every((slide) => slide.background.type === 'panorama')).toBe(true);
+  await undo(page).click();
+  await undo(page).click();
+  await undo(page).click();
+  expect((await project(page)).panoramas).toEqual([]);
+
+  await captions.nth(0).click();
+  await captions.nth(2).click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] });
+  await panel(page).getByRole('radio', { name: 'Panorama' }).click();
+  await expect(panel(page).getByText('The picked slides have a gap', { exact: false })).toBeVisible();
+  await expect(panel(page).getByRole('radio', { name: 'Panorama' })).not.toBeChecked();
+  expect((await project(page)).panoramas).toEqual([]);
+});
+
+test('shows a mixed state for picked slides with different backgrounds and still applies a change to all of them', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addSlides(page, 1);
+  await (await editorStore(page)).evaluate((store) => {
+    const second = store.getState().project.slides[1];
+    const stops = [{ colour: '#123456', position: 0 }, { colour: '#FFFFFF', position: 1 }];
+    if (second) store.dispatch({ type: 'setSlideBackground', slideId: second.id, background: { type: 'gradient', kind: 'linear', angle: 90, stops } });
+  });
+  await open(page);
+  const captions = page.getByTestId('slide-caption');
+  await captions.nth(0).click();
+  await captions.nth(1).click({ modifiers: ['Shift'] });
+  await expect(panel(page).getByText('The 2 picked slides have different backgrounds.', { exact: false })).toBeVisible();
+  await expect(panel(page).getByRole('radio', { name: 'Solid' })).not.toBeChecked();
+  await expect(panel(page).getByRole('radio', { name: '2 slides' })).toBeChecked();
+  await panel(page).getByRole('group', { name: 'Presets' }).getByRole('button', { name: 'Meadow' }).click();
+  const [first, second] = await backgrounds(page);
+  expect(second).toEqual(first);
+  await expect(panel(page).getByText('different backgrounds', { exact: false })).toBeHidden();
+});
+
+// Elements wider than the section, or text cut inside its own box; the visually hidden live text is left out, and so is a
+// name cut with an ellipsis whose button carries it whole as its title.
+const overflowing = (page: Page) =>
+  page.evaluate(() => {
+    const body = document.querySelector('.section-body')?.getBoundingClientRect();
+    if (!body) return ['no section'];
+    return [...document.querySelectorAll('.background-panel *')]
+      .filter((node) => !node.closest('.visually-hidden') && node.getClientRects().length > 0)
+      .filter((node) => {
+        const box = node.getBoundingClientRect();
+        const named = getComputedStyle(node).textOverflow === 'ellipsis' && node.closest('[title]')?.getAttribute('title') === node.textContent;
+        const cut = node instanceof HTMLElement && !(node instanceof HTMLInputElement) && node.children.length === 0 && !named && node.scrollWidth > node.clientWidth + 1;
+        return box.left < body.left - 0.5 || box.right > body.right + 0.5 || cut;
+      })
+      .map((node) => `${node.tagName.toLowerCase()}.${node.className} ${node.textContent}`.slice(0, 80));
+  });
+
+const everyStyle = async (page: Page, label: string): Promise<void> => {
+  for (const theme of ['dark', 'light'] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    for (const style of ['Solid', 'Gradient', 'Mesh', 'Image', 'Pattern']) {
+      await panel(page).getByRole('radio', { name: style, exact: true }).check();
+      await settle(page);
+      expect(await overflowing(page), `${label}, ${theme}, ${style}`).toEqual([]);
+    }
+  }
+};
+
+const windows = [
+  { name: 'a 1100 by 700 window', area: undefined },
+  { name: 'a 1024 by 768 work area', area: '0,0,1024,768' },
+] as const;
+for (const { name, area } of windows) {
+  test(`fits every style in the section without overflow at ${name}, in dark and light`, async () => {
+    launched = await launch(
+      area === undefined ? [] : ['--force-device-scale-factor=1'],
+      undefined,
+      area === undefined ? {} : { preload: join(import.meta.dirname, 'work-area.js'), env: { FRAMEQUILT_WORK_AREA: area } },
+    );
+    const { app, page } = launched;
+    if (area === undefined) {
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.setSize(1100, 700);
+      });
+    }
+    await addPictures(page, [{ width: 600, height: 1200, colour: '#2F6FED', detail: 0, name: 'A long picture name that runs on and on.png' }]);
+    await addSlides(page, 2);
+    await open(page);
+    await everyStyle(page, name);
+    // The notes for a panorama and for a mixed pick are the longest lines the section shows.
+    const captions = page.getByTestId('slide-caption');
+    await captions.nth(0).click();
+    await captions.nth(2).click({ modifiers: ['Shift'] });
+    await panel(page).getByRole('radio', { name: 'Panorama' }).check();
+    expect(await overflowing(page), 'panorama').toEqual([]);
+  });
+}
+
+test('fits every style with text tokens at 110 % and a page 640 px high', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setSize(1100, 640);
+  });
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    for (const token of ['--text-xs', '--text-sm', '--text-md', '--text-lg']) {
+      const size = parseFloat(getComputedStyle(root).getPropertyValue(token));
+      root.style.setProperty(token, `${String(size * 1.1)}px`);
+    }
+  });
+  await open(page);
+  await everyStyle(page, '110 %');
+});
+
+// Each action of the section is one step: one undo gives back the project from before it, one redo the project after it.
+test('undoes and redoes each target change in one step, also from inside a panorama', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addSlides(page, 3);
+  for (let step = 0; step < 6; step += 1) await page.getByRole('button', { name: 'Zoom out' }).click();
+  await open(page);
+  const captions = page.getByTestId('slide-caption');
+  const oneStep = async (act: () => Promise<void>) => {
+    const before = await project(page);
+    await act();
+    const after = await project(page);
+    expect(after).not.toEqual(before);
+    await undo(page).click();
+    expect(await project(page)).toEqual(before);
+    await page.getByRole('button', { name: /^Redo/ }).click();
+    expect(await project(page)).toEqual(after);
+  };
+  await panel(page).getByRole('group', { name: 'Presets' }).getByRole('button', { name: 'Tide' }).click();
+  await captions.nth(0).click();
+  await captions.nth(2).click({ modifiers: ['Shift'] });
+  await oneStep(() => panel(page).getByRole('radio', { name: 'Panorama' }).check());
+  await captions.nth(1).click();
+  await oneStep(() => panel(page).getByRole('group', { name: 'Presets' }).getByRole('button', { name: 'Ember' }).click());
+  await oneStep(() => panel(page).getByRole('radio', { name: 'Solid' }).check());
+  await oneStep(() => panel(page).getByRole('radio', { name: 'All slides' }).check());
+  expect((await project(page)).panoramas).toEqual([]);
+  await undo(page).click();
+  await oneStep(() => panel(page).getByRole('radio', { name: 'This slide' }).check());
+});
+
+test('remembers the values of a style for each slide, not for the section', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addSlides(page, 1);
+  await open(page);
+  const captions = page.getByTestId('slide-caption');
+  await panel(page).getByRole('group', { name: 'Presets' }).getByRole('button', { name: 'Ember' }).click();
+  await panel(page).getByRole('radio', { name: 'Solid' }).check();
+  await captions.nth(1).click();
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  expect(await fillOf(page, 1)).toMatchObject({ type: 'gradient', stops: [{ colour: '#FFFFFF' }, {}] });
+  await captions.nth(0).click();
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  expect(await fillOf(page, 0)).toMatchObject({ type: 'gradient', stops: [{ colour: '#3A0F2E' }, { colour: '#C2374F' }, { colour: '#F59E57' }] });
+});
+
+test('gives every gradient stop handle a target of at least 24 by 24 px', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('group', { name: 'Presets' }).getByRole('button', { name: 'Ember' }).click();
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  const handles = panel(page).getByRole('group', { name: 'Colour stops' }).getByRole('slider');
+  await expect(handles).toHaveCount(3);
+  for (const box of await handles.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect()))) {
+    expect(box.width).toBeGreaterThanOrEqual(24);
+    expect(box.height).toBeGreaterThanOrEqual(24);
+  }
+});
+
+test('announces the gradient kind and the settled value of a field once per change', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  await panel(page).getByRole('radio', { name: 'Radial' }).check();
+  await expect(announcement(page)).toHaveText('Radial gradient.');
+  await panel(page).getByRole('radio', { name: 'Linear' }).check();
+  const angle = panel(page).getByRole('spinbutton', { name: 'Angle' });
+  await angle.focus();
+  await Promise.all([page.keyboard.press('ArrowUp'), page.keyboard.press('ArrowUp'), page.keyboard.press('ArrowUp')]);
+  await expect(announcement(page)).toHaveText('Angle 183 °');
+});
+
+type Written = { text: string; at: number };
+
+// Every non-empty text the live region shows from now on, in order, with the page time it was shown at.
+const recordWrites = async (page: Page) => {
+  await page.getByTestId('announcement').evaluate((node) => {
+    const writes: Written[] = [];
+    (window as unknown as { writes: Written[] }).writes = writes;
+    new MutationObserver(() => {
+      if (node.textContent) writes.push({ text: node.textContent, at: performance.now() });
+    }).observe(node, { childList: true, characterData: true, subtree: true });
+  });
+  return () => page.evaluate(() => [...(window as unknown as { writes: Written[] }).writes]);
+};
+
+const recordSpoken = async (page: Page) => {
+  const writes = await recordWrites(page);
+  return async () => (await writes()).map((written) => written.text);
+};
+
+test('speaks the settled value of each field once, even when another field changes before it settles', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  const said = await recordSpoken(page);
+  await panel(page).getByRole('spinbutton', { name: 'Angle' }).press('ArrowUp');
+  await page.waitForTimeout(250);
+  await panel(page).getByRole('spinbutton', { name: 'Grain' }).press('ArrowUp');
+  await expect.poll(said).toEqual(['Angle 181 °', 'Grain 1 %']);
+  // Five quick keys and a drag of 60 frames are one readout each.
+  const grain = panel(page).getByRole('spinbutton', { name: 'Grain' });
+  await grain.focus();
+  await Promise.all(Array.from({ length: 5 }, () => page.keyboard.press('ArrowUp')));
+  await expect.poll(said).toEqual(['Angle 181 °', 'Grain 1 %', 'Grain 6 %']);
+  await panel(page).getByRole('slider', { name: 'Angle slider' }).evaluate(
+    (node) =>
+      new Promise<void>((resolve) => {
+        const input = node as HTMLInputElement;
+        const valueProperty = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+        let frame = 0;
+        const step = (): void => {
+          frame += 1;
+          valueProperty?.set?.call(input, String(181 + frame));
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          if (frame < 60) requestAnimationFrame(step);
+          else resolve();
+        };
+        requestAnimationFrame(step);
+      }),
+  );
+  await expect.poll(said).toEqual(['Angle 181 °', 'Grain 1 %', 'Grain 6 %', 'Angle 241 °']);
+  // Leaving the section before a value settles drops its readout.
+  await grain.press('ArrowUp');
+  await page.getByRole('tab', { name: 'Layers' }).click();
+  await page.waitForTimeout(900);
+  expect(await said()).toEqual(['Angle 181 °', 'Grain 1 %', 'Grain 6 %', 'Angle 241 °']);
+});
+
+test('applies any style to picked slides that hold different backgrounds, each in one undo step', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addSlides(page, 1);
+  await (await editorStore(page)).evaluate((store) => {
+    const second = store.getState().project.slides[1];
+    const stops = [{ colour: '#123456', position: 0 }, { colour: '#FFFFFF', position: 1 }];
+    if (second) store.dispatch({ type: 'setSlideBackground', slideId: second.id, background: { type: 'gradient', kind: 'linear', angle: 90, stops } });
+  });
+  await open(page);
+  const captions = page.getByTestId('slide-caption');
+  const pickBoth = async () => {
+    await captions.nth(0).click();
+    await captions.nth(1).click({ modifiers: ['Shift'] });
+    await expect(panel(page).getByText('have different backgrounds', { exact: false })).toBeVisible();
+  };
+  for (const style of ['Solid', 'Gradient', 'Mesh', 'Pattern']) {
+    await pickBoth();
+    const before = await project(page);
+    await panel(page).getByRole('radio', { name: style, exact: true }).check();
+    const [first, second] = await backgrounds(page);
+    expect(second).toEqual(first);
+    expect(first?.type).toBe(style.toLowerCase());
+    await expect(panel(page).getByRole('radio', { name: style, exact: true })).toBeChecked();
+    await undo(page).click();
+    expect(await project(page)).toEqual(before);
+  }
+  // Image with an empty library offers the library and changes nothing; with an image, picking it sets both slides.
+  await pickBoth();
+  const before = await project(page);
+  await panel(page).getByRole('radio', { name: 'Image', exact: true }).check();
+  await expect(panel(page).getByRole('button', { name: 'Add image' })).toBeVisible();
+  expect(await project(page)).toEqual(before);
+  const { assets } = await addPictures(page, [{ width: 600, height: 1200, colour: '#2F6FED', detail: 0 }]);
+  await panel(page).getByRole('group', { name: 'Library images' }).getByRole('button').first().click();
+  const [first, second] = await backgrounds(page);
+  expect(first).toMatchObject({ type: 'image', asset: assets[0]?.sha256 });
+  expect(second).toEqual(first);
+  await undo(page).click();
+  expect((await backgrounds(page)).map((background) => background.type)).toEqual(['solid', 'gradient']);
+});
+
+test('takes hold of a stop anywhere on its 24 px, at the end of the bar and over a closer stop once it is chosen', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  const bar = panel(page).getByRole('group', { name: 'Colour stops' });
+  await bar.scrollIntoViewIfNeeded();
+  // The element a press at each edge of each handle lands on.
+  const hits = await bar.evaluate((node) =>
+    [...node.querySelectorAll('[role="slider"]')].map((handle) => {
+      const box = handle.getBoundingClientRect();
+      const y = box.top + box.height / 2;
+      return [box.left + 0.5, box.right - 0.5].map((x) => document.elementFromPoint(x, y) === handle);
+    }),
+  );
+  expect(hits).toEqual([
+    [true, true],
+    [true, true],
+  ]);
+  await panel(page).getByRole('slider', { name: 'Stop 1' }).focus();
+  await page.keyboard.press('End');
+  await panel(page).getByRole('slider', { name: 'Stop 2' }).focus();
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  // Stop 1 sits at 100 % and Stop 2 at 98 %, a few px apart; Stop 1 chosen by keyboard is on top.
+  await panel(page).getByRole('slider', { name: 'Stop 1' }).focus();
+  const box = await stillBox(page, panel(page).getByRole('slider', { name: 'Stop 1' }));
+  await page.mouse.move(box.x + 6, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 60, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const fill = await fillOf(page);
+  expect(fill?.type === 'gradient' && fill.stops[1]?.position).toBe(0.98);
+  expect(fill?.type === 'gradient' && fill.stops[0]?.position).toBeLessThan(0.9);
+});
+
+test('speaks a glow moved by the arrow keys once per run of keys', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+  const said = await recordSpoken(page);
+  await panel(page).getByRole('button', { name: /^Glow 1,/ }).focus();
+  await Promise.all([page.keyboard.press('ArrowRight'), page.keyboard.press('ArrowRight'), page.keyboard.press('ArrowDown')]);
+  await expect.poll(said).toEqual(['Glow 1, X 27 %, Y 21 %']);
+});
+
+const pageTime = (page: Page) => page.evaluate(() => performance.now());
+
+test('drops a waiting readout when anything else changes the background, the target, the slide or the section', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addSlides(page, 1);
+  await open(page);
+  const writes = await recordWrites(page);
+  const angle = panel(page).getByRole('spinbutton', { name: 'Angle' });
+  const gradient = async (): Promise<void> => {
+    await open(page);
+    await page.getByTestId('slide-caption').nth(0).click();
+    if (!(await panel(page).getByRole('radio', { name: 'This slide' }).isChecked())) await panel(page).getByRole('radio', { name: 'This slide' }).check();
+    await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+    await expect(angle).toBeVisible();
+  };
+  const cases: [string, () => Promise<void>][] = [
+    ['undo', () => undo(page).click()],
+    [
+      'redo after an undo',
+      async () => {
+        await undo(page).click();
+        await page.getByRole('button', { name: /^Redo/ }).click();
+      },
+    ],
+    ['a preset', () => panel(page).getByRole('group', { name: 'Presets' }).getByRole('button', { name: 'Tide' }).click()],
+    ['a style switch', () => panel(page).getByRole('radio', { name: 'Mesh' }).check()],
+    ['the all slides target', () => panel(page).getByRole('radio', { name: 'All slides' }).check()],
+    ['another slide', () => page.getByTestId('slide-caption').nth(1).click()],
+    ['closing the section', () => page.getByRole('tab', { name: 'Layers' }).click()],
+  ];
+  for (const [name, change] of cases) {
+    await gradient();
+    await page.waitForTimeout(1000);
+    const start = await pageTime(page);
+    await angle.press('ArrowUp');
+    await change();
+    const changed = await pageTime(page);
+    expect(changed - start, name).toBeLessThan(300);
+    await page.waitForTimeout(3000);
+    expect((await writes()).filter((written) => written.at > start && written.text.startsWith('Angle')), name).toEqual([]);
+  }
+  // Going back to one slide from All slides changes no fill, and still drops the readout.
+  await gradient();
+  await panel(page).getByRole('radio', { name: 'All slides' }).check();
+  await page.waitForTimeout(1000);
+  const start = await pageTime(page);
+  await angle.press('ArrowUp');
+  await panel(page).getByRole('radio', { name: 'This slide' }).check();
+  expect((await pageTime(page)) - start).toBeLessThan(300);
+  await page.waitForTimeout(3000);
+  expect((await writes()).filter((written) => written.at > start && written.text.startsWith('Angle'))).toEqual([]);
+});
+
+test('speaks a field once with the value it has when spoken, and not at all when it is back where it started', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  const said = await recordSpoken(page);
+  const angle = panel(page).getByRole('spinbutton', { name: 'Angle' });
+  await angle.press('ArrowUp');
+  await page.waitForTimeout(400);
+  await angle.press('ArrowUp');
+  await page.waitForTimeout(400);
+  await angle.press('ArrowUp');
+  await page.waitForTimeout(2000);
+  expect(await said()).toEqual(['Angle 183 °']);
+  await angle.press('ArrowUp');
+  await angle.press('ArrowDown');
+  await page.waitForTimeout(2000);
+  expect(await said()).toEqual(['Angle 183 °']);
+});
+
+test('the live region shows announcements in order, the first two and the newest of one task, with no wait for a single one', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  const writes = await recordWrites(page);
+  const presets = panel(page).getByRole('group', { name: 'Presets' });
+  const pressInOneTask = (names: string[]) =>
+    presets.evaluate((node, labels) => {
+      const at = performance.now();
+      for (const label of labels) [...node.querySelectorAll('button')].find((button) => button.textContent === label)?.click();
+      return at;
+    }, names);
+  const spokenSince = async (at: number) => (await writes()).filter((written) => written.at >= at).map((written) => written.text);
+
+  const single = await pressInOneTask(['Halo']);
+  await expect.poll(() => spokenSince(single)).toEqual(['Halo background applied.']);
+  const delay = ((await writes()).find((written) => written.at >= single)?.at ?? Infinity) - single;
+  console.log(`single announcement shown after ${delay.toFixed(1)} ms`);
+  expect(delay).toBeLessThan(100);
+
+  await page.waitForTimeout(500);
+  const two = await pressInOneTask(['Tide', 'Ember']);
+  await expect.poll(() => spokenSince(two)).toEqual(['Tide background applied.', 'Ember background applied.']);
+  await page.waitForTimeout(500);
+  // Past two, the texts between the first two and the newest of one task are dropped, so the newest waits two gaps at most.
+  const five = await pressInOneTask(['Paper', 'Graphite', 'Frost', 'Meadow', 'Lagoon']);
+  await expect.poll(() => spokenSince(five)).toEqual(['Paper', 'Graphite', 'Lagoon'].map((name) => `${name} background applied.`));
+  await page.waitForTimeout(800);
+  const names = ['Paper', 'Graphite', 'Tide', 'Ember', 'Frost', 'Meadow', 'Halo', 'Lagoon', 'Orchard', 'Awning'];
+  const twenty = await pressInOneTask([...names, ...names]);
+  await expect.poll(() => spokenSince(twenty)).toEqual(['Paper', 'Graphite', 'Awning'].map((name) => `${name} background applied.`));
+  expect(((await writes()).at(-1)?.at ?? Infinity) - twenty).toBeLessThan(600);
+  await page.waitForTimeout(500);
+  const twice = await pressInOneTask(['Halo', 'Halo']);
+  await expect.poll(() => spokenSince(twice)).toEqual(['Halo background applied.', 'Halo background applied.']);
+});
+
+test('speaks the last of nine quick slide moves soon after the last move, and no older position after it', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addSlides(page, 9);
+  const writes = await recordWrites(page);
+  await page.getByRole('listbox', { name: 'Slides' }).getByRole('option').first().focus();
+  await page.keyboard.press('Home');
+  let last = 0;
+  for (let move = 0; move < 9; move += 1) {
+    await page.keyboard.press('Alt+ArrowRight');
+    last = await pageTime(page);
+    await page.waitForTimeout(50);
+  }
+  await page.waitForTimeout(1000);
+  const moves = (await writes()).filter((written) => written.text.startsWith('Slide moved'));
+  expect(moves.at(-1)?.text).toBe('Slide moved to position 10 of 10');
+  expect((moves.at(-1)?.at ?? Infinity) - last).toBeLessThan(600);
+  expect(moves.filter((written) => written.text === 'Slide moved to position 10 of 10')).toHaveLength(1);
+});
+
+test('keeps the values of picked slides that share a style when that style is pressed, and sets one colour on all from the mixed control', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addSlides(page, 2);
+  await (await editorStore(page)).evaluate((store) => {
+    const colours = ['#AA0000', '#00AA00', '#0000AA'];
+    store.getState().project.slides.forEach((slide, index) => {
+      store.dispatch({ type: 'setSlideBackground', slideId: slide.id, background: { type: 'solid', colour: colours[index] ?? '#000000' } });
+    });
+  });
+  for (let step = 0; step < 6; step += 1) await page.getByRole('button', { name: 'Zoom out' }).click();
+  await open(page);
+  const captions = page.getByTestId('slide-caption');
+  await captions.nth(0).click();
+  await captions.nth(2).click({ modifiers: ['Shift'] });
+  await expect(panel(page).getByText('The 3 picked slides have different backgrounds.', { exact: false })).toBeVisible();
+  const said = await recordSpoken(page);
+  const before = await project(page);
+  await expect(panel(page).getByRole('radio', { name: 'Solid' })).toBeChecked();
+  await panel(page).getByRole('radio', { name: 'Solid' }).click();
+  await page.waitForTimeout(1000);
+  expect(await project(page)).toEqual(before);
+  expect(await said()).toEqual([]);
+  await panel(page).getByRole('button', { name: 'Colour: Mixed' }).click();
+  const hex = page.getByRole('textbox', { name: 'Hex' });
+  await hex.fill('#123456');
+  await hex.press('Enter');
+  expect(await backgrounds(page)).toEqual(Array.from({ length: 3 }, () => ({ type: 'solid', colour: '#123456' })));
+  await undo(page).click();
+  expect(await project(page)).toEqual(before);
+});
+
+test('says once how many slides an edit made the same when picked slides share a style but differ, and not again after', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addPictures(page, [{ width: 600, height: 1200, colour: '#2F6FED', detail: 0 }]);
+  await addSlides(page, 2);
+  for (let step = 0; step < 6; step += 1) await page.getByRole('button', { name: 'Zoom out' }).click();
+  await open(page);
+  const captions = page.getByTestId('slide-caption');
+  const said = await recordSpoken(page);
+  const colours = ['#123456', '#654321'];
+  const edits: [string, () => Promise<void>][] = [
+    [
+      'Solid',
+      async () => {
+        await panel(page).getByRole('button', { name: /^Colour: / }).click();
+        const hex = page.getByRole('textbox', { name: 'Hex' });
+        colours.reverse();
+        await hex.fill(colours[0] ?? '');
+        await hex.press('Enter');
+        await page.keyboard.press('Escape');
+      },
+    ],
+    ['Gradient', () => panel(page).getByRole('spinbutton', { name: 'Angle' }).press('ArrowUp')],
+    ['Mesh', () => panel(page).getByRole('button', { name: /^Glow 1,/ }).press('ArrowRight')],
+    ['Pattern', () => panel(page).getByRole('spinbutton', { name: 'Pattern scale' }).press('ArrowUp')],
+    ['Image', () => panel(page).getByRole('spinbutton', { name: 'Blur' }).press('ArrowUp')],
+  ];
+  for (const [style, edit] of edits) {
+    await captions.nth(0).click();
+    await panel(page).getByRole('radio', { name: style, exact: true }).check();
+    if (style === 'Image') await panel(page).getByRole('group', { name: 'Library images' }).getByRole('button').first().click();
+    await (await editorStore(page)).evaluate((store) => {
+      const { slides } = store.getState().project;
+      const first = slides[0]?.background;
+      if (first?.type === 'panorama' || first === undefined) return;
+      slides.slice(0, 3).forEach((slide, index) => {
+        store.dispatch({ type: 'setSlideBackground', slideId: slide.id, background: { ...first, grain: index / 10 } });
+      });
+    });
+    await captions.nth(2).click({ modifiers: ['Shift'] });
+    await expect(panel(page).getByText('The 3 picked slides have different backgrounds.', { exact: false }), style).toBeVisible();
+    await expect(panel(page).getByRole('radio', { name: style, exact: true }), style).toBeChecked();
+    await page.waitForTimeout(800);
+    const before = (await said()).length;
+    await edit();
+    await page.waitForTimeout(1500);
+    const spoken = (await said()).slice(before);
+    expect(spoken.at(-1), style).toBe('Applied to 3 slides.');
+    expect(spoken.filter((text) => text === 'Applied to 3 slides.'), style).toHaveLength(1);
+    expect(new Set((await backgrounds(page)).slice(0, 3).map((background) => JSON.stringify(background))).size, style).toBe(1);
+    // The slides are the same now, so a second edit says nothing about them.
+    const after = (await said()).length;
+    await edit();
+    await page.waitForTimeout(1500);
+    expect((await said()).slice(after), style).not.toContain('Applied to 3 slides.');
+  }
+});
+
+test('shows the note for a mixed pick in the same view as the first control of the style at 1100 by 700', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setSize(1100, 700);
+  });
+  await addSlides(page, 1);
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  await (await editorStore(page)).evaluate((store) => {
+    const { slides } = store.getState().project;
+    const first = slides[0]?.background;
+    if (first?.type !== 'gradient' || first.kind !== 'linear') return;
+    const second = slides[1];
+    if (second) store.dispatch({ type: 'setSlideBackground', slideId: second.id, background: { ...first, angle: 45 } });
+  });
+  const captions = page.getByTestId('slide-caption');
+  await captions.nth(0).click();
+  await captions.nth(1).click({ modifiers: ['Shift'] });
+  const note = panel(page).getByText('The 2 picked slides have different backgrounds.', { exact: false });
+  const control = note.locator('xpath=following-sibling::*[1]').locator('input, button').first();
+  await control.scrollIntoViewIfNeeded();
+  await settle(page);
+  const view = await page.locator('.section-body').boundingBox();
+  const noteBox = await note.boundingBox();
+  const controlBox = await control.boundingBox();
+  for (const box of [noteBox, controlBox]) {
+    expect(box && view && box.y >= view.y && box.y + box.height <= view.y + view.height).toBe(true);
+  }
+});
+
+test('applies a style to a pick holding part of a panorama, and to a pick across two panoramas, in one undo step', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addSlides(page, 4);
+  await (await editorStore(page)).evaluate((store) => {
+    const ids = store.getState().project.slides.map((slide) => slide.id);
+    store.dispatch({ type: 'createPanorama', slideIds: ids.slice(0, 2), background: { type: 'solid', colour: '#336699' } });
+    store.dispatch({ type: 'createPanorama', slideIds: ids.slice(3, 5), background: { type: 'solid', colour: '#993366' } });
+  });
+  for (let step = 0; step < 6; step += 1) await page.getByRole('button', { name: 'Zoom out' }).click();
+  await open(page);
+  const captions = page.getByTestId('slide-caption');
+  const add = process.platform === 'darwin' ? 'Meta' : 'Control';
+  const picks: [string, number[]][] = [
+    ['part of a panorama', [1, 2]],
+    ['across two panoramas', [1, 3]],
+  ];
+  for (const [name, indexes] of picks) {
+    await captions.nth(indexes[0] ?? 0).click();
+    for (const index of indexes.slice(1)) await captions.nth(index).click({ modifiers: [add] });
+    await expect(page.locator('[role="option"][aria-selected="true"]'), name).toHaveCount(indexes.length);
+    const before = await project(page);
+    await panel(page).getByRole('radio', { name: 'Gradient', exact: true }).check();
+    const all = await backgrounds(page);
+    const picked = indexes.map((index) => all[index]);
+    expect(picked.every((background) => background?.type === 'gradient'), name).toBe(true);
+    expect(new Set(picked.map((background) => JSON.stringify(background))).size, name).toBe(1);
+    await undo(page).click();
+    expect(await project(page), name).toEqual(before);
+  }
+});

@@ -7,6 +7,7 @@ import projectSchema from '../../shared/model/project.schema.json';
 import type { Asset, AssetHash, Background, GroupLayer, Id, Layer, LayerBase, PanoramaFill, Project, SizeGroup, Slide } from '../../shared/model/types';
 import { backgroundInRange, layerInRange } from '../../shared/ranges';
 import type { EditorDeps, EditorState } from './editor';
+import { panoramaRun } from './backgrounds';
 import { placeScreenshots } from './screenshots';
 import {
   ancestorsOf,
@@ -67,6 +68,14 @@ export type EditCommand =
   | { type: 'renameProject'; name: string }
   | { type: 'setSlideNotes'; slideId: Id; notes: string }
   | { type: 'setSlideBackground'; slideId: Id; background: Background }
+  | { type: 'setSlidesBackground'; slideIds: Id[]; background: PanoramaFill }
+  /** The slides must be two or more neighbours in their size group's strip; they leave any panorama they were in. */
+  | { type: 'createPanorama'; slideIds: Id[]; background: PanoramaFill }
+  | { type: 'setPanoramaBackground'; panoramaId: Id; background: PanoramaFill }
+  /** The slide keeps a copy of the panorama's fill as its own background. */
+  | { type: 'leavePanorama'; slideId: Id }
+  /** Every slide of the project, in the new order. */
+  | { type: 'setSlideOrder'; slideIds: Id[] }
   /** The asset's bytes must already be in the asset store. */
   | { type: 'addAsset'; asset: Asset }
   /** Removes the asset and every use of it: image layers go, device screenshots empty, image backgrounds turn white. */
@@ -114,6 +123,11 @@ export const historyLabels: Record<EditCommand['type'], string> = {
   renameProject: 'history.renameProject',
   setSlideNotes: 'history.setSlideNotes',
   setSlideBackground: 'history.setSlideBackground',
+  setSlidesBackground: 'history.setSlideBackground',
+  createPanorama: 'history.createPanorama',
+  setPanoramaBackground: 'history.setSlideBackground',
+  leavePanorama: 'history.leavePanorama',
+  setSlideOrder: 'history.reorderSlide',
   addAsset: 'history.addAsset',
   removeAsset: 'history.removeAsset',
   importScreenshots: 'history.importScreenshots',
@@ -414,6 +428,70 @@ const withoutAsset = (project: Project, hash: AssetHash): Project => {
   };
 };
 
+const isMember = (slide: Slide, panoramaId: Id): boolean => slide.background.type === 'panorama' && slide.background.panoramaId === panoramaId;
+
+/**
+ * Keeps every panorama a run of neighbouring slides of one size group. A panorama split by a move keeps its longest run (the first of
+ * equals); every other run of two or more gets a new panorama with the same fill, and a lone slide gets the fill as its own background.
+ * A panorama no slide uses is dropped.
+ */
+const tidyPanoramas = (project: Project, newId: () => Id): Project => {
+  if (project.panoramas.length === 0) return project;
+  const place = new Map<Id, number>();
+  const counts = new Map<Id, number>();
+  for (const slide of project.slides) {
+    const index = counts.get(slide.groupId) ?? 0;
+    place.set(slide.id, index);
+    counts.set(slide.groupId, index + 1);
+  }
+  const neighbours = (a: Slide, b: Slide): boolean => a.groupId === b.groupId && (place.get(b.id) ?? 0) - (place.get(a.id) ?? 0) === 1;
+  const backgrounds = new Map<Id, Background>();
+  const panoramas: Project['panoramas'] = [];
+  for (const panorama of project.panoramas) {
+    const runs: Slide[][] = [];
+    for (const slide of project.slides.filter((candidate) => isMember(candidate, panorama.id))) {
+      const last = runs.at(-1);
+      const previous = last?.at(-1);
+      if (last && previous && neighbours(previous, slide)) last.push(slide);
+      else runs.push([slide]);
+    }
+    const kept = runs.reduce<Slide[]>((best, candidate) => (candidate.length > best.length ? candidate : best), []);
+    for (const members of runs) {
+      if (members === kept && members.length > 1) {
+        panoramas.push(panorama);
+        continue;
+      }
+      const split: Background = members.length > 1 ? { type: 'panorama', panoramaId: newId() } : panorama.background;
+      if (split.type === 'panorama') panoramas.push({ id: split.panoramaId, background: panorama.background });
+      for (const slide of members) backgrounds.set(slide.id, split);
+    }
+  }
+  if (backgrounds.size === 0 && panoramas.length === project.panoramas.length) return project;
+  return { ...project, panoramas, slides: project.slides.map((slide) => ({ ...slide, background: backgrounds.get(slide.id) ?? slide.background })) };
+};
+
+const setBackgrounds = (project: Project, slideIds: readonly Id[], background: Background, newId: () => Id): Project | null => {
+  const targets = new Set(slideIds);
+  if (targets.size === 0 || ![...targets].every((id) => slideOf(project, id)) || !backgroundInRange(background)) return null;
+  const slides = project.slides.map((slide) => (targets.has(slide.id) && slide.background !== background ? { ...slide, background } : slide));
+  return slides.every((slide, index) => slide === project.slides[index]) ? null : tidyPanoramas({ ...project, slides }, newId);
+};
+
+const createPanorama = (project: Project, slideIds: readonly Id[], background: PanoramaFill, newId: () => Id): Project | null => {
+  const groupId = slideOf(project, slideIds[0] ?? '')?.groupId;
+  const order = project.slides.filter((slide) => slide.groupId === groupId).map((slide) => slide.id);
+  if (!panoramaRun(order, slideIds).ok || !backgroundInRange(background)) return null;
+  const id = newId();
+  return setBackgrounds({ ...project, panoramas: [...project.panoramas, { id, background }] }, slideIds, { type: 'panorama', panoramaId: id }, newId);
+};
+
+const setSlideOrder = (project: Project, slideIds: readonly Id[], newId: () => Id): Project | null => {
+  const slides = slideIds.map((id) => slideOf(project, id));
+  const complete = slides.length === project.slides.length && new Set(slideIds).size === slideIds.length;
+  if (!complete || slides.every((slide, index) => slide === project.slides[index])) return null;
+  return tidyPanoramas({ ...project, slides: slides.filter((slide) => slide !== undefined) }, newId);
+};
+
 const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): Edit => {
   const { project, slideId } = state;
   const onSlide = (change: (layers: Layer[]) => Layer[] | null): Project | null => editLayers(project, slideId, change);
@@ -489,15 +567,15 @@ const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): 
       if (!slide || siblings.length < 2) return null;
       const at = siblings.indexOf(slide);
       const neighbour = siblings[at + 1] ?? siblings[at - 1] ?? slide;
-      const slides = project.slides.filter((candidate) => candidate !== slide);
-      return slideId === slide.id ? { project: { ...project, slides }, slideId: neighbour.id, selection: [] } : { project: { ...project, slides } };
+      const next = tidyPanoramas({ ...project, slides: project.slides.filter((candidate) => candidate !== slide) }, deps.newId);
+      return slideId === slide.id ? { project: next, slideId: neighbour.id, selection: [] } : { project: next };
     }
     case 'reorderSlide': {
       const slide = slideOf(project, command.slideId);
       const from = slide ? project.slides.indexOf(slide) : -1;
       const index = Math.trunc(command.index);
       if (!slide || index === from || index < 0 || index >= project.slides.length) return null;
-      return { project: { ...project, slides: insertAt(project.slides.filter((candidate) => candidate !== slide), index, slide) } };
+      return { project: tidyPanoramas({ ...project, slides: insertAt(project.slides.filter((candidate) => candidate !== slide), index, slide) }, deps.newId) };
     }
     case 'renameSlide':
       return withProject(editSlide(project, command.slideId, (slide) => (slide.name === command.name ? slide : { ...slide, name: command.name })));
@@ -509,8 +587,24 @@ const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): 
         return command.notes === '' ? without(slide, ['notes']) : { ...slide, notes: command.notes };
       }));
     case 'setSlideBackground':
-      if (!backgroundInRange(command.background)) return null;
-      return withProject(editSlide(project, command.slideId, (slide) => ({ ...slide, background: command.background })));
+      return withProject(setBackgrounds(project, [command.slideId], command.background, deps.newId));
+    case 'setSlidesBackground':
+      return withProject(setBackgrounds(project, command.slideIds, command.background, deps.newId));
+    case 'createPanorama':
+      return withProject(createPanorama(project, command.slideIds, command.background, deps.newId));
+    case 'setPanoramaBackground': {
+      const panorama = project.panoramas.find((candidate) => candidate.id === command.panoramaId);
+      if (!panorama || panorama.background === command.background || !backgroundInRange(command.background)) return null;
+      const panoramas = project.panoramas.map((candidate) => (candidate === panorama ? { ...panorama, background: command.background } : candidate));
+      return { project: { ...project, panoramas } };
+    }
+    case 'leavePanorama': {
+      const background = slideOf(project, command.slideId)?.background;
+      const fill = background?.type === 'panorama' ? project.panoramas.find((candidate) => candidate.id === background.panoramaId)?.background : undefined;
+      return fill ? withProject(setBackgrounds(project, [command.slideId], fill, deps.newId)) : null;
+    }
+    case 'setSlideOrder':
+      return withProject(setSlideOrder(project, command.slideIds, deps.newId));
     case 'addAsset':
       if (!assetOk(command.asset) || project.assets.some((asset) => asset.sha256 === command.asset.sha256) || project.assets.length >= maxAssets) return null;
       return { project: { ...project, assets: [...project.assets, { ...command.asset }] } };
@@ -528,7 +622,7 @@ const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): 
 };
 
 // Only these edits take references (assets, panoramas, locale text) from the caller.
-const checksReferences = new Set<EditCommand['type']>(['addLayer', 'pasteLayers', 'setLayerProps', 'setSlideBackground', 'addSizeGroup', 'importScreenshots']);
+const checksReferences = new Set<EditCommand['type']>(['addLayer', 'pasteLayers', 'setLayerProps', 'setSlideBackground', 'setSlidesBackground', 'createPanorama', 'setPanoramaBackground', 'addSizeGroup', 'importScreenshots']);
 
 const isEdit = (command: Command): command is EditCommand & { gestureId?: string } => Object.hasOwn(historyLabels, command.type);
 

@@ -19,6 +19,7 @@ import { SectionPanel } from './SectionPanel';
 import { SettingsDialog } from './SettingsDialog';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { SizeGroupSwitcher } from './SizeGroupSwitcher';
+import { SlidePickProvider } from './slide-pick';
 import { UploadsProvider } from './uploads';
 import { isTextField, ownsArrows } from './text-field';
 
@@ -322,8 +323,12 @@ export const App = () => {
             </button>
           </div>
         </header>
-        <SectionPanel />
-        <Canvas ref={canvas} canPaste={clip.length > 0} onPaste={paste} />
+        <SlidePickProvider>
+          <RecentsContext value={recents}>
+            <SectionPanel />
+          </RecentsContext>
+          <Canvas ref={canvas} canPaste={clip.length > 0} onPaste={paste} />
+        </SlidePickProvider>
         <aside id="inspector" className="inspector" aria-labelledby="inspector-title" hidden={!inspectorOpen}>
           <h2 id="inspector-title" className="section-label">
             {t('inspector.title')}

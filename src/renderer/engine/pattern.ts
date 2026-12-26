@@ -38,6 +38,9 @@ const marks: Record<string, (ctx: Context2D, area: Rect, cell: number) => void> 
   },
 };
 
+/** The patterns the engine can draw, in the order the editor offers them. */
+export const patternIds: readonly string[] = Object.keys(marks);
+
 /**
  * Fills `area` (design units, under the background transform) with the ground colour and the pattern's marks.
  * Marks are anchored to the design origin. Returns false for an unknown pattern, which leaves only the ground.

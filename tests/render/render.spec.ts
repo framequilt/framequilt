@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { unzlibSync } from 'fflate';
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import type { Layer, Project, Slide } from '../../src/shared/model/types';
+import type { Layer, PanoramaFill, Project, Slide } from '../../src/shared/model/types';
 import type { Harness, RenderRequest } from './page/main';
 
 // Set to a folder path to also save every slide at both target sizes for a visual check.
@@ -14,6 +14,10 @@ const previewSize = { width: 330, height: 717 };
 // The fixtures are checked against the schema and integrity rules by a unit test.
 const loadFixture = async (name: string): Promise<Project> =>
   JSON.parse(await readFile(join(import.meta.dirname, '../fixtures/render', `${name}.json`), 'utf8')) as Project;
+
+const targetSizesById: Partial<Record<string, { width: number; height: number }>> = Object.fromEntries(
+  (JSON.parse(await readFile(join(import.meta.dirname, '../../src/shared/sizes.json'), 'utf8')) as { id: string; width: number; height: number }[]).map(({ id, width, height }) => [id, { width, height }]),
+);
 
 const projects = {
   backgrounds: await loadFixture('backgrounds'),
@@ -542,6 +546,40 @@ test.describe('a strip of slides', () => {
       // Rotated and curved edges, flattened under a translation of whole pixels, can anti-alias a few isolated pixels apart;
       // a seam would differ along a whole column, at least one slide height of pixels.
       expect(edgePixels).toBeLessThan(size.height / 2);
+    });
+  }
+
+  // A panorama made the way the Background section makes one, exported at every target size of its group.
+  const madePanorama = async (): Promise<Project> => {
+    const start = structuredClone(stripProject);
+    start.panoramas = [];
+    for (const slide of start.slides) {
+      slide.layers = [];
+      slide.background = { type: 'solid', colour: '#FFFFFF' };
+    }
+    const background: PanoramaFill = { type: 'mesh', base: '#FFF4E8', grain: 0.05, glows: [{ colour: '#FFB27A', x: 0.1, y: 0.2, radius: 0.6, opacity: 0.9 }, { colour: '#7FD1AE', x: 0.85, y: 0.75, radius: 0.55, opacity: 0.8 }] };
+    const made = await page.evaluate(
+      ({ project, slideIds, fill }) => (window as unknown as Harness).runCommand(project, { type: 'createPanorama', slideIds, background: fill }),
+      { project: start, slideIds: start.slides.map((slide) => slide.id), fill: background },
+    );
+    expect(made.panoramas).toHaveLength(1);
+    expect(made.slides.every((slide) => slide.background.type === 'panorama')).toBe(true);
+    return made;
+  };
+
+  for (const sizeId of stripProject.sizeGroups[0]?.targetSizeIds ?? []) {
+    test(`a panorama made across three slides joins with no seam when exported at ${sizeId}`, async () => {
+      const project = await madePanorama();
+      const size = targetSizesById[sizeId];
+      if (!size) throw new Error(`No size ${sizeId}`);
+      const { largest, differing } = compare(await joinedRender(project, size), readPixels(await wideRender(project, size)));
+      expect(largest).toBeLessThanOrEqual(1);
+      expect(differing).toBeLessThan((size.width * 3 * size.height * 3) / 100_000);
+      for (const [index, slide] of project.slides.entries()) {
+        if (shotsDir) await writeFile(join(shotsDir, `made-panorama-${sizeId}-${String(index + 1)}.png`), (await render({ project, slideId: slide.id, locale: 'en', ...size, path: 'export' })).png);
+        const result = await page.evaluate((input) => (window as unknown as Harness).renderThroughStore(input), { project, slideId: slide.id, locale: 'en', ...previewSize, sizeId });
+        expect(Buffer.from(result.preview, 'base64').equals(Buffer.from(result.exported, 'base64'))).toBe(true);
+      }
     });
   }
 
