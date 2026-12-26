@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { unzlibSync } from 'fflate';
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import type { SizeSpec } from '../../src/shared/model/sizes';
 import type { Layer, Project, Slide } from '../../src/shared/model/types';
 import type { Harness, RenderRequest } from './page/main';
 
@@ -23,6 +24,9 @@ const projects = {
   strip: await loadFixture('strip'),
   fonts: await loadFixture('fonts'),
 };
+
+// Read as a file: Playwright's loader cannot import JSON without an import attribute.
+const registrySizes = JSON.parse(await readFile(join(import.meta.dirname, '../../src/shared/sizes.json'), 'utf8')) as SizeSpec[];
 
 const overflowLayerId = projects.text.slides[1]?.layers.find((layer) => layer.name === 'Too long')?.id;
 const englishOnlyLayerId = projects.text.slides[0]?.layers.find((layer) => layer.name === 'English only')?.id;
@@ -599,6 +603,24 @@ test.describe('a strip of slides', () => {
       }
       expect(edgePixels).toBeLessThan(size.height / 2);
     });
+  }
+
+  for (const patternId of ['dots', 'stripes', 'grid']) {
+    for (const scale of [0.1, 0.2, 0.37, 1, 2.6, 10]) {
+      test(`sharing a ${patternId} pattern at scale ${String(scale)} joins within one level of the strip render at every registry size`, async () => {
+        test.setTimeout(240_000);
+        const project = structuredClone(stripProject);
+        const panorama = project.panoramas[0];
+        if (!panorama) throw new Error('The strip fixture needs a panorama');
+        panorama.background = { type: 'pattern', patternId, scale, opacity: 0.6, colours: ['#0B3954', '#BFD7EA'] };
+        for (const slide of project.slides) slide.layers = [];
+        for (const { id, width, height } of registrySizes) {
+          const size = { width, height };
+          const { largest } = compare(await joinedRender(project, size), readPixels(await wideRender(project, size)));
+          expect.soft(largest, `largest channel difference at ${id}`).toBeLessThanOrEqual(1);
+        }
+      });
+    }
   }
 
   test('of one slide draws the panorama like a plain background', async () => {

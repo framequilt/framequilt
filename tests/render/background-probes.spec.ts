@@ -96,3 +96,57 @@ test('a mesh glow matches its model at a far corner, its centre and half its rad
     expectNear(pixelAt(x, y), mix(ground, green, opacity * glowAlpha(distance(x, y, 100, 100) / 200)), where);
   }
 });
+
+// At scale 1 the marks are 48 pixels apart: dots centred on (24, 24), stripes from x + y = 0 to 16.8, grid lines from -1.44 to 1.44 about 0 and 48.
+const flatPixels = {
+  dots: { mark: [[24, 24]], ground: [[0, 0]] },
+  stripes: { mark: [[4, 4]], ground: [[12, 12]] },
+  // Inside a vertical line: alone, at a crossing, and where a horizontal line covers only part of the pixel row.
+  grid: { mark: [[0, 20], [0, 0], [48, 46], [48, 49], [46, 48]], ground: [[24, 24]] },
+} as const;
+
+for (const [patternId, { mark, ground }] of Object.entries(flatPixels)) {
+  test(`a ${patternId} pattern colours the inside of a mark and the ground exactly like a plain fill, at every opacity step of 1/64`, async () => {
+    const page = await harness.app.firstWindow();
+    const differences: string[] = [];
+    for (const [groundColour, markColour] of [
+      ['#0B3954', '#BFD7EA'],
+      ['#F4F1FF', '#7C6CF0'],
+      ['#0B395480', '#BFD7EAC0'],
+    ] as const) {
+      for (let step = 0; step <= 64; step += 1) {
+        const opacity = step / 64;
+        const pixelAt = await renderBackground({ type: 'pattern', patternId, scale: 1, opacity, colours: [groundColour, markColour] });
+        const plain = await page.evaluate(
+          ({ under, over, alpha }) => {
+            const ctx = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+            if (!ctx) throw new Error('No 2D context');
+            // Over black, the way the PNG encoder flattens a translucent pixel.
+            const flattened = (): number[] => {
+              const [r = 0, g = 0, b = 0, a = 0] = ctx.getImageData(0, 0, 1, 1).data;
+              return [r, g, b].map((value) => Math.floor((value * a + 127) / 255));
+            };
+            ctx.fillStyle = under;
+            ctx.fillRect(0, 0, 1, 1);
+            const groundOnly = flattened();
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = over;
+            ctx.fillRect(0, 0, 1, 1);
+            return { groundOnly, filled: flattened() };
+          },
+          { under: groundColour, over: markColour, alpha: opacity },
+        );
+        for (const [points, expected] of [
+          [mark, plain.filled],
+          [ground, plain.groundOnly],
+        ] as const) {
+          for (const [x, y] of points) {
+            const actual = pixelAt(x, y);
+            if (actual.join() !== expected.join()) differences.push(`${groundColour}/${markColour} at ${String(step)}/64, (${String(x)}, ${String(y)}): ${actual.join()} for ${expected.join()}`);
+          }
+        }
+      }
+    }
+    expect(differences).toEqual([]);
+  });
+}
