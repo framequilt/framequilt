@@ -1,23 +1,36 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { access } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { close, closeLimitMs, inspect, launch } from './launch';
+
+// The package exports the binary's path; the app's spawnfile is the shell on Windows, where the app is started through one.
+const electronBinary = String(createRequire(import.meta.url)('electron'));
 
 test('fails a close that hangs within the limit, attaches what the app was doing, stops the app and removes the profile', async () => {
   const launched = await launch([], undefined, { preload: join(import.meta.dirname, 'quit-blocker.js') });
   const child = launched.app.process();
   // Not the app's processes, so the stop must leave them alone: the app's own binary naming the profile in another way, and another program naming it exactly.
   // Each ends by itself after a minute, so an interrupted run leaves none behind.
-  const idle = ['-e', 'setTimeout(() => undefined, 60_000)', '--'];
-  const decoys = [
+  const idle = ['-e', "process.stdout.write('running'); setTimeout(() => undefined, 60_000)", '--'];
+  const decoys: ChildProcess[] = [
     ...[`--user-data-dir=${launched.userData}-other`, `--user-data-dir=${launched.userData}/nested`, launched.userData].map((arg) =>
-      spawn(child.spawnfile, [...idle, arg], { stdio: 'ignore', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }),
+      spawn(electronBinary, [...idle, arg], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }),
     ),
-    spawn(process.execPath, [...idle, `note --user-data-dir=${launched.userData}`], { stdio: 'ignore' }),
+    spawn(process.execPath, [...idle, `note --user-data-dir=${launched.userData}`], { stdio: ['ignore', 'pipe', 'ignore'] }),
   ];
-  let survived: boolean[] = [];
+  const born = performance.now();
+  const lifetimes = new Map<ChildProcess, number>();
+  for (const decoy of decoys) decoy.once('exit', () => lifetimes.set(decoy, performance.now() - born));
+  const fate = (decoy: ChildProcess): string =>
+    decoy.exitCode === null && decoy.signalCode === null
+      ? 'alive'
+      : `exited with code ${String(decoy.exitCode)}, signal ${String(decoy.signalCode)}, after ${String(Math.round(lifetimes.get(decoy) ?? -1))} ms`;
+  await Promise.all(decoys.map((decoy) => new Promise((resolve) => decoy.stdout?.once('data', resolve).once('end', resolve))));
+  const before = decoys.map(fate);
+  let survived: string[] = [];
   const started = performance.now();
   const error = await close(launched)
     .then(
@@ -25,9 +38,11 @@ test('fails a close that hangs within the limit, attaches what the app was doing
       (reason: unknown) => reason,
     )
     .finally(() => {
-      survived = decoys.map((decoy) => decoy.exitCode === null && decoy.signalCode === null);
+      survived = decoys.map(fate);
       for (const decoy of decoys) decoy.kill();
     });
+  // Without this, a decoy that never ran would read as one the stop ended.
+  expect(before, 'every decoy runs its script before the close').toEqual(['alive', 'alive', 'alive', 'alive']);
   // The collection and the stop add a few seconds at most; a hang past this would also outlast the test timeout.
   expect(performance.now() - started).toBeLessThan(closeLimitMs + 10_000);
   expect(error).toBeInstanceOf(Error);
@@ -42,16 +57,16 @@ test('fails a close that hangs within the limit, attaches what the app was doing
   expect(report).toMatch(/before-quit[\s\S]*window close[\s\S]*window closed[\s\S]*will-quit held/);
   expect(report).toContain('settings.json');
   expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
-  expect(survived).toEqual([true, true, true, true]);
+  expect(survived, 'every decoy is outside the app and outlives its stop').toEqual(['alive', 'alive', 'alive', 'alive']);
   await expect(access(launched.userData)).rejects.toThrow();
 });
 
 for (const status of ['failed', 'timedOut'] as const) {
   test(`attaches the state of the app, taken before the close, and keeps the status when the test has ${status}`, async () => {
     const launched = await launch();
-    const { pid, spawnfile } = launched.app.process();
+    const { pid } = launched.app.process();
     // Another process of the same binary, as a test app left from an earlier test would be; its arguments must not be printed.
-    const other = spawn(spawnfile, ['-e', 'setTimeout(() => undefined, 60_000)', '--', `--user-data-dir=${launched.userData}-other`, 'not-for-the-report'], {
+    const other = spawn(electronBinary, ['-e', 'setTimeout(() => undefined, 60_000)', '--', `--user-data-dir=${launched.userData}-other`, 'not-for-the-report'], {
       stdio: 'ignore',
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
     });
