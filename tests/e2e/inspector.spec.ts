@@ -214,8 +214,17 @@ for (const theme of ['dark', 'light'] as const) {
     await flip.click();
     await expect(flip).toHaveAttribute('aria-pressed', 'true');
     const measure = async (state: string) => {
-      // The colour transitions of the button end within this.
+      // The colour transitions of the button end within this, unless a slow machine starts one late.
       await page.waitForTimeout(350);
+      await expect
+        .poll(() =>
+          flip.evaluate((node) => {
+            // Reading a style starts a transition that still waits for a frame.
+            getComputedStyle(node).getPropertyValue('color');
+            return node.getAnimations().length;
+          }),
+        )
+        .toBe(0);
       return flip.evaluate((node, name) => {
         const rgb = (colour: string): number[] => (colour.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
         const luminance = ([r = 0, g = 0, b = 0]: number[]): number => {
