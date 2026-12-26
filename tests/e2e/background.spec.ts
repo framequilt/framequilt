@@ -486,6 +486,8 @@ test('speaks the settled value of each field once, even when another field chang
   const { page } = launched;
   await open(page);
   await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  // The style text is written in a later frame; a recording started before it would catch it.
+  await expect(announcement(page)).toHaveText('Gradient background.');
   const said = await recordSpoken(page);
   await panel(page).getByRole('spinbutton', { name: 'Angle' }).press('ArrowUp');
   await page.waitForTimeout(250);
@@ -513,10 +515,11 @@ test('speaks the settled value of each field once, even when another field chang
       }),
   );
   await expect.poll(said).toEqual(['Angle 181 °', 'Grain 1 %', 'Grain 6 %', 'Angle 241 °']);
-  // Leaving the section before a value settles drops its readout.
+  // Leaving the section before a value settles drops its readout; the held clock keeps the click inside the settle time.
+  await holdClock(page);
   await grain.press('ArrowUp');
   await page.getByRole('tab', { name: 'Layers' }).click();
-  await page.waitForTimeout(900);
+  await page.clock.runFor(900);
   expect(await said()).toEqual(['Angle 181 °', 'Grain 1 %', 'Grain 6 %', 'Angle 241 °']);
 });
 
@@ -603,6 +606,7 @@ test('speaks a glow moved by the arrow keys once per run of keys', async () => {
   const { page } = launched;
   await open(page);
   await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+  await expect(announcement(page)).toHaveText('Mesh background.');
   const said = await recordSpoken(page);
   await panel(page).getByRole('button', { name: /^Glow 1,/ }).focus();
   await Promise.all([page.keyboard.press('ArrowRight'), page.keyboard.press('ArrowRight'), page.keyboard.press('ArrowDown')]);
@@ -610,10 +614,22 @@ test('speaks a glow moved by the arrow keys once per run of keys', async () => {
 });
 
 const pageTime = (page: Page) => page.evaluate(() => performance.now());
+const gapMs = 250;
+// A field is read out once it has been still this long.
+const settleMs = 600;
+// The page's requestAnimationFrame fires every 16 ms of its clock.
+const frameMs = 16;
+
+// Page time then moves only by page.clock.runFor; install it before any announcement, as an earlier timer keeps real time.
+const holdClock = async (page: Page): Promise<void> => {
+  await page.clock.install();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+};
 
 test('drops a waiting readout when anything else changes the background, the target, the slide or the section', async () => {
   launched = await launch();
   const { page } = launched;
+  await holdClock(page);
   await addSlides(page, 1);
   await open(page);
   const writes = await recordWrites(page);
@@ -642,50 +658,87 @@ test('drops a waiting readout when anything else changes the background, the tar
   ];
   for (const [name, change] of cases) {
     await gradient();
-    await page.waitForTimeout(1000);
+    await page.clock.runFor(1000);
     const start = await pageTime(page);
     await angle.press('ArrowUp');
     await change();
     const changed = await pageTime(page);
-    expect(changed - start, name).toBeLessThan(300);
-    await page.waitForTimeout(3000);
+    // The change came while the readout still waited.
+    expect(changed - start, name).toBeLessThan(settleMs);
+    await page.clock.runFor(3000);
     expect((await writes()).filter((written) => written.at > start && written.text.startsWith('Angle')), name).toEqual([]);
   }
   // Going back to one slide from All slides changes no fill, and still drops the readout.
   await gradient();
   await panel(page).getByRole('radio', { name: 'All slides' }).check();
-  await page.waitForTimeout(1000);
+  await page.clock.runFor(1000);
   const start = await pageTime(page);
   await angle.press('ArrowUp');
   await panel(page).getByRole('radio', { name: 'This slide' }).check();
-  expect((await pageTime(page)) - start).toBeLessThan(300);
-  await page.waitForTimeout(3000);
+  const changed = await pageTime(page);
+  expect(changed - start).toBeLessThan(settleMs);
+  await page.clock.runFor(3000);
   expect((await writes()).filter((written) => written.at > start && written.text.startsWith('Angle'))).toEqual([]);
+});
+
+test('builds a readout from the value its field has when spoken, and speaks a field that changes again while its readout waits once', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await holdClock(page);
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+  await page.clock.runFor(1000);
+  await expect(announcement(page)).toHaveText('Mesh background.');
+  const said = await recordSpoken(page);
+  const x = panel(page).getByRole('spinbutton', { name: 'Glow X' });
+  const y = panel(page).getByRole('spinbutton', { name: 'Glow Y' });
+  // Y is written at 600 ms and holds the region until 850 ms, so X, settled at 700 ms, waits in the queue behind it.
+  await y.press('ArrowUp');
+  await page.clock.runFor(100);
+  await x.press('ArrowUp');
+  await page.clock.runFor(650);
+  // The glow keys move X while its readout waits; the readout says the value X has by then.
+  await panel(page).getByRole('button', { name: /^Glow 1,/ }).press('ArrowRight');
+  await page.clock.runFor(3000);
+  expect(await said()).toEqual(['Glow Y 21 %', 'Glow X 27 %', 'Glow 1, X 27 %, Y 21 %']);
+  // X changes again while its readout waits in the queue: only the newer readout is spoken.
+  await y.press('ArrowUp');
+  await page.clock.runFor(100);
+  await x.press('ArrowUp');
+  await page.clock.runFor(650);
+  await x.press('ArrowUp');
+  await page.clock.runFor(3000);
+  expect((await said()).slice(3)).toEqual(['Glow Y 22 %', 'Glow X 29 %']);
 });
 
 test('speaks a field once with the value it has when spoken, and not at all when it is back where it started', async () => {
   launched = await launch();
   const { page } = launched;
+  await holdClock(page);
   await open(page);
   await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  await page.clock.runFor(1000);
+  await expect(announcement(page)).toHaveText('Gradient background.');
   const said = await recordSpoken(page);
   const angle = panel(page).getByRole('spinbutton', { name: 'Angle' });
-  await angle.press('ArrowUp');
-  await page.waitForTimeout(400);
-  await angle.press('ArrowUp');
-  await page.waitForTimeout(400);
-  await angle.press('ArrowUp');
-  await page.waitForTimeout(2000);
+  for (let key = 0; key < 3; key += 1) {
+    if (key > 0) await page.clock.runFor(400);
+    await angle.press('ArrowUp');
+  }
+  // Nothing was spoken yet, so each key came before the one before it settled and the three are one run.
+  expect(await said()).toEqual([]);
+  await page.clock.runFor(2000);
   expect(await said()).toEqual(['Angle 183 °']);
   await angle.press('ArrowUp');
   await angle.press('ArrowDown');
-  await page.waitForTimeout(2000);
+  await page.clock.runFor(2000);
   expect(await said()).toEqual(['Angle 183 °']);
 });
 
 test('the live region shows announcements in order, the first two and the newest of one task, with no wait for a single one', async () => {
   launched = await launch();
   const { page } = launched;
+  await holdClock(page);
   await open(page);
   const writes = await recordWrites(page);
   const presets = panel(page).getByRole('group', { name: 'Presets' });
@@ -696,47 +749,78 @@ test('the live region shows announcements in order, the first two and the newest
       return at;
     }, names);
   const spokenSince = async (at: number) => (await writes()).filter((written) => written.at >= at).map((written) => written.text);
+  const applied = (...names: string[]) => names.map((name) => `${name} background applied.`);
 
   const single = await pressInOneTask(['Halo']);
-  await expect.poll(() => spokenSince(single)).toEqual(['Halo background applied.']);
-  const delay = ((await writes()).find((written) => written.at >= single)?.at ?? Infinity) - single;
-  console.log(`single announcement shown after ${delay.toFixed(1)} ms`);
-  expect(delay).toBeLessThan(100);
+  await page.clock.runFor(frameMs);
+  // Shown in the first frame after the press: a text held back for any part of a gap is not there yet.
+  expect(await spokenSince(single)).toEqual(applied('Halo'));
 
-  await page.waitForTimeout(500);
+  await page.clock.runFor(2 * gapMs);
   const two = await pressInOneTask(['Tide', 'Ember']);
-  await expect.poll(() => spokenSince(two)).toEqual(['Tide background applied.', 'Ember background applied.']);
-  await page.waitForTimeout(500);
+  await page.clock.runFor(frameMs);
+  expect(await spokenSince(two)).toEqual(applied('Tide'));
+  await page.clock.runFor(gapMs);
+  expect(await spokenSince(two)).toEqual(applied('Tide', 'Ember'));
+
+  await page.clock.runFor(2 * gapMs);
   // Past two, the texts between the first two and the newest of one task are dropped, so the newest waits two gaps at most.
   const five = await pressInOneTask(['Paper', 'Graphite', 'Frost', 'Meadow', 'Lagoon']);
-  await expect.poll(() => spokenSince(five)).toEqual(['Paper', 'Graphite', 'Lagoon'].map((name) => `${name} background applied.`));
-  await page.waitForTimeout(800);
+  await page.clock.runFor(2 * gapMs + frameMs);
+  expect(await spokenSince(five)).toEqual(applied('Paper', 'Graphite', 'Lagoon'));
+
+  await page.clock.runFor(2 * gapMs);
   const names = ['Paper', 'Graphite', 'Tide', 'Ember', 'Frost', 'Meadow', 'Halo', 'Lagoon', 'Orchard', 'Awning'];
   const twenty = await pressInOneTask([...names, ...names]);
-  await expect.poll(() => spokenSince(twenty)).toEqual(['Paper', 'Graphite', 'Awning'].map((name) => `${name} background applied.`));
-  expect(((await writes()).at(-1)?.at ?? Infinity) - twenty).toBeLessThan(600);
-  await page.waitForTimeout(500);
+  await page.clock.runFor(2 * gapMs + frameMs);
+  expect(await spokenSince(twenty)).toEqual(applied('Paper', 'Graphite', 'Awning'));
+  await page.clock.runFor(4 * gapMs);
+  expect(await spokenSince(twenty)).toEqual(applied('Paper', 'Graphite', 'Awning'));
+
   const twice = await pressInOneTask(['Halo', 'Halo']);
-  await expect.poll(() => spokenSince(twice)).toEqual(['Halo background applied.', 'Halo background applied.']);
+  await page.clock.runFor(gapMs + frameMs);
+  expect(await spokenSince(twice)).toEqual(applied('Halo', 'Halo'));
+});
+
+test('empties the live region in the task of an announcement, so a text said again always changes the region', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  const halo = panel(page).getByRole('group', { name: 'Presets' }).getByRole('button', { name: 'Halo' });
+  await halo.click();
+  await expect(announcement(page)).toHaveText('Halo background applied.');
+  // React may render an emptied state together with the next text, which leaves a repeated text unchanged and unread.
+  // A press while the region still waits out its gap is queued, so the press is repeated until one finds it idle.
+  const emptiedInTask = () =>
+    halo.evaluate((button) => {
+      (button as HTMLButtonElement).click();
+      return document.querySelector('[data-testid="announcement"]')?.textContent;
+    });
+  await expect.poll(emptiedInTask, { timeout: 10_000 }).toBe('');
+  await expect(announcement(page)).toHaveText('Halo background applied.');
 });
 
 test('speaks the last of nine quick slide moves soon after the last move, and no older position after it', async () => {
   launched = await launch();
   const { page } = launched;
+  await holdClock(page);
   await addSlides(page, 9);
   const writes = await recordWrites(page);
   await page.getByRole('listbox', { name: 'Slides' }).getByRole('option').first().focus();
   await page.keyboard.press('Home');
-  let last = 0;
   for (let move = 0; move < 9; move += 1) {
+    if (move > 0) await page.clock.runFor(50);
     await page.keyboard.press('Alt+ArrowRight');
-    last = await pageTime(page);
-    await page.waitForTimeout(50);
   }
-  await page.waitForTimeout(1000);
+  const last = await pageTime(page);
+  // Old positions never hold the newest back by more than the one text being written.
+  await page.clock.runFor(gapMs + frameMs);
+  const newest = (await writes()).filter((written) => written.text === 'Slide moved to position 10 of 10');
+  expect(newest.map((written) => written.at - last).every((after) => after <= gapMs + frameMs)).toBe(true);
+  expect(newest).toHaveLength(1);
+  await page.clock.runFor(2000);
   const moves = (await writes()).filter((written) => written.text.startsWith('Slide moved'));
   expect(moves.at(-1)?.text).toBe('Slide moved to position 10 of 10');
-  expect((moves.at(-1)?.at ?? Infinity) - last).toBeLessThan(600);
   expect(moves.filter((written) => written.text === 'Slide moved to position 10 of 10')).toHaveLength(1);
 });
 
@@ -782,6 +866,7 @@ test('says once how many slides an edit made the same when picked slides share a
   const captions = page.getByTestId('slide-caption');
   const said = await recordSpoken(page);
   const colours = ['#123456', '#654321'];
+  const readouts: Partial<Record<string, string>> = { Gradient: 'Angle', Mesh: 'Glow 1', Pattern: 'Pattern scale', Image: 'Blur' };
   const edits: [string, () => Promise<void>][] = [
     [
       'Solid',
@@ -814,10 +899,10 @@ test('says once how many slides an edit made the same when picked slides share a
     await captions.nth(2).click({ modifiers: ['Shift'] });
     await expect(panel(page).getByText('The 3 picked slides have different backgrounds.', { exact: false }), style).toBeVisible();
     await expect(panel(page).getByRole('radio', { name: style, exact: true }), style).toBeChecked();
-    await page.waitForTimeout(800);
     const before = (await said()).length;
     await edit();
-    await page.waitForTimeout(1500);
+    await expect.poll(async () => (await said()).slice(before), style).toContain('Applied to 3 slides.');
+    await page.waitForTimeout(1000);
     const spoken = (await said()).slice(before);
     expect(spoken.at(-1), style).toBe('Applied to 3 slides.');
     expect(spoken.filter((text) => text === 'Applied to 3 slides.'), style).toHaveLength(1);
@@ -825,10 +910,86 @@ test('says once how many slides an edit made the same when picked slides share a
     // The slides are the same now, so a second edit says nothing about them.
     const after = (await said()).length;
     await edit();
+    // The field's own readout shows the run settled; the colour control has none, so Solid waits a fixed window.
+    const field = readouts[style];
+    if (field) await expect.poll(async () => (await said()).slice(after).some((text) => text.startsWith(field)), style).toBe(true);
     await page.waitForTimeout(1500);
     expect((await said()).slice(after), style).not.toContain('Applied to 3 slides.');
   }
 });
+
+test('says how many slides an edit made the same after the field\'s own readout, however long the page takes between the two', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addSlides(page, 2);
+  for (let step = 0; step < 6; step += 1) await page.getByRole('button', { name: 'Zoom out' }).click();
+  await open(page);
+  const captions = page.getByTestId('slide-caption');
+  await captions.nth(0).click();
+  await panel(page).getByRole('radio', { name: 'Gradient', exact: true }).check();
+  await expect(announcement(page)).toHaveText('Gradient background.');
+  await (await editorStore(page)).evaluate((store) => {
+    const { slides } = store.getState().project;
+    const first = slides[0]?.background;
+    if (first?.type === 'panorama' || first === undefined) return;
+    slides.slice(0, 3).forEach((slide, index) => {
+      store.dispatch({ type: 'setSlideBackground', slideId: slide.id, background: { ...first, grain: index / 10 } });
+    });
+  });
+  await captions.nth(2).click({ modifiers: ['Shift'] });
+  await expect(panel(page).getByText('The 3 picked slides have different backgrounds.', { exact: false })).toBeVisible();
+  // Each timer of half a second or more is followed by 5 ms of work, as a slow machine would spend between two calls.
+  await page.evaluate(() => {
+    const plain = window.setTimeout.bind(window);
+    window.setTimeout = ((handler: TimerHandler, timeout?: number, ...rest: unknown[]) => {
+      const id = plain(handler, timeout, ...rest);
+      if ((timeout ?? 0) >= 500) for (const end = performance.now() + 5; performance.now() < end; );
+      return id;
+    }) as typeof window.setTimeout;
+  });
+  const said = await recordSpoken(page);
+  await panel(page).getByRole('spinbutton', { name: 'Angle' }).press('ArrowUp');
+  await expect.poll(said).toHaveLength(2);
+  expect(await said()).toEqual(['Angle 181 °', 'Applied to 3 slides.']);
+});
+
+const appliedCases: [string, ((page: Page) => Promise<void>) | undefined][] = [
+  ['with no other change says it once after the readout', undefined],
+  ['drops it when the edit is undone', (page) => undo(page).click()],
+  ['drops it when another slide is chosen', (page) => page.getByTestId('slide-caption').nth(1).click()],
+];
+for (const [name, change] of appliedCases) {
+  test(`how many slides an edit made the same, in the gap after the field's readout: ${name}`, async () => {
+    launched = await launch();
+    const { page } = launched;
+    await holdClock(page);
+    await addSlides(page, 2);
+    for (let step = 0; step < 6; step += 1) await page.getByRole('button', { name: 'Zoom out' }).click();
+    await open(page);
+    const captions = page.getByTestId('slide-caption');
+    await captions.nth(0).click();
+    await panel(page).getByRole('radio', { name: 'Gradient', exact: true }).check();
+    await (await editorStore(page)).evaluate((store) => {
+      const { slides } = store.getState().project;
+      const first = slides[0]?.background;
+      if (first?.type === 'panorama' || first === undefined) return;
+      slides.slice(0, 3).forEach((slide, index) => {
+        store.dispatch({ type: 'setSlideBackground', slideId: slide.id, background: { ...first, grain: index / 10 } });
+      });
+    });
+    await captions.nth(2).click({ modifiers: ['Shift'] });
+    await expect(panel(page).getByText('The 3 picked slides have different backgrounds.', { exact: false })).toBeVisible();
+    await page.clock.runFor(1000);
+    const said = await recordSpoken(page);
+    await panel(page).getByRole('spinbutton', { name: 'Angle' }).press('ArrowUp');
+    // The readout is written; the slide count still waits one gap behind it.
+    await page.clock.runFor(settleMs + frameMs);
+    expect(await said()).toEqual(['Angle 181 °']);
+    await change?.(page);
+    await page.clock.runFor(3000);
+    expect(await said()).toEqual(change ? ['Angle 181 °'] : ['Angle 181 °', 'Applied to 3 slides.']);
+  });
+}
 
 test('shows the note for a mixed pick in the same view as the first control of the style at 1100 by 700', async () => {
   launched = await launch();
