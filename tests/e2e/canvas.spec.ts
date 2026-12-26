@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { close, launch, type Launched, root } from './launch';
 import { perfLimit } from './limits';
 import { canvasCorner, strayMove } from './pointer';
-import { settle, zoomSettled } from './settle';
+import { recordRedraws, settle, zoomSettled } from './settle';
 
 let launched: Launched | undefined;
 
@@ -66,6 +66,23 @@ test('shows the blank project as one rendered slide', async () => {
   await expect(page.getByRole('status').filter({ hasText: 'No unsaved changes' })).toBeVisible();
 });
 
+test('draws the slide once at start-up and once for an added layer', async () => {
+  launched = await launch();
+  const { page } = launched;
+  const redraws = await recordRedraws(page);
+  await page.reload();
+  await rendered(page);
+  await zoomSettled(page);
+  expect(await redraws()).toBe(0);
+
+  await page.getByRole('tab', { name: 'Elements' }).click();
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+  await expect.poll(async () => (await pixelsOf(page)).coloured).toBeGreaterThan(0);
+  await zoomSettled(page);
+  // A window resize can share the layer's draw, and a draw at a new size is not counted.
+  expect(await redraws()).toBeLessThanOrEqual(1);
+});
+
 test('adds a slide, makes it current and switches back by click', async () => {
   launched = await launch();
   const { page } = launched;
@@ -114,33 +131,28 @@ test('undoes and redoes through the buttons, the keyboard and the menu', async (
   await expect(undo).toHaveAttribute('title', 'Undo Add layer');
   await expect(undo).toBeEnabled();
   await expect.poll(() => menuItem(launched as Launched, 'edit.undo')).toEqual({ enabled: true, label: 'Undo Add layer' });
-  await rendered(page, 0, 2);
+  // Each step waits for its picture, not for a draw count, which a draw for a new window size raises too.
+  await expect.poll(async () => (await pixelsOf(page)).coloured).toBeGreaterThan(0);
+  await zoomSettled(page);
   const drawn = await pixelsOf(page);
-  expect(drawn.coloured).toBeGreaterThan(0);
 
   await undo.click();
-  await rendered(page, 0, 3);
-  expect((await pixelsOf(page)).coloured).toBe(0);
+  await expect.poll(async () => (await pixelsOf(page)).coloured).toBe(0);
   await expect(redo).toHaveAccessibleName('Redo Add layer');
   await redo.click();
-  await rendered(page, 0, 4);
-  expect((await pixelsOf(page)).hash).toBe(drawn.hash);
+  await expect.poll(async () => (await pixelsOf(page)).hash).toBe(drawn.hash);
 
   await page.getByRole('button', { name: 'Rectangle' }).focus();
   await page.keyboard.press('ControlOrMeta+z');
-  await rendered(page, 0, 5);
-  expect((await pixelsOf(page)).coloured).toBe(0);
+  await expect.poll(async () => (await pixelsOf(page)).coloured).toBe(0);
   await page.keyboard.press('ControlOrMeta+Shift+z');
-  await rendered(page, 0, 6);
-  expect((await pixelsOf(page)).hash).toBe(drawn.hash);
+  await expect.poll(async () => (await pixelsOf(page)).hash).toBe(drawn.hash);
 
   await clickMenu(launched, 'edit.undo');
-  await rendered(page, 0, 7);
-  expect((await pixelsOf(page)).coloured).toBe(0);
+  await expect.poll(async () => (await pixelsOf(page)).coloured).toBe(0);
   await expect.poll(() => menuItem(launched as Launched, 'edit.redo')).toEqual({ enabled: true, label: 'Redo Add layer' });
   await clickMenu(launched, 'edit.redo');
-  await rendered(page, 0, 8);
-  expect((await pixelsOf(page)).hash).toBe(drawn.hash);
+  await expect.poll(async () => (await pixelsOf(page)).hash).toBe(drawn.hash);
 });
 
 test('tells the menu to ignore only the undo and redo keys the page handles', async () => {
@@ -177,7 +189,8 @@ test('undoes typing in a text field without touching the project history', async
   await rendered(page);
   await page.getByRole('tab', { name: 'Elements' }).click();
   await page.getByRole('button', { name: 'Rectangle' }).click();
-  await rendered(page, 0, 2);
+  await expect.poll(async () => (await pixelsOf(page)).coloured).toBeGreaterThan(0);
+  const redraws = await recordRedraws(page);
   const name = page.getByRole('textbox', { name: 'Project name' });
   await name.click();
   await name.press('End');
@@ -197,7 +210,8 @@ test('undoes typing in a text field without touching the project history', async
   await name.press('Escape');
   await expect(page.getByRole('button', { name: 'Undo Add layer' })).toBeEnabled();
   await expect(page.getByRole('button', { name: /^Redo/ })).toBeDisabled();
-  expect(await rendersOf(page)).toEqual([2]);
+  await zoomSettled(page);
+  expect(await redraws()).toBe(0);
   expect((await pixelsOf(page)).coloured).toBeGreaterThan(0);
 });
 
@@ -319,8 +333,9 @@ test('shows and hides rulers and safe-area guides without changing slide pixels'
   const { page } = launched;
   await page.getByRole('tab', { name: 'Elements' }).click();
   await page.getByRole('button', { name: 'Ellipse' }).click();
-  await rendered(page, 0, 2);
-  await settle(page);
+  // A start-up draw for a new window size can still be due, so the baseline waits for the ellipse and the settled zoom, not a count.
+  await expect.poll(async () => (await pixelsOf(page)).coloured).toBeGreaterThan(0);
+  await zoomSettled(page);
   const before = await pixelsOf(page);
   const renders = await rendersOf(page);
   const toggle = page.getByRole('button', { name: 'Rulers and safe-area guides' });
