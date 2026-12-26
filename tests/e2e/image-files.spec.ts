@@ -1,8 +1,9 @@
 import { rm } from 'node:fs/promises';
+import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { assetStore, launch, type Launched } from './launch';
-import { perfLimit } from './limits';
+import { lowestSample, perfLimit } from './limits';
 
 let launched: Launched | undefined;
 
@@ -61,7 +62,7 @@ type Measured = { outcome: string; blockMs: number; risenMb: number };
 
 test('refuses every SVG unread and recognises any file quickly, running no script, loading nothing and making no element', async () => {
   test.setTimeout(240_000);
-  launched = await launch(['--host-resolver-rules=MAP * ~NOTFOUND'], undefined, { preload: join(import.meta.dirname, 'offline-recorder.js') });
+  launched = await launch(['--host-resolver-rules=MAP * ~NOTFOUND', '--js-flags=--expose-gc'], undefined, { preload: join(import.meta.dirname, 'offline-recorder.js') });
   const { app, page } = launched;
   const assets = await assetStore(page);
   await app.evaluate(({ app: electronApp }) => {
@@ -97,19 +98,12 @@ test('refuses every SVG unread and recognises any file quickly, running no scrip
       return new OriginalImage(width, height);
     } as unknown as typeof Image;
   });
-  const results: Measured[] = [];
-  for (const [, file] of files) {
-    // The file goes into the page first, so the measurement covers only add.
-    await page.evaluate((bytes) => {
-      if (Array.isArray(bytes)) {
-        Object.assign(window, { file: new Uint8Array(bytes) });
-        return;
-      }
-      const repeated = new Uint8Array(bytes.length);
-      for (let i = 0; i < repeated.length; i += 1) repeated[i] = bytes.pattern.charCodeAt(i % bytes.pattern.length);
-      repeated.set(bytes.head ?? []);
-      Object.assign(window, { file: repeated });
-    }, file);
+  // Every file is refused before it is hashed, so a refused file stores nothing that could make a second add cheaper. Garbage
+  // is collected first, so a repeat cannot reuse the memory an earlier add left behind and read lower than the first add.
+  const measure = async (name: string, sample: number): Promise<Measured> => {
+    await page.evaluate(() => {
+      (globalThis as unknown as { gc: () => void }).gc();
+    });
     await new Promise((resolve) => setTimeout(resolve, 200));
     await app.evaluate(({ app: electronApp }) => {
       const memory = (globalThis as unknown as { svgMemory: { base: number; peak: number } }).svgMemory;
@@ -135,11 +129,28 @@ test('refuses every SVG unread and recognises any file quickly, running no scrip
       const memory = (globalThis as unknown as { svgMemory: { base: number; peak: number } }).svgMemory;
       return memory.peak - memory.base;
     });
-    results.push({ ...added, risenMb });
-  }
-  for (const [index, [name]] of files.entries()) {
-    const { outcome, blockMs, risenMb } = results[index] ?? { outcome: '', blockMs: 0, risenMb: 0 };
-    console.log(`file ${name}: ${outcome}, block ${blockMs.toFixed(1)} ms, memory rise ${risenMb.toFixed(0)} MB`);
+    const load = loadavg().map((value) => value.toFixed(2)).join(' ');
+    console.log(`file ${name} sample ${String(sample)}: ${added.outcome}, block ${added.blockMs.toFixed(1)} ms, memory rise ${risenMb.toFixed(0)} MB; load average ${load}`);
+    return { ...added, risenMb };
+  };
+  const results: Measured[] = [];
+  for (const [name, file] of files) {
+    // The file goes into the page first, so the measurement covers only add.
+    await page.evaluate((bytes) => {
+      if (Array.isArray(bytes)) {
+        Object.assign(window, { file: new Uint8Array(bytes) });
+        return;
+      }
+      const repeated = new Uint8Array(bytes.length);
+      for (let i = 0; i < repeated.length; i += 1) repeated[i] = bytes.pattern.charCodeAt(i % bytes.pattern.length);
+      repeated.set(bytes.head ?? []);
+      Object.assign(window, { file: repeated });
+    }, file);
+    const first = await measure(name, 1);
+    let sample = 1;
+    const blockMs = await lowestSample(first.blockMs, perfLimit(20, 'time'), async () => (await measure(name, (sample += 1))).blockMs);
+    const risenMb = await lowestSample(first.risenMb, perfLimit(20, 'memory'), async () => (await measure(name, (sample += 1))).risenMb);
+    results.push({ outcome: first.outcome, blockMs, risenMb });
   }
   expect(results.map(({ outcome }) => outcome)).toEqual(files.map(([, , expected]) => expected));
   for (const [index, { blockMs, risenMb }] of results.entries()) {

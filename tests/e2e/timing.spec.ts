@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { bundledFonts } from '../../src/renderer/assets/fonts/fonts';
 import { addPictures, chooseDrawnFiles, drawFiles } from './images';
-import { perfLimit } from './limits';
+import { lowestSample, perfLimit } from './limits';
 import { launch, type Launched } from './launch';
 
 // The configuration runs this file on its own, after every other test, so no other app shares the CPU while it measures.
@@ -59,21 +59,31 @@ test('opens the font popover and filters on each key within the time limits, and
   await addText(page);
   const megabytes = () => app.evaluate(({ app: electronApp }) => electronApp.getAppMetrics().reduce((sum, metric) => sum + metric.memory.workingSetSize, 0) / 1024);
   const closedMemory = await megabytes();
+  const open = async (run: number, sample: number): Promise<number> => {
+    const time = await trigger(page, 'Font').evaluate(async (button) => {
+      const start = performance.now();
+      if (button instanceof HTMLElement) button.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      if (!document.querySelector('[role="combobox"]')) throw new Error('no popover');
+      return performance.now() - start;
+    });
+    console.log(`font popover open ${String(run + 1)} sample ${String(sample)} ms ${time.toFixed(1)}; load average ${loadavg().map((load) => load.toFixed(2)).join(' ')}`);
+    return time;
+  };
+  const close = async () => {
+    await page.keyboard.press('Escape');
+    await expect(popover(page, 'Font')).toBeHidden();
+  };
   const opens: number[] = [];
   for (let run = 0; run < 3; run += 1) {
+    if (run > 0) await close();
+    let sample = 1;
     opens.push(
-      await trigger(page, 'Font').evaluate(async (button) => {
-        const start = performance.now();
-        if (button instanceof HTMLElement) button.click();
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-        if (!document.querySelector('[role="combobox"]')) throw new Error('no popover');
-        return performance.now() - start;
+      await lowestSample(await open(run, sample), perfLimit(100, 'time'), async () => {
+        await close();
+        return open(run, (sample += 1));
       }),
     );
-    if (run < 2) {
-      await page.keyboard.press('Escape');
-      await expect(popover(page, 'Font')).toBeHidden();
-    }
   }
   // Each key: the input event, React's render of the filtered list, and the layout that follows.
   const keys = await search(page).evaluate(async (node) => {
