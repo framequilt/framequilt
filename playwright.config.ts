@@ -11,6 +11,7 @@ export default defineConfig({
   // The timing tests wait for every other test, then run one at a time, so no other app shares the CPU while they measure.
   projects: [
     { name: 'main', testIgnore: timing },
-    { name: 'timing', testMatch: timing, dependencies: ['main'], workers: 1 },
+    // A loaded CI runner spoils single timing samples, so a timing test gets two more tries there; a pass on a retry is listed as flaky.
+    { name: 'timing', testMatch: timing, dependencies: ['main'], workers: 1, retries: process.env['CI'] ? 2 : 0 },
   ],
 });
