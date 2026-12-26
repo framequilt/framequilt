@@ -1,9 +1,8 @@
-import { rm } from 'node:fs/promises';
 import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { DeviceLayer, ImageLayer, Project } from '../../src/shared/model/types';
-import { editorStore, launch, type Launched } from './launch';
+import { close, editorStore, launch, type Launched } from './launch';
 import { perfLimit } from './limits';
 import { addPictures, chooseDrawnFiles, drawFiles, type FilesWindow, type Picture } from './images';
 import { settle } from './settle';
@@ -12,9 +11,9 @@ let launched: Launched | undefined;
 
 test.afterEach(async () => {
   if (!launched) return;
-  await launched.app.close();
-  await rm(launched.userData, { recursive: true, force: true });
+  const closing = launched;
   launched = undefined;
+  await close(closing);
 });
 
 type Named = Picture & { name: string };

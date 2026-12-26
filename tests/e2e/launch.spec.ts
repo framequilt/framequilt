@@ -1,0 +1,134 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { access } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
+import { close, closeLimitMs, inspect, launch } from './launch';
+
+test('fails a close that hangs within the limit, attaches what the app was doing, stops the app and removes the profile', async () => {
+  const launched = await launch([], undefined, { preload: join(import.meta.dirname, 'quit-blocker.js') });
+  const child = launched.app.process();
+  // Not the app's processes, so the stop must leave them alone: the app's own binary naming the profile in another way, and another program naming it exactly.
+  // Each ends by itself after a minute, so an interrupted run leaves none behind.
+  const idle = ['-e', 'setTimeout(() => undefined, 60_000)', '--'];
+  const decoys = [
+    ...[`--user-data-dir=${launched.userData}-other`, `--user-data-dir=${launched.userData}/nested`, launched.userData].map((arg) =>
+      spawn(child.spawnfile, [...idle, arg], { stdio: 'ignore', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }),
+    ),
+    spawn(process.execPath, [...idle, `note --user-data-dir=${launched.userData}`], { stdio: 'ignore' }),
+  ];
+  let survived: boolean[] = [];
+  const started = performance.now();
+  const error = await close(launched)
+    .then(
+      () => undefined,
+      (reason: unknown) => reason,
+    )
+    .finally(() => {
+      survived = decoys.map((decoy) => decoy.exitCode === null && decoy.signalCode === null);
+      for (const decoy of decoys) decoy.kill();
+    });
+  // The collection and the stop add a few seconds at most; a hang past this would also outlast the test timeout.
+  expect(performance.now() - started).toBeLessThan(closeLimitMs + 10_000);
+  expect(error).toBeInstanceOf(Error);
+  expect(String(error)).toContain(`did not close within ${String(closeLimitMs)} ms`);
+  const attachment = test.info().attachments.find(({ name }) => name === 'close hang');
+  const report = attachment?.body?.toString() ?? '';
+  expect(report).toContain(`main process ${String(child.pid)}: alive`);
+  expect(report).toMatch(/before-quit[\s\S]*window close[\s\S]*window closed[\s\S]*will-quit held/);
+  expect(report).toContain('settings.json');
+  expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+  expect(survived).toEqual([true, true, true, true]);
+  await expect(access(launched.userData)).rejects.toThrow();
+});
+
+for (const status of ['failed', 'timedOut'] as const) {
+  test(`attaches the state of the app, taken before the close, and keeps the status when the test has ${status}`, async () => {
+    const launched = await launch();
+    const { pid, spawnfile } = launched.app.process();
+    // Another process of the same binary, as a test app left from an earlier test would be; its arguments must not be printed.
+    const other = spawn(spawnfile, ['-e', 'setTimeout(() => undefined, 60_000)', '--', `--user-data-dir=${launched.userData}-other`, 'not-for-the-report'], {
+      stdio: 'ignore',
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    });
+    const info = test.info();
+    // Stands in for a failed body, which a passing test cannot have; Playwright sets the final status itself afterwards.
+    info.status = status;
+    let after: string | undefined;
+    await close(launched).finally(() => {
+      after = info.status;
+      info.status = 'passed';
+      other.kill();
+    });
+    expect(after).toBe(status);
+    const report = info.attachments.find(({ name }) => name === 'app at failure')?.body?.toString() ?? '';
+    expect(report).toContain(`main process ${String(pid)}: alive`);
+    expect(report).not.toContain('before-quit');
+    const [own = '', others = ''] = report.slice(report.indexOf('processes of this app')).split('other Electron processes');
+    expect(own).toMatch(process.platform === 'win32' ? /not listed on Windows/ : new RegExp(`^\\s+${String(pid)}\\s`, 'm'));
+    expect(others).toMatch(process.platform === 'win32' ? /not listed on Windows/ : new RegExp(`^\\s+${String(other.pid)}\\s.*\\ssuite-profile$`, 'm'));
+    expect(report).not.toContain('not-for-the-report');
+    await expect(access(launched.userData)).rejects.toThrow();
+  });
+}
+
+test('attaches no app state when the test has passed', async () => {
+  const launched = await launch();
+  await close(launched);
+  expect(test.info().status).toBe('passed');
+  expect(test.info().attachments.map(({ name }) => name)).not.toContain('app at failure');
+});
+
+const groupMembers = (group: number): number[] =>
+  execFileSync('ps', ['-A', '-o', 'pid=,pgid='])
+    .toString()
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/).map(Number))
+    .flatMap(([pid, pgid]) => (pgid === group && pid !== undefined ? [pid] : []));
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+// An app whose main process has exited, known only by its old number.
+const exitedApp = (pid: number) => ({ process: () => ({ pid, exitCode: 0, signalCode: null, kill: () => true }) });
+// A shell that leads its own process group with one child; both end by themselves after a minute.
+const groupLeader = () => spawn('sh', ['-c', 'sleep 60 & wait'], { stdio: 'ignore', detached: true });
+
+test('leaves alone a process that holds the number of an app whose main process has exited, and its group', async () => {
+  test.skip(process.platform === 'win32', 'process groups and ps exist only on POSIX');
+  const holder = groupLeader();
+  const pid = holder.pid ?? 0;
+  await expect.poll(() => groupMembers(pid).length).toBe(2);
+  const members = groupMembers(pid);
+  try {
+    const { stop } = await inspect(exitedApp(pid), join(tmpdir(), 'no-such-profile'), 'exited');
+    stop();
+    // A signal, if one went out, lands at once; half a second covers the reaping.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(members.filter(alive)).toEqual(members);
+  } finally {
+    for (const member of members.filter(alive)) process.kill(member, 'SIGKILL');
+  }
+});
+
+test('stops the processes left in the group of an app whose main process has exited', async () => {
+  test.skip(process.platform === 'win32', 'process groups and ps exist only on POSIX');
+  const leader = groupLeader();
+  const pid = leader.pid ?? 0;
+  await expect.poll(() => groupMembers(pid).length).toBe(2);
+  const orphans = groupMembers(pid).filter((member) => member !== pid);
+  const gone = new Promise((resolve) => leader.once('exit', resolve));
+  leader.kill('SIGKILL');
+  await gone;
+  try {
+    const { stop } = await inspect(exitedApp(pid), join(tmpdir(), 'no-such-profile'), 'exited');
+    stop();
+    await expect.poll(() => orphans.filter(alive)).toEqual([]);
+  } finally {
+    for (const orphan of orphans.filter(alive)) process.kill(orphan, 'SIGKILL');
+  }
+});

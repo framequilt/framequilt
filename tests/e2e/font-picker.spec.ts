@@ -1,16 +1,15 @@
-import { rm } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { bundledFonts } from '../../src/renderer/assets/fonts/fonts';
 import { settle } from './settle';
-import { editorStore, launch, type Launched } from './launch';
+import { close, editorStore, launch, type Launched } from './launch';
 
 let launched: Launched | undefined;
 
 test.afterEach(async () => {
   if (!launched) return;
-  await launched.app.close();
-  await rm(launched.userData, { recursive: true, force: true });
+  const closing = launched;
   launched = undefined;
+  await close(closing);
 });
 
 const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspector' });

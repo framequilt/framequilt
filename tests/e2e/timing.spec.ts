@@ -1,20 +1,20 @@
 import { loadavg } from 'node:os';
-import { readFile, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { bundledFonts } from '../../src/renderer/assets/fonts/fonts';
 import { addPictures, chooseDrawnFiles, drawFiles } from './images';
 import { lowestSample, perfLimit } from './limits';
-import { launch, root, type Launched } from './launch';
+import { close, launch, type Launched, root } from './launch';
 
 // The configuration runs this file on its own, after every other test, so no other app shares the CPU while it measures.
 let launched: Launched | undefined;
 
 test.afterEach(async () => {
   if (!launched) return;
-  await launched.app.close();
-  await rm(launched.userData, { recursive: true, force: true });
+  const closing = launched;
   launched = undefined;
+  await close(closing);
 });
 
 const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspector' });

@@ -1,19 +1,19 @@
-import { readFile, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { Command } from '../../src/renderer/state/commands';
 import type { Layer, Project } from '../../src/shared/model/types';
 import { addPictures } from './images';
-import { assetStore, editorStore, launch, root, type Launched } from './launch';
+import { assetStore, close, editorStore, launch, type Launched, root } from './launch';
 import { perfLimit } from './limits';
 
 let launched: Launched | undefined;
 
 test.afterEach(async () => {
   if (!launched) return;
-  await launched.app.close();
-  await rm(launched.userData, { recursive: true, force: true });
+  const closing = launched;
   launched = undefined;
+  await close(closing);
 });
 
 for (const failure of ['while it traces a shape', 'before it starts drawing'] as const) {

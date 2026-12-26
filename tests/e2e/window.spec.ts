@@ -1,17 +1,17 @@
-import { readFile, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { fitWindowBounds, minWindowSize } from '../../src/main/window-bounds';
 import type { Settings } from '../../src/shared/ipc';
-import { launch, type Launched } from './launch';
+import { close, launch, type Launched } from './launch';
 
 let launched: Launched | undefined;
 
 test.afterEach(async () => {
   if (!launched) return;
-  await launched.app.close();
-  await rm(launched.userData, { recursive: true, force: true });
+  const closing = launched;
   launched = undefined;
+  await close(closing);
 });
 
 // The expected bounds come from the app's own fit to the real displays, so the test holds on displays smaller than the window.
