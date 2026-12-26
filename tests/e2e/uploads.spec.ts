@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { loadavg } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { DeviceLayer, ImageLayer, Project } from '../../src/shared/model/types';
 import { editorStore, launch, type Launched } from './launch';
 import { perfLimit } from './limits';
@@ -267,21 +267,28 @@ test('drags a library image onto a slide and onto a device with the pointer', as
   await chooseFiles(page, 'Choose images', await pngFiles(page, [{ name: 'Sticker.png', width: 200, height: 200, colour: '#AA00FF', detail: 40 }, phone('Other.png', '#00FFAA')]));
   await expect(tiles(page)).toHaveCount(3);
   const frame = slideFrame(page);
-  const box = await frame.boundingBox();
-  if (!box) throw new Error('no slide');
+  // A drag aims at the places its two ends have when it starts. The end of an import and a drop that selects a layer both
+  // move things for a few frames, so each end must have the same box on two readings that are two frames apart.
+  const still = async (target: Locator) => {
+    let box = await target.boundingBox();
+    await expect
+      .poll(async () => {
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const next = await target.boundingBox();
+        const same = JSON.stringify(next) === JSON.stringify(box);
+        box = next;
+        return same;
+      })
+      .toBe(true);
+    if (!box) throw new Error('no box');
+    return box;
+  };
+  await still(tiles(page).nth(1));
+  await still(frame);
   await tiles(page).nth(1).dragTo(frame, { targetPosition: { x: 8, y: 8 } });
   await expect.poll(async () => (await layersOf(page)).map((layer) => layer.name)).toEqual(['Generic phone', 'Sticker.png']);
-  // The first drop selects the new layer, which can resize the canvas and refit the slide, so the centre comes from the settled frame.
-  let settled = await frame.boundingBox();
-  await expect
-    .poll(async () => {
-      const next = await frame.boundingBox();
-      const same = JSON.stringify(next) === JSON.stringify(settled);
-      settled = next;
-      return same;
-    })
-    .toBe(true);
-  if (!settled) throw new Error('no slide');
+  await still(tiles(page).nth(2));
+  const settled = await still(frame);
   await tiles(page).nth(2).dragTo(frame, { targetPosition: { x: settled.width / 2, y: settled.height / 2 } });
   const other = (await project(page)).assets[2]?.sha256;
   await expect.poll(async () => ((await layersOf(page))[0] as DeviceLayer).screenshotAsset).toBe(other);
