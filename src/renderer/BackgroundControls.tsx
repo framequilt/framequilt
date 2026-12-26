@@ -22,31 +22,47 @@ const runMs = 500;
 const shiftStep = 0.1;
 // A field's value is read out once its drag, wheel turn or key run has been still this long.
 const settleMs = 600;
-type Readout = { before: string | undefined; timer?: ReturnType<typeof setTimeout> };
+type Readout = { before: string | undefined; after: string | undefined; timer?: ReturnType<typeof setTimeout> };
 // One readout per control until it is spoken; a later change of the control replaces it but keeps the run's first text.
 const waiting = new Map<string, Readout>();
 let ownEdit = false;
+// Counts the times every waiting readout was dropped, so a text already queued can tell it was dropped too.
+let drops = 0;
+// A text for after the readout, waiting for the control that made the edit to take it in this same task.
+let pendingAfter: { text: string } | undefined;
 
 /** Reads out control `key` once it has been still a while, with the text `read` builds when spoken; nothing if that text is the one the run started from. */
-const announceSettled = (key: string, before: string | undefined, read: () => string | undefined, delay = settleMs): void => {
+const announceSettled = (key: string, before: string | undefined, read: () => string | undefined): void => {
   const run = waiting.get(key);
   clearTimeout(run?.timer);
-  const readout: Readout = { before: run ? run.before : before };
+  const readout: Readout = { before: run ? run.before : before, after: pendingAfter?.text ?? run?.after };
+  pendingAfter = undefined;
   waiting.set(key, readout);
   readout.timer = setTimeout(() => {
+    let current = false;
+    const dropsBefore = drops;
     announceWhenDue(() => {
       if (waiting.get(key) !== readout) return undefined;
       waiting.delete(key);
+      current = true;
       const text = read();
       return text === readout.before ? undefined : text;
     });
-  }, delay);
+    const { after } = readout;
+    // Queued in the same task as the readout, so the queue keeps both and says them in this order.
+    if (after !== undefined) announceWhenDue(() => (current && drops === dropsBefore ? after : undefined));
+  }, settleMs);
 };
 
-/** Says `text` once the run of edits has settled, just after the readout of the control that made them. */
+/** Says `text` once the run of edits has settled, after the readout of the control that made them, or on its own when that control has none; any change that drops waiting readouts before it is said drops it too. */
 export const announceAfterReadouts = (key: string, text: string): void => {
-  // A later timer of equal delay fires later, and this one is also set after the control's own.
-  announceSettled(key, undefined, () => text, settleMs + 1);
+  const pending = { text };
+  pendingAfter = pending;
+  queueMicrotask(() => {
+    if (pendingAfter !== pending) return;
+    pendingAfter = undefined;
+    announceSettled(key, undefined, () => text);
+  });
 };
 
 const dropSettled = (key: string): void => {
@@ -58,6 +74,7 @@ const dropSettled = (key: string): void => {
 export const cancelSettled = (): void => {
   for (const readout of waiting.values()) clearTimeout(readout.timer);
   waiting.clear();
+  drops += 1;
 };
 
 /** Runs an edit of a control that reads its own value out; the store changes it makes keep the waiting readouts. */

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef } from 'react';
 
 const listeners = new Set<(text: string) => void>();
 // Texts are written this far apart, so the region shows each one before the next replaces it.
@@ -68,20 +68,23 @@ export const announce = (text: string): void => {
 };
 
 export const LiveRegion = () => {
-  const [text, setText] = useState('');
+  const region = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    const listener = (next: string): void => {
-      // The same message twice in a row must still be read, so the region empties first.
-      setText('');
-      requestAnimationFrame(() => {
-        setText(next);
+    let frame = 0;
+    const stop = listenToAnnouncements((next) => {
+      const node = region.current;
+      if (!node) return;
+      cancelAnimationFrame(frame);
+      // Written directly: a React update to '' can render together with the next text, and a text said again then changes nothing.
+      node.textContent = '';
+      frame = requestAnimationFrame(() => {
+        node.textContent = next;
       });
+    });
+    return () => {
+      stop();
+      cancelAnimationFrame(frame);
     };
-    return listenToAnnouncements(listener);
   }, []);
-  return (
-    <span className="visually-hidden" role="status" data-testid="announcement">
-      {text}
-    </span>
-  );
+  return <span ref={region} className="visually-hidden" role="status" data-testid="announcement" />;
 };

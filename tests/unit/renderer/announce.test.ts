@@ -31,6 +31,7 @@ describe('announce', () => {
     announce('second');
     await vi.advanceTimersByTimeAsync(gapMs * 4);
     expect(written.map((item) => item.text)).toEqual(['first', 'second']);
+    expect((written[1]?.at ?? 0) - (written[0]?.at ?? 0)).toBe(gapMs);
   });
 
   it('writes the last of twenty texts from one action within two gaps', async () => {
