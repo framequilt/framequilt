@@ -98,6 +98,8 @@ export const launch = async (extraArgs: string[] = [], userData?: string, option
   const page = await app.firstWindow();
   // A test starts once the first view is drawn, so what it measures never includes the app's own first render.
   await page.locator('#root > *').first().waitFor();
+  // The canvas takes its size in a frame, and a loaded virtual display can hold the first frames back for seconds.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   if (options.systemClipboard !== true) {
     await page.addInitScript(clipboardStandIn);
     await page.evaluate(clipboardStandIn);
