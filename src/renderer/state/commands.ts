@@ -51,6 +51,8 @@ export type EditCommand =
   | { type: 'rotateLayers'; layerIds: Id[]; rotation: number }
   | { type: 'setLayerProps'; layerIds: Id[]; patch: LayerPatch; unset?: UnsetKey[] }
   | { type: 'reorderLayer'; layerId: Id; to: ReorderTarget }
+  /** The listed layers fill the slide-list slots they hold now, bottom first in the order given; every other layer keeps its slot. */
+  | { type: 'permuteLayers'; layerIds: Id[] }
   /** Puts a layer among the children of `parentId` (null: the slide) at `index`, counted from the bottom among the other children. */
   | { type: 'moveLayer'; layerId: Id; parentId: Id | null; index: number }
   /** Adds copies of the layers on top of the current slide; group children must be listed with their group. */
@@ -100,6 +102,7 @@ export const historyLabels: Record<EditCommand['type'], string> = {
   rotateLayers: 'history.rotateLayers',
   setLayerProps: 'history.setLayerProps',
   reorderLayer: 'history.reorderLayer',
+  permuteLayers: 'history.reorderLayer',
   moveLayer: 'history.reorderLayer',
   pasteLayers: 'history.pasteLayers',
   groupLayers: 'history.groupLayers',
@@ -300,6 +303,15 @@ const reorderLayer = (layers: Layer[], id: Id, to: ReorderTarget): Layer[] | nul
   return layers.map((candidate) => (slots.has(candidate) ? (order[next++] ?? candidate) : candidate));
 };
 
+const permuteLayers = (layers: Layer[], ids: readonly Id[]): Layer[] | null => {
+  const wanted = new Set(ids);
+  const slots = layers.filter((layer) => wanted.has(layer.id));
+  if (wanted.size !== ids.length || slots.length !== ids.length || slots.every((layer, index) => layer.id === ids[index])) return null;
+  const byId = new Map(slots.map((layer) => [layer.id, layer]));
+  let next = 0;
+  return layers.map((layer) => (wanted.has(layer.id) ? (byId.get(ids[next++] ?? '') ?? layer) : layer));
+};
+
 // A layer keeps its place and look on the slide when it changes parent: it is taken out through each old group and in through each new one.
 const reparent = (layers: Layer[], layer: Layer, target: GroupLayer | undefined): Layer[] => {
   const from = ancestorsOf(layers, layer.id);
@@ -370,12 +382,16 @@ const ungroupLayer = (layers: Layer[], id: Id): Layer[] | null => {
   });
 };
 
-const assetOk = (asset: Asset): boolean =>
-  /^[0-9a-f]{64}$/.test(asset.sha256) &&
+const hashOk = (asset: Asset): boolean => /^[0-9a-f]{64}$/.test(asset.sha256) && (asset.name === undefined || nameOk(asset.name));
+
+const imageOk = (asset: Asset): boolean =>
+  hashOk(asset) &&
   asset.kind === 'image' &&
   ['png', 'jpg', 'webp', 'avif'].includes(asset.ext) &&
-  [asset.width, asset.height].every((side) => Number.isInteger(side) && between(side ?? 0, 1, coordinateLimit)) &&
-  (asset.name === undefined || nameOk(asset.name));
+  [asset.width, asset.height].every((side) => Number.isInteger(side) && between(side ?? 0, 1, coordinateLimit));
+
+const fontOk = (asset: Asset): boolean =>
+  hashOk(asset) && asset.kind === 'font' && ['ttf', 'otf', 'woff', 'woff2'].includes(asset.ext) && asset.width === undefined && asset.height === undefined;
 
 // New assets keep their own fields; one the project has keeps its first name.
 const withAssets = (project: Project, assets: readonly Asset[]): Project | null => {
@@ -386,7 +402,7 @@ const withAssets = (project: Project, assets: readonly Asset[]): Project | null 
     known.add(asset.sha256);
     added.push({ ...asset });
   }
-  return assets.every(assetOk) && project.assets.length + added.length <= maxAssets ? { ...project, assets: [...project.assets, ...added] } : null;
+  return assets.every(imageOk) && project.assets.length + added.length <= maxAssets ? { ...project, assets: [...project.assets, ...added] } : null;
 };
 
 const white: PanoramaFill = { type: 'solid', colour: '#FFFFFF' };
@@ -443,6 +459,8 @@ const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): 
       return withProject(onSlide((layers) => setLayerProps(layers, command.layerIds, command.patch, command.unset ?? [])));
     case 'reorderLayer':
       return withProject(onSlide((layers) => reorderLayer(layers, command.layerId, command.to)));
+    case 'permuteLayers':
+      return withProject(onSlide((layers) => permuteLayers(layers, command.layerIds)));
     case 'moveLayer':
       return withProject(onSlide((layers) => moveLayer(layers, command.layerId, command.parentId, command.index)));
     case 'pasteLayers': {
@@ -512,7 +530,7 @@ const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): 
       if (!backgroundInRange(command.background)) return null;
       return withProject(editSlide(project, command.slideId, (slide) => ({ ...slide, background: command.background })));
     case 'addAsset':
-      if (!assetOk(command.asset) || project.assets.some((asset) => asset.sha256 === command.asset.sha256) || project.assets.length >= maxAssets) return null;
+      if (!(imageOk(command.asset) || fontOk(command.asset)) || project.assets.some((asset) => asset.sha256 === command.asset.sha256) || project.assets.length >= maxAssets) return null;
       return { project: { ...project, assets: [...project.assets, { ...command.asset }] } };
     case 'removeAsset':
       return project.assets.some((asset) => asset.sha256 === command.sha256) ? { project: withoutAsset(project, command.sha256) } : null;

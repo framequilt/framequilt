@@ -1,6 +1,7 @@
 import { bundledFonts, type BundledFont } from '../assets/fonts/fonts';
 import type { AssetStore } from '../asset-store';
 import type { Providers } from '../engine/render';
+import { isUserFontId, userFonts } from '../user-fonts';
 
 const fontsById = new Map(bundledFonts.map((font) => [font.id, font]));
 const fontsReady = new Map<string, Promise<boolean>>();
@@ -13,8 +14,9 @@ const loadFont = async (font: BundledFont): Promise<boolean> => {
   return true;
 };
 
-/** Registers a bundled family under its id, once; resolves false for an id the table does not have. */
+/** Registers a bundled family under its id, once, or finds an imported one; resolves false for an id neither has. */
 export const provideFont = (fontId: string): Promise<boolean> => {
+  if (isUserFontId(fontId)) return userFonts.provide(fontId);
   const font = fontsById.get(fontId);
   if (!font) return Promise.resolve(false);
   const ready = fontsReady.get(fontId) ?? loadFont(font);

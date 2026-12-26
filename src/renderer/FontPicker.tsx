@@ -1,35 +1,64 @@
-import { Check } from 'lucide-react';
-import { memo, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { Check, FileUp, TriangleAlert, X } from 'lucide-react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { bundledFonts, fontCategories, type BundledFont } from './assets/fonts/fonts';
+import type { Asset } from '../shared/model/types';
+import { announce } from './announce';
+import { bundledFonts, fontCategories } from './assets/fonts/fonts';
 import { provideFont } from './canvas/providers';
-import { filterFonts, type CategoryFilter } from './font-picker';
+import { useEditorState, useEditorStore } from './editor';
+import { filterFonts, fold, userFontName, type CategoryFilter } from './font-picker';
+import { assetName, readFiles, type Refusal } from './import-files';
 import { Popover } from './Popover';
 import { useRecents } from './recents';
+import { fontFileLimit, isUserFontId, userFontId, userFonts, type FontError } from './user-fonts';
 
 type FontPickerProps = {
   label: string;
-  /** A bundled font id, or null when the selected layers differ; a pick then sets it on all of them. */
+  /** A bundled or imported font id, or null when the selected layers differ; a pick then sets it on all of them. */
   value: string | null;
   disabled?: boolean;
   onChange: (fontId: string) => void;
 };
 
+/** What the list shows of a family; an imported font has no sample. */
+type PickerFont = { id: string; name: string; sample?: { text: string; lang: string } };
+
 const fontsById = new Map(bundledFonts.map((font) => [font.id, font]));
 const categories: readonly CategoryFilter[] = ['all', ...fontCategories];
 const faceOf = (fontId: string): { fontFamily: string } => ({ fontFamily: `"${fontId}", var(--font-ui)` });
+const fontAccept = '.ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2';
+
+/** The imported fonts of the project, in the order they were added. */
+export const projectFonts = (assets: readonly Asset[], unnamed: string): PickerFont[] =>
+  assets.filter((asset) => asset.kind === 'font').map((asset) => ({ id: userFontId(asset.sha256), name: userFontName(asset, unnamed) }));
+
+/** The name a font id shows: a bundled family's, an imported file's, or null when the project has neither. */
+export const fontName = (fontId: string, assets: readonly Asset[], unnamed: string): string | null =>
+  fontsById.get(fontId)?.name ?? projectFonts(assets, unnamed).find((font) => font.id === fontId)?.name ?? null;
+
+/** A sentence with `name` in its own direction run, so a right-to-left name cannot reorder the words around it. */
+export const isolateName = (sentence: (name: string) => string, name: string): ReactNode => {
+  const [before = '', after = ''] = sentence('\uFFFC').split('\uFFFC');
+  return (
+    <>
+      {before}
+      <bdi>{name}</bdi>
+      {after}
+    </>
+  );
+};
 
 // The name is in Latin letters, so a list row of a family without them also shows a word in its own script; the name stays the accessible name.
-const Sample = ({ font }: { font: BundledFont }) =>
+const Sample = ({ font }: { font: PickerFont }) =>
   font.sample ? (
     <span className="font-sample" lang={font.sample.lang} style={faceOf(font.id)} aria-hidden="true">
       {font.sample.text}
     </span>
   ) : null;
 
-type Option = { key: string; font: BundledFont };
+type Option = { key: string; font: PickerFont };
 
-type FontOptionProps = { optionId: string; font: BundledFont; selected: boolean; active: boolean; onPick: (fontId: string) => void };
+type FontOptionProps = { optionId: string; font: PickerFont; selected: boolean; active: boolean; onPick: (fontId: string) => void };
 
 const FontOption = memo(function FontOption({ optionId, font, selected, active, onPick }: FontOptionProps) {
   return (
@@ -48,7 +77,7 @@ const FontOption = memo(function FontOption({ optionId, font, selected, active, 
         onPick(font.id);
       }}
     >
-      <span className="font-option-name" style={faceOf(font.id)}>
+      <span className="font-option-name" dir="auto" style={faceOf(font.id)} title={font.name}>
         {font.name}
       </span>
       <Sample font={font} />
@@ -57,10 +86,39 @@ const FontOption = memo(function FontOption({ optionId, font, selected, active, 
   );
 });
 
-type FontListProps = { value: string | null; onPick: (fontId: string) => void };
+type FontListProps = { value: string | null; yours: readonly PickerFont[]; onPick: (fontId: string) => void };
+
+/** Reads chosen font files into the session's font store and adds the new ones to the project; resolves with the ids accepted. */
+const useFontImport = () => {
+  const { t } = useTranslation();
+  const store = useEditorStore();
+  const [refused, setRefused] = useState<Refusal<FontError>[]>([]);
+  const run = useCallback(
+    async (files: readonly File[]): Promise<string[]> => {
+      const result = await readFiles(files, userFonts.add, () => undefined, fontFileLimit).catch(() => ({
+        assets: [],
+        refused: files.map((file) => ({ name: assetName(file.name) ?? '', error: 'unreadable' as const })),
+      }));
+      const known = new Set(store.getState().project.assets.map((asset) => asset.sha256));
+      const fresh = result.assets.filter((asset) => !known.has(asset.sha256));
+      const gestureId = crypto.randomUUID();
+      for (const asset of fresh) store.dispatch({ type: 'addAsset', asset, label: 'history.addFont', gestureId });
+      setRefused(result.refused);
+      const parts = [
+        ...(fresh.length > 0 ? [t('announce.fontsAdded', { count: fresh.length })] : []),
+        ...(result.assets.length > fresh.length ? [t('announce.fontsKnown', { count: result.assets.length - fresh.length })] : []),
+        ...(result.refused.length > 0 ? [t('font.refused', { count: result.refused.length })] : []),
+      ];
+      if (parts.length > 0) announce(parts.join('. '));
+      return result.assets.map((asset) => userFontId(asset.sha256));
+    },
+    [store, t],
+  );
+  return { refused, dismiss: () => { setRefused([]); }, run };
+};
 
 /** The search field is a combobox over the listbox: arrows move the active row, Enter picks it, typing filters. */
-const FontList = ({ value, onPick }: FontListProps) => {
+const FontList = ({ value, yours, onPick }: FontListProps) => {
   const { t } = useTranslation();
   const id = useId();
   const recents = useRecents();
@@ -68,10 +126,18 @@ const FontList = ({ value, onPick }: FontListProps) => {
   const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<CategoryFilter>('all');
+  const store = useEditorStore();
+  const chooser = useRef<HTMLInputElement>(null);
+  const fontImport = useFontImport();
   const browsing = query.trim() === '' && category === 'all';
   const recent = browsing ? recents.fonts.flatMap((fontId) => fontsById.get(fontId) ?? []) : [];
+  const own = category === 'all' ? yours.filter((font) => fold(font.name).includes(fold(query.trim()))) : [];
   const matches = filterFonts(bundledFonts, query, category);
-  const options: Option[] = [...recent.map((font) => ({ key: `recent-${font.id}`, font })), ...matches.map((font) => ({ key: font.id, font }))];
+  const options: Option[] = [
+    ...recent.map((font) => ({ key: `recent-${font.id}`, font })),
+    ...own.map((font) => ({ key: font.id, font })),
+    ...matches.map((font) => ({ key: font.id, font })),
+  ];
   const [active, setActive] = useState(() => Math.max(0, options.findIndex((option) => option.font.id === value)));
   const current = options.length === 0 ? -1 : Math.min(active, options.length - 1);
   const activeKey = options[current]?.key;
@@ -114,6 +180,18 @@ const FontList = ({ value, onPick }: FontListProps) => {
       const option = options[current];
       if (option) onPick(option.font.id);
     }
+  };
+
+  const onChosen = (event: ChangeEvent<HTMLInputElement>): void => {
+    const files = [...(event.target.files ?? [])];
+    event.target.value = '';
+    void fontImport.run(files).then((ids) => {
+      const [first] = ids;
+      if (first === undefined) return;
+      setQuery('');
+      setCategory('all');
+      setActive(recent.length + Math.max(0, projectFonts(store.getState().project.assets, t('font.unnamed')).findIndex((font) => font.id === first)));
+    });
   };
 
   const renderOption = (option: Option, index: number) => (
@@ -167,12 +245,20 @@ const FontList = ({ value, onPick }: FontListProps) => {
             {options.slice(0, recent.length).map(renderOption)}
           </div>
         )}
+        {own.length > 0 && (
+          <div role="group" aria-labelledby={`${id}-yours`}>
+            <div id={`${id}-yours`} className="font-group-label" role="presentation">
+              {t('font.yours')}
+            </div>
+            {options.slice(recent.length, recent.length + own.length).map((option, index) => renderOption(option, index + recent.length))}
+          </div>
+        )}
         {matches.length > 0 && (
           <div role="group" aria-labelledby={`${id}-all`}>
             <div id={`${id}-all`} className="font-group-label" role="presentation">
               {t(browsing ? 'font.all' : 'font.results')}
             </div>
-            {options.slice(recent.length).map((option, index) => renderOption(option, index + recent.length))}
+            {options.slice(recent.length + own.length).map((option, index) => renderOption(option, index + recent.length + own.length))}
           </div>
         )}
       </div>
@@ -192,6 +278,35 @@ const FontList = ({ value, onPick }: FontListProps) => {
           </button>
         </div>
       )}
+      <div className="font-import">
+        <button type="button" className="action-button" aria-describedby={`${id}-import-hint`} onClick={() => chooser.current?.click()}>
+          <FileUp size={16} strokeWidth={1.75} aria-hidden="true" />
+          {t('font.import')}
+        </button>
+        <span id={`${id}-import-hint`} className="font-import-hint">
+          {t('font.importHint')}
+        </span>
+        <input ref={chooser} type="file" accept={fontAccept} multiple hidden data-testid="import-font" onChange={onChosen} />
+      </div>
+      {fontImport.refused.length > 0 && (
+        <section className="uploads-refused font-refused" aria-labelledby={`${id}-refused`}>
+          <header>
+            <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
+            <h3 id={`${id}-refused`}>{t('font.refused', { count: fontImport.refused.length })}</h3>
+            <button type="button" className="icon-button" aria-label={t('font.dismissRefused')} onClick={fontImport.dismiss}>
+              <X size={16} strokeWidth={2} />
+            </button>
+          </header>
+          <ul tabIndex={0} aria-labelledby={`${id}-refused`}>
+            {fontImport.refused.map((refusal, index) => (
+              <li key={`${String(index)} ${refusal.name}`}>
+                <span className="uploads-refused-name">{refusal.name === '' ? t('section.uploads.unnamedFile') : refusal.name}</span>
+                <span className="uploads-refused-error">{t(`font-error.${refusal.error}`)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </>
   );
 };
@@ -200,14 +315,16 @@ const FontList = ({ value, onPick }: FontListProps) => {
 export const FontPicker = ({ label, value, disabled = false, onChange }: FontPickerProps) => {
   const { t } = useTranslation();
   const recents = useRecents();
+  const { project } = useEditorState();
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const font = value === null ? undefined : fontsById.get(value);
-  const name = font?.name ?? value ?? t('field.mixed');
+  const yours = useMemo(() => projectFonts(project.assets, t('font.unnamed')), [project.assets, t]);
+  const known = value === null ? null : fontName(value, project.assets, t('font.unnamed'));
+  const name = value === null ? t('field.mixed') : (known ?? t('font.unknown'));
 
   useEffect(() => {
-    if (font) void provideFont(font.id);
-  }, [font]);
+    if (value !== null && known !== null) void provideFont(value);
+  }, [value, known]);
 
   // A selection that becomes locked while the list is open closes it.
   useEffect(() => {
@@ -218,7 +335,8 @@ export const FontPicker = ({ label, value, disabled = false, onChange }: FontPic
   const pick = useCallback(
     (fontId: string) => {
       setOpen(false);
-      addFont(fontId);
+      // Recent fonts are kept in the settings, which hold bundled ids only.
+      if (!isUserFontId(fontId)) addFont(fontId);
       if (fontId !== value) onChange(fontId);
     },
     [addFont, onChange, value],
@@ -241,7 +359,7 @@ export const FontPicker = ({ label, value, disabled = false, onChange }: FontPic
           setOpen((shown) => !shown);
         }}
       >
-        <span className="font-trigger-name" style={font ? faceOf(font.id) : undefined}>
+        <span className="font-trigger-name" dir="auto" style={value !== null && known !== null ? faceOf(value) : undefined} title={name}>
           {name}
         </span>
       </button>
@@ -254,7 +372,7 @@ export const FontPicker = ({ label, value, disabled = false, onChange }: FontPic
             setOpen(false);
           }}
         >
-          <FontList value={value} onPick={pick} />
+          <FontList value={value} yours={yours} onPick={pick} />
         </Popover>
       )}
     </div>

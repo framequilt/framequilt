@@ -17,6 +17,8 @@ type Uploads = {
   /** Reads the files into the asset store one batch at a time, showing progress; resolves with the images added, each named. */
   read: (files: readonly File[]) => Promise<Asset[]>;
   dismissRefused: () => void;
+  /** Lists every file as not read, for a read that failed before it could sort them. */
+  refuseAll: (files: readonly File[]) => void;
   /** What the drop overlay says while a drag is over a part of the window that handles its own drops. */
   setDropHint: (hint: DropHint | null) => void;
 };
@@ -73,6 +75,11 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
       dismissRefused: () => {
         setStatus((current) => ({ ...current, refused: [] }));
       },
+      refuseAll: (files) => {
+        const refused = files.map((file) => ({ name: assetName(file.name) ?? '', error: 'unreadable' as const }));
+        setStatus({ reading: null, refused });
+        announce(t('section.uploads.refused', { count: refused.length }));
+      },
       setDropHint: setHint,
     };
   }, [assets, store, t]);
@@ -109,9 +116,7 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
           addToLibrary(store, added);
         })
         .catch(() => {
-          const refused = files.map((file) => ({ name: assetName(file.name) ?? '', error: 'unreadable' as const }));
-          setStatus({ reading: null, refused });
-          announce(t('section.uploads.refused', { count: refused.length }));
+          uploads.refuseAll(files);
         });
     };
     const onDrop = (event: DragEvent): void => {

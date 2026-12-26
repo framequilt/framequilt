@@ -192,6 +192,35 @@ test('lists the files of a drop as not added when adding them to the project fai
   await expect(tiles(page).first()).toHaveAccessibleName(/^Retry\.png,/);
 });
 
+test('lists chosen files and files dropped on the dropzone as not read when adding them fails', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await uploadsTab(page).click();
+  const failNextAdd = async () => {
+    await (await editorStore(page)).evaluate((store) => {
+      const dispatch = store.dispatch;
+      store.dispatch = (command) => {
+        if (command.type === 'addAsset') {
+          store.dispatch = dispatch;
+          throw new Error('the project refused the image');
+        }
+        dispatch(command);
+      };
+    });
+  };
+  const refused = page.getByRole('region', { name: '1 file was not added' });
+  await failNextAdd();
+  await chooseFiles(page, 'Choose images', await pngFiles(page, [phone('Chosen.png')]));
+  await expect(refused).toContainText('Chosen.png');
+  await expect(refused).toContainText('could not be read');
+  await failNextAdd();
+  const zone = await page.getByRole('button', { name: 'Choose images', exact: true }).boundingBox();
+  if (!zone) throw new Error('no dropzone');
+  await dropAt(page, { x: zone.x + zone.width / 2, y: zone.y + zone.height / 2 }, [phone('Dropped.png')]);
+  await expect(refused).toContainText('Dropped.png');
+  expect((await project(page)).assets).toHaveLength(0);
+});
+
 test('shows where a drag will land: the window, a slide or a device, and announces it', async () => {
   launched = await launch();
   const { page } = launched;

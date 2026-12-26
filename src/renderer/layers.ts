@@ -9,17 +9,38 @@ const base = { rotation: 0, opacity: 1, locked: false, hidden: false };
 // The id is replaced by the addLayer command; this one only satisfies the type.
 const placeholderId = '00000000-0000-4000-8000-000000000000';
 
-export const newTextLayer = (project: Project, design: Design, name: string, text: string): TextLayer => {
+type Insets = { top: number; right: number; bottom: number; left: number };
+
+/**
+ * A text box centred in the part of the slide inside `insets`, the safe area, in design units. While a box in `taken` sits at the
+ * same place, it steps down by 8 % of the safe height, starting again at the top of the safe area when it would leave it.
+ */
+export const newTextLayer = (
+  project: Project,
+  design: Design,
+  name: string,
+  text: string,
+  insets: Insets = { top: 0, right: 0, bottom: 0, left: 0 },
+  taken: readonly Point[] = [],
+): TextLayer => {
   const locale = project.locales.find((candidate) => candidate.isDefault) ?? project.locales[0];
-  const w = Math.round(design.width * 0.8);
-  const h = Math.round(design.height * 0.16);
+  const safe = { width: design.width - insets.left - insets.right, height: design.height - insets.top - insets.bottom };
+  const w = Math.round(safe.width * 0.8);
+  const h = Math.round(safe.height * 0.16);
+  const x = Math.round(insets.left + (safe.width - w) / 2);
+  const step = Math.round(safe.height * 0.08);
+  let y = Math.round(insets.top + (safe.height - h) / 2);
+  // Bounded, so a safe area full of texts gives up and stacks rather than looping.
+  for (let tries = 0; tries <= taken.length && taken.some((point) => point.x === x && point.y === y); tries += 1) {
+    y = y + step + h > insets.top + safe.height ? Math.round(insets.top) : y + step;
+  }
   return {
     ...base,
     id: placeholderId,
     name,
     type: 'text',
-    x: Math.round((design.width - w) / 2),
-    y: Math.round((design.height - h) / 2),
+    x,
+    y,
     w,
     h,
     content: { [locale?.code ?? 'en']: text },

@@ -1,12 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { _electron as electron, type ElectronApplication } from '@playwright/test';
+import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import type { Project } from '../../src/shared/model/types';
 import type { Harness, RenderRequest } from './page/main';
 
 export type GoldenCase = { name: string; fixture: string; slide: string; locale: string };
 
-// One slide each; together they cover every background type, devices, spanning, right-to-left and styled text, auto-fit, every badge and shape kind, flips and every bundled font.
+// One slide each; together they cover every background type, devices, spanning, right-to-left and styled text, auto-fit, every badge and shape kind, flips, every bundled font and an imported one.
 export const goldenCases: GoldenCase[] = [
   { name: 'headline-rtl', fixture: 'text', slide: 'Headline', locale: 'ar' },
   { name: 'device-flat', fixture: 'devices', slide: 'Flat', locale: 'en' },
@@ -19,7 +19,17 @@ export const goldenCases: GoldenCase[] = [
   { name: 'panorama-span', fixture: 'golden', slide: 'Shore one', locale: 'en' },
   { name: 'image-grain', fixture: 'golden', slide: 'Photo', locale: 'en' },
   { name: 'font-specimen', fixture: 'fonts', slide: 'Specimen', locale: 'en' },
+  { name: 'type-styles', fixture: 'type', slide: 'Styles', locale: 'en' },
+  { name: 'type-imported-font', fixture: 'type', slide: 'Imported', locale: 'en' },
+  { name: 'type-rtl-start-end', fixture: 'type', slide: 'Directions', locale: 'ar' },
 ];
+
+/** The font the `type` fixture names as imported, added to the page as the font picker would add it. */
+export const addImportedFont = async (page: Page): Promise<void> => {
+  const bytes = await readFile(join(import.meta.dirname, '../../src/renderer/assets/fonts/caveat/caveat-latin-wght-normal.woff2'));
+  const loaded = await page.evaluate((base64) => (window as unknown as Harness).addFont(base64), bytes.toString('base64'));
+  if (!loaded) throw new Error('The imported font did not load');
+};
 
 export const goldenSizeIds = ['iphone-6.9', 'android-phone', 'ipad-13'];
 
@@ -47,6 +57,7 @@ export const startHarness = async (): Promise<RunningHarness> => {
   const app = await electron.launch({ args: [join(import.meta.dirname, 'main.js')], chromiumSandbox: true });
   const page = await app.firstWindow();
   await page.waitForFunction(() => 'renderFixture' in window);
+  await addImportedFont(page);
   return {
     app,
     render: async (request) => {

@@ -36,6 +36,7 @@ import { scopeOf, useLayerGestures } from './useLayerGestures';
 import { placeholderColour } from './dirty';
 import { createPreview } from './preview';
 import { previewProviders } from './providers';
+import { publishWarnings } from './slide-warnings';
 import { rulerSize, Rulers } from './Rulers';
 import { SlideView } from './SlideView';
 import { fitView, pixelSize, slideBox, slidesInView, stepZoom, zoomAbout, type View } from './view';
@@ -137,6 +138,7 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
         previewProviders(assets),
         (id, list) => {
           setWarnings((current) => new Map(current).set(id, list));
+          publishWarnings(id, list);
         },
         assets.trim,
       ),

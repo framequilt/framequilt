@@ -1,10 +1,11 @@
 import { loadavg } from 'node:os';
-import { rm } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { bundledFonts } from '../../src/renderer/assets/fonts/fonts';
 import { addPictures, chooseDrawnFiles, drawFiles } from './images';
 import { lowestSample, perfLimit } from './limits';
-import { launch, type Launched } from './launch';
+import { launch, root, type Launched } from './launch';
 
 // The configuration runs this file on its own, after every other test, so no other app shares the CPU while it measures.
 let launched: Launched | undefined;
@@ -215,4 +216,99 @@ test('scrolls a library of 1000 images within the frame budget', async () => {
   console.log(`library of 1000 images, scroll frame ms over ${String(frames.length)} frames: median ${share(0.5).toFixed(1)}, 95th percentile ${share(0.95).toFixed(1)}, worst ${share(1).toFixed(1)}; load average ${loadavg().map((value) => value.toFixed(2)).join(' ')}`);
   expect(frames.length).toBeGreaterThan(perfLimit(60, 'frames'));
   expect(share(0.95)).toBeLessThan(perfLimit(16.7, 'time'));
+});
+
+/**
+ * Types 90 characters into the focused wording field, one per frame, and returns the main-thread work each one costs: the input
+ * handling plus the slide draw, which starts with the frame after the key and ends when the slide canvas counts a new render.
+ */
+const typingWork = (page: Page): Promise<number[]> =>
+  page.evaluate(async () => {
+    const field = document.getElementById('text-wording');
+    const canvas = document.querySelector('[role="option"][aria-current="true"] canvas');
+    if (document.activeElement !== field || !(canvas instanceof HTMLCanvasElement)) throw new Error('the wording field has no focus');
+    const renders = (): number => Number(canvas.dataset['renders'] ?? 0);
+    const nextFrame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
+    const rendered = (count: number) =>
+      new Promise<void>((resolve) => {
+        if (renders() > count) {
+          resolve();
+          return;
+        }
+        const observer = new MutationObserver(() => {
+          if (renders() <= count) return;
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(canvas, { attributes: true, attributeFilter: ['data-renders'] });
+      });
+    const words = 'Plan *every* week in one _calm_ glance ';
+    const work: number[] = [];
+    for (let index = 0; index < 90; index += 1) {
+      await nextFrame();
+      const count = renders();
+      const typed = performance.now();
+      // Inserts as typing does, with the input event and the field's own undo entry.
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
+      document.execCommand('insertText', false, words[index % words.length] ?? ' ');
+      const handled = performance.now() - typed;
+      const frame = await nextFrame();
+      await rendered(count);
+      work.push(handled + performance.now() - frame);
+    }
+    return work;
+  });
+
+test('types into a text on a slide with a device and five texts within the frame budget', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await page.getByRole('tab', { name: 'Uploads' }).click();
+  await drawFiles(page, [{ width: 1290, height: 2796, colour: '#3D5AFE', detail: 40, name: 'Home.png' }]);
+  await chooseDrawnFiles(page, 'import-screenshots');
+  await expect.poll(async () => page.locator('[role="option"][aria-current="true"] canvas').getAttribute('data-renders')).not.toBeNull();
+  for (let count = 0; count < 5; count += 1) await addText(page);
+  await expect(page.getByRole('tabpanel', { name: 'Text' }).getByRole('tree').getByRole('treeitem')).toHaveCount(5);
+  await expect(page.locator('#text-wording')).toBeFocused();
+  const work = await typingWork(page);
+  const sorted = [...work].sort((a, b) => a - b);
+  const share = (part: number) => sorted[Math.min(sorted.length - 1, Math.floor(part * sorted.length))] ?? 0;
+  console.log(`typing with a device and five texts, work ms per typed character over ${String(work.length)}: median ${share(0.5).toFixed(1)}, 95th percentile ${share(0.95).toFixed(1)}, worst ${share(1).toFixed(1)}; load average ${loadavg().map((value) => value.toFixed(2)).join(' ')}`);
+  expect(share(0.95)).toBeLessThan(perfLimit(16.7, 'time'));
+});
+
+test('makes an imported 2 MB font usable within the time limit', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addText(page);
+  await page.getByRole('tabpanel', { name: 'Text' }).getByRole('button', { name: /^Font: / }).click();
+  // A bundled WOFF2 grown to 2 MB with a private data block, which loaders skip; the header fields are at the offsets the WOFF2 format sets.
+  const font = await readFile(join(root, 'src/renderer/assets/fonts/caveat/caveat-latin-wght-normal.woff2'));
+  const start = Math.ceil(font.length / 4) * 4;
+  const grown = Buffer.alloc(2 * 1024 * 1024);
+  font.copy(grown);
+  grown.writeUInt32BE(grown.length, 8);
+  // The decoder refuses a file larger than the font it declares, so the declared size grows with it.
+  grown.writeUInt32BE(grown.length * 2, 16);
+  grown.writeUInt32BE(start, 40);
+  grown.writeUInt32BE(grown.length - start, 44);
+  const ms = await page.evaluate(async (encoded) => {
+    const binary = atob(encoded);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    const input = document.querySelector('[data-testid="import-font"]');
+    if (!(input instanceof HTMLInputElement)) throw new Error('no font input');
+    const data = new DataTransfer();
+    data.items.add(new File([bytes], 'Large.woff2', { type: 'font/woff2' }));
+    const started = performance.now();
+    input.files = data.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    for (;;) {
+      const option = [...document.querySelectorAll('[role="option"]')].find((node) => node.textContent === 'Large');
+      if (option && [...document.fonts].some((face) => face.family.startsWith('user-') && face.status === 'loaded')) return performance.now() - started;
+      if (performance.now() - started > 10_000) throw new Error('the font never became usable');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  }, grown.toString('base64'));
+  console.log(`2 MB font import usable ms ${ms.toFixed(1)}; load average ${loadavg().map((load) => load.toFixed(2)).join(' ')}`);
+  expect(ms).toBeLessThan(perfLimit(1000, 'time'));
 });

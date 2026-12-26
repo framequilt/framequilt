@@ -322,9 +322,11 @@ export const App = () => {
             </button>
           </div>
         </header>
-        <SectionPanel />
+        <RecentsContext value={recents}>
+          <SectionPanel />
+        </RecentsContext>
         <Canvas ref={canvas} canPaste={clip.length > 0} onPaste={paste} />
-        <aside id="inspector" className="inspector" aria-labelledby="inspector-title" hidden={!inspectorOpen}>
+        <aside id="inspector" className="inspector" aria-labelledby="inspector-title" hidden={!inspectorOpen} tabIndex={-1}>
           <h2 id="inspector-title" className="section-label">
             {t('inspector.title')}
           </h2>

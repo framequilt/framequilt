@@ -204,6 +204,57 @@ for (const theme of ['dark', 'light'] as const) {
   });
 }
 
+for (const theme of ['dark', 'light'] as const) {
+  test(`keeps a pressed flip button at 4.5:1 for its icon and 3:1 for its border at rest, on hover and with focus in ${theme}`, async () => {
+    launched = await launch();
+    const { page } = launched;
+    await page.emulateMedia({ colorScheme: theme });
+    await addShapes(page, 'Rectangle');
+    const flip = inspector(page).getByRole('button', { name: 'Flip horizontal' });
+    await flip.click();
+    await expect(flip).toHaveAttribute('aria-pressed', 'true');
+    const measure = async (state: string) => {
+      // The colour transitions of the button end within this.
+      await page.waitForTimeout(350);
+      return flip.evaluate((node, name) => {
+        const rgb = (colour: string): number[] => (colour.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+        const luminance = ([r = 0, g = 0, b = 0]: number[]): number => {
+          const channel = (value: number): number => {
+            const c = value / 255;
+            return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          };
+          return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+        };
+        const contrast = (a: string, b: string): number => {
+          const [high = 0, low = 0] = [luminance(rgb(a)), luminance(rgb(b))].sort((x, y) => y - x);
+          return Math.round(((high + 0.05) / (low + 0.05)) * 100) / 100;
+        };
+        const backOf = (start: Element | null): string => {
+          let back = start;
+          while (back && getComputedStyle(back).backgroundColor === 'rgba(0, 0, 0, 0)') back = back.parentElement;
+          return getComputedStyle(back ?? document.body).backgroundColor;
+        };
+        const style = getComputedStyle(node);
+        return { state: name, icon: contrast(style.color, backOf(node)), border: contrast(style.borderTopColor, backOf(node.parentElement)), look: `${style.color} ${style.backgroundColor} ${style.borderTopColor}` };
+      }, state);
+    };
+    await page.mouse.move(0, 0);
+    await flip.blur();
+    const rest = await measure('rest');
+    await flip.hover();
+    const hover = await measure('hover');
+    await page.mouse.move(0, 0);
+    await flip.focus();
+    const focus = await measure('focus');
+    console.log(`${theme}: ${JSON.stringify([rest, hover, focus])}`);
+    for (const entry of [rest, hover, focus]) {
+      expect(entry.icon, entry.state).toBeGreaterThanOrEqual(4.5);
+      expect(entry.border, entry.state).toBeGreaterThanOrEqual(3);
+    }
+    expect(hover.look).toBe(rest.look);
+  });
+}
+
 test('flips the selection horizontally and vertically, one undo step per press', async () => {
   launched = await launch();
   const { page } = launched;

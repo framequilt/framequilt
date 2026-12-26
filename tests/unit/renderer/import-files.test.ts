@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { assetLimits, type Added } from '../../../src/renderer/asset-store';
-import { assetName, byName, readImages } from '../../../src/renderer/import-files';
+import { assetName, byName, readFiles, readImages } from '../../../src/renderer/import-files';
 
 const asset = (sha256: string) => ({ sha256, ext: 'png', kind: 'image', width: 10, height: 20 }) as const;
 
@@ -84,5 +84,15 @@ describe('readImages', () => {
   it('keeps one asset with the first name when a batch holds the same bytes twice', async () => {
     const result = await readImages([file('first.png', 'a'), file('second.png', 'a')], fakeAdd([]), () => undefined);
     expect(result.assets).toEqual([{ ...asset('a'.repeat(64)), name: 'first.png' }]);
+  });
+});
+
+describe('readFiles', () => {
+  it('refuses a file over the given size limit without reading it', async () => {
+    const read: number[] = [];
+    const big = new File([new Uint8Array(11).fill(97)], 'big.woff2');
+    const result = await readFiles([big, file('small.ttf', 'b')], fakeAdd(read), () => undefined, 10);
+    expect(result.refused).toEqual([{ name: 'big.woff2', error: 'file-too-large' }]);
+    expect(read).toEqual([98]);
   });
 });

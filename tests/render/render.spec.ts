@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { unzlibSync } from 'fflate';
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import type { Layer, Project, Slide } from '../../src/shared/model/types';
+import { addImportedFont } from './harness';
 import type { Harness, RenderRequest } from './page/main';
 
 // Set to a folder path to also save every slide at both target sizes for a visual check.
@@ -22,6 +23,7 @@ const projects = {
   elements: await loadFixture('elements'),
   strip: await loadFixture('strip'),
   fonts: await loadFixture('fonts'),
+  type: await loadFixture('type'),
 };
 
 const overflowLayerId = projects.text.slides[1]?.layers.find((layer) => layer.name === 'Too long')?.id;
@@ -90,6 +92,7 @@ test.beforeAll(async () => {
   app = await electron.launch({ args: [join(import.meta.dirname, 'main.js')], chromiumSandbox: true });
   page = await app.firstWindow();
   await page.waitForFunction(() => 'renderFixture' in window);
+  await addImportedFont(page);
   if (shotsDir) await mkdir(shotsDir, { recursive: true });
 });
 
@@ -251,6 +254,22 @@ test('a rotated overflowing text layer gives identical bytes through the preview
     const exported = await render({ project, slideId, locale: 'en', ...size, path: 'export' });
     expect(exported.png.equals(preview.png)).toBe(true);
   }
+});
+
+test('a text whose imported font is missing draws in the default font and warns, the same through preview and export', async () => {
+  const project = structuredClone(projects.type);
+  const slide = project.slides.find((candidate) => candidate.name === 'Imported');
+  const layer = slide?.layers[0];
+  if (!slide || layer?.type !== 'text') throw new Error('The type fixture needs its imported font text');
+  const request = { project, slideId: slide.id, locale: 'en', ...exportSize };
+  layer.fontId = `user-${'0'.repeat(64)}`;
+  const missing = await render({ ...request, path: 'export' });
+  const preview = await render({ ...request, path: 'preview' });
+  layer.fontId = 'inter';
+  const fallback = await render({ ...request, path: 'export' });
+  expect(missing.warnings).toEqual([{ kind: 'missing-font', layerId: layer.id }]);
+  expect(preview.png.equals(missing.png)).toBe(true);
+  expect(missing.png.equals(fallback.png)).toBe(true);
 });
 
 const slideNamed = (project: Project, name: string): Slide => {

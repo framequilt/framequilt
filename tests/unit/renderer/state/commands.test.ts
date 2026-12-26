@@ -335,6 +335,26 @@ describe('layer commands', () => {
     expect(ids(run(stateWith([shape('a'), shape('b'), shape('c')]), { type: 'reorderLayer', layerId: 'c', to: 'backward' }))).toEqual(['a', 'c', 'b']);
   });
 
+  it('puts the listed layers into the slots they hold, in the order given, and moves no other layer', () => {
+    const start = stateWith([shape('a'), shape('x'), shape('b'), shape('y'), shape('c')]);
+    expect(ids(run(start, { type: 'permuteLayers', layerIds: ['c', 'a', 'b'] }))).toEqual(['c', 'x', 'a', 'y', 'b']);
+  });
+
+  it('keeps each permuted layer in the group that lists it', () => {
+    const start = stateWith([shape('a'), group('g', ['a']), shape('b')]);
+    const after = run(start, { type: 'permuteLayers', layerIds: ['b', 'a'] });
+    expect(ids(after)).toEqual(['b', 'g', 'a']);
+    expect(layer(after, 'g')).toMatchObject({ children: ['a'] });
+  });
+
+  it.each<[string, string[]]>([
+    ['the order they already have', ['a', 'b']],
+    ['an id the slide does not have', ['b', 'z']],
+    ['an id twice', ['b', 'b']],
+  ])('changes nothing for %s', (_name, layerIds) => {
+    unchanged(stateWith([shape('a'), shape('b')]), { type: 'permuteLayers', layerIds });
+  });
+
   it('keeps a reorder among the siblings of a group, leaving other layers in place', () => {
     const start = stateWith([shape('a'), shape('x'), shape('b'), group('g', ['a', 'b']), shape('y')]);
     expect(ids(run(start, { type: 'reorderLayer', layerId: 'a', to: 'front' }))).toEqual(['b', 'x', 'a', 'g', 'y']);
@@ -770,6 +790,18 @@ describe('asset commands', () => {
     const start = withAssets(stateWith([imageLayer('photo', photo)], [shape('plain')]), photo);
     const after = run(start, { type: 'removeAsset', sha256: photo });
     expect(after.project.slides[1]).toBe(start.project.slides[1]);
+  });
+
+  it('adds a font asset with its name and no pixel size', () => {
+    const font: Asset = { sha256: photo, ext: 'woff2', kind: 'font', name: 'Rounded Sans' };
+    expect(run(stateWith([]), { type: 'addAsset', asset: font }).project.assets).toEqual([font]);
+  });
+
+  it.each<[string, Asset]>([
+    ['a font with an image extension', { sha256: photo, ext: 'png', kind: 'font' }],
+    ['an image with a font extension', { sha256: photo, ext: 'ttf', kind: 'image', width: 10, height: 10 }],
+  ])('refuses %s', (_name, added) => {
+    unchanged(stateWith([]), { type: 'addAsset', asset: added });
   });
 
   it('keeps the display name of an added asset, and the first name when the same bytes come again', () => {
