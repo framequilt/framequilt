@@ -101,8 +101,8 @@ test('a mesh glow matches its model at a far corner, its centre and half its rad
 const flatPixels = {
   dots: { mark: [[24, 24]], ground: [[0, 0]] },
   stripes: { mark: [[4, 4]], ground: [[12, 12]] },
-  // Inside a vertical line: alone, at a crossing, and where a horizontal line covers only part of the pixel row.
-  grid: { mark: [[0, 20], [0, 0], [48, 46], [48, 49], [46, 48]], ground: [[24, 24]] },
+  // Inside a vertical line alone and at a crossing, and inside each line where the other covers only part of the pixel row or column.
+  grid: { mark: [[0, 20], [0, 0], [48, 46], [48, 49], [46, 48], [49, 48]], ground: [[24, 24]] },
 } as const;
 
 for (const [patternId, { mark, ground }] of Object.entries(flatPixels)) {

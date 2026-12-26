@@ -92,11 +92,11 @@ const byStep = (centres: { pixel: number; step: number }[]): Map<number, number[
 // Calls `run` once for each stretch of pixels with some coverage. A gap shorter than `bridged` pixels joins its neighbours: one more
 // draw call costs more than that many transparent rows or columns.
 const bridged = 16;
-const coveredRuns = (coverage: Float64Array, run: (start: number, length: number) => void): void => {
+const coveredRuns = (coverage: Float64Array, run: (start: number, length: number) => void, bridge = bridged): void => {
   for (let start = 0; start < coverage.length; start += 1) {
     if ((coverage[start] ?? 0) <= 0) continue;
     let end = start + 1;
-    for (let next = end; next < coverage.length && next - end < bridged; next += 1) {
+    for (let next = end; next < coverage.length && next - end < bridge; next += 1) {
       if ((coverage[next] ?? 0) > 0) end = next + 1;
     }
     run(start, end - start);
@@ -174,14 +174,21 @@ const marks: Record<string, (ctx: Context2D, flat: Flat, cell: number, at: Trans
     const { width, height } = ctx.canvas;
     const line = cell * 0.06;
     ctx.imageSmoothingEnabled = false;
-    const lines = (coverage: Float64Array, mask: OffscreenCanvas, place: (image: OffscreenCanvas, start: number, length: number) => void): void => {
+    const lines = (coverage: Float64Array, mask: OffscreenCanvas, place: (image: OffscreenCanvas, start: number, length: number) => void, bridge?: number): void => {
       const colour = tint(offscreen(mask.width, mask.height), mask, flat.colour);
-      blend(ctx, flat, (inColour) => { coveredRuns(coverage, (start, length) => { place(inColour ? colour : mask, start, length); }); });
+      blend(ctx, flat, (inColour) => { coveredRuns(coverage, (start, length) => { place(inColour ? colour : mask, start, length); }, bridge); });
     };
     const across = lineCoverage(width, at.x, cell, line);
     lines(across, coverageBlock(width, 1, (x) => across[x] ?? 0), (image, x, length) => { ctx.drawImage(image, x, 0, length, 1, x, 0, length, height); });
     const down = lineCoverage(height, at.y, cell, line);
     lines(down, coverageBlock(1, height, (_, y) => down[y] ?? 0), (image, y, length) => { ctx.drawImage(image, 0, y, 1, length, 0, y, width, length); });
+    // A partly covered row mixes the flat colour with itself on a fully covered column, and processors round that differently. So those
+    // columns go over each such row again, with no gap joined. `full` is true exactly when the block's clamped alpha byte is 255.
+    const full = (cover: number): boolean => 255 * cover > 254.5;
+    if (!across.some(full)) return;
+    const fullColumns = coverageBlock(width, 1, (x) => (full(across[x] ?? 0) ? 1 : 0));
+    const partRows = down.map((cover) => (cover > 0 && !full(cover) ? 1 : 0));
+    lines(partRows, fullColumns, (image, y, length) => { ctx.drawImage(image, 0, 0, width, 1, 0, y, width, length); }, 1);
   },
 };
 
