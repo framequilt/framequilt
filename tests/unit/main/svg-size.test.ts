@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawingWindow, rasterSide, rasterSize, svgSize } from '../../../src/main/svg-size';
+import { describeFaults, drawingWindow, frameFault, rasterSide, rasterSize, svgSize } from '../../../src/main/svg-size';
 
 describe('svgSize', () => {
   it.each([
@@ -79,10 +79,89 @@ describe('drawingWindow', () => {
           const { width, height, factor } = drawingWindow(picture);
           const inBounds = Math.min(width, height) >= 160 && Math.max(width, height) <= 320 && width % 20 === 0 && height % 20 === 0;
           const roomForMark = width * factor >= picture.width + factor && height * factor >= picture.height + factor;
-          if (!inBounds || !roomForMark || !Number.isInteger(factor)) faults.push(`${String(picture.width)}x${String(picture.height)}`);
+          // The top of the frame's last column, which tells a frame with the drawing from a blank one.
+          const spareIsFree = width * factor - 1 >= picture.width && height * factor - factor > 0;
+          if (!inBounds || !roomForMark || !spareIsFree || !Number.isInteger(factor)) faults.push(`${String(picture.width)}x${String(picture.height)}`);
         }
       }
     }
     expect(faults.length, `the first of them: ${faults.slice(0, 5).join(', ')}`).toBe(0);
+  });
+});
+
+describe('frameFault', () => {
+  type Pixel = [number, number, number, number];
+  const clear: Pixel = [0, 0, 0, 0];
+  const black: Pixel = [0, 0, 0, 255];
+  const orange: Pixel = [12, 89, 232, 255];
+  const picture = { width: 1599, height: 1599 };
+  const view = drawingWindow(picture);
+  const whole = { width: view.width * view.factor, height: view.height * view.factor };
+  const frame = (size: { width: number; height: number }, at: (x: number, y: number) => Pixel) => ({
+    getSize: () => size,
+    crop: ({ x, y }: { x: number; y: number }) => ({ toBitmap: () => Uint8Array.from(at(x, y)) }),
+  });
+
+  it.each([
+    ['clear', clear],
+    ['white', [255, 255, 255, 255]],
+    ['black', black],
+    ['orange', orange],
+    ['half clear black', [0, 0, 0, 128]],
+    ['half clear white', [128, 128, 128, 128]],
+    ['nearly clear black', [0, 0, 0, 1]],
+  ] satisfies [string, Pixel][])('finds a frame that is %s all over flat', (_name, pixel) => {
+    expect(frameFault(frame(whole, () => pixel), view)).toBe(`flat ${pixel.join()}`);
+  });
+
+  it.each([
+    ['the mark over white', black, [255, 255, 255, 255]],
+    ['the mark over a nearly clear white', black, [1, 1, 1, 1]],
+    ['a white last corner over nothing', [255, 255, 255, 255], clear],
+    ['a half clear black last corner', [0, 0, 0, 128], clear],
+  ] satisfies [string, Pixel, Pixel][])('finds no mark in %s', (_name, corner, rest) => {
+    expect(frameFault(frame(whole, (x, y) => (x >= whole.width - view.factor && y >= whole.height - view.factor ? corner : rest)), view)).toBe(`no mark: ${corner.join()} beside ${rest.join()}`);
+  });
+
+  it('names the size of a frame that is not as large as its window', () => {
+    expect(frameFault(frame({ width: whole.width, height: 700 }, () => clear), view)).toBe(`wrong size ${String(whole.width)}x700`);
+  });
+
+  it('takes a marked frame that is not as large as its window, as it is refused for its size', () => {
+    expect(frameFault(frame({ width: 700, height: whole.height }, (_x, y) => (y >= whole.height - view.factor ? black : orange)), view)).toBeNull();
+  });
+
+  it('finds nothing wrong in the frame of a picture of any longest side that is opaque to its edges and runs on to the end of the frame', () => {
+    const faults: string[] = [];
+    for (let longest: number = rasterSide.min; longest <= rasterSide.max; longest += 1) {
+      for (const shortest of [1, 700, longest - 1, longest]) {
+        for (const [width, height] of [[longest, shortest], [shortest, longest]] as const) {
+          const window = drawingWindow({ width, height });
+          const size = { width: window.width * window.factor, height: window.height * window.factor };
+          const isMark = (x: number, y: number): boolean => x >= size.width - window.factor && y >= size.height - window.factor;
+          // The page scales a drawing by its width, so a thin one can run on below the picture.
+          const fault = frameFault(frame(size, (x, y) => (x < width ? orange : isMark(x, y) ? black : clear)), window);
+          if (fault) faults.push(`${String(width)}x${String(height)}: ${fault}`);
+        }
+      }
+    }
+    expect(faults.length, `the first of them: ${faults.slice(0, 5).join(', ')}`).toBe(0);
+  });
+});
+
+describe('describeFaults', () => {
+  it('lists each reason with its number of frames', () => {
+    expect(describeFaults(new Map([['flat 0,0,0,0', 2], ['wrong size 1400x700', 1]]))).toBe('2 flat 0,0,0,0; 1 wrong size 1400x700');
+  });
+
+  it('says so when no frame came', () => {
+    expect(describeFaults(new Map())).toBe('none');
+  });
+
+  it('stays short and counts every frame when an animated drawing gives hundreds of reasons', () => {
+    const faults = new Map(Array.from({ length: 300 }, (_, k) => [`no mark: 255,255,255,${String(k)} beside 255,255,255,255`, 2]));
+    const text = describeFaults(faults);
+    expect(text.length).toBeLessThan(300);
+    expect(text).toMatch(/^2 no mark: 255,255,255,0 beside 255,255,255,255; .*; 592 for other reasons$/);
   });
 });

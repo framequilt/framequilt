@@ -262,6 +262,12 @@ test('stores nothing but the drawing at sizes that nearly fill the frame', async
   expect(results).toEqual(expected);
 });
 
+test('draws a tall strip whose rounded width stretches it past the end of the picture', async () => {
+  launched = await launch();
+  const assets = await assetStore(launched.page);
+  expect(await addSvg(assets, svg(`<rect width="2" height="6000" fill="${orange}"/>`, 'width="2" height="6000"'), [[0, 0], [0, 2867]])).toBe('png 1x2868 orange orange');
+});
+
 test('refuses an empty drawing at sizes that nearly fill the frame', async () => {
   launched = await launch();
   const assets = await assetStore(launched.page);
@@ -320,6 +326,108 @@ test('waits for the drawing when its page is painted once more while still empty
   const started = performance.now();
   expect(await addSvg(assets, svg('<g/>'), [])).toBe('unreadable');
   expect(performance.now() - started).toBeLessThan(svgLimits.drawMs);
+});
+
+// Gives the next drawing window a frame of its own size in one colour before any it paints itself; `pixel` is blue, green, red, alpha.
+const plantFrame = (app: Launched['app'], pixel: number[]): Promise<void> =>
+  app.evaluate(({ app: electronApp, nativeImage }, colour) => {
+    electronApp.once('browser-window-created', (_event, window) => {
+      window.webContents.once('did-start-loading', () => {
+        // The frame of a 1320 x 1320 picture.
+        const side = 1400;
+        const blank = nativeImage.createFromBitmap(Buffer.alloc(side * side * 4, Buffer.from(colour)), { width: side, height: side });
+        window.webContents.emit('paint', {}, { x: 0, y: 0, width: side, height: side }, blank);
+      });
+    });
+  }, pixel);
+
+test('takes no blank frame of one opaque colour for the drawing', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  const assets = await assetStore(page);
+  const results: string[] = [];
+  for (const colour of [[255, 255, 255, 255], [0, 0, 0, 255]]) {
+    // The store answers a file it has seen without drawing it again, so each colour gets files of its own.
+    const own = `<!-- ${String(colour)} -->`;
+    await plantFrame(app, colour);
+    results.push(await addSvg(assets, svg(`${own}<rect width="20" height="40" fill="${orange}"/>`), [[5, 5], [1319, 1319]]));
+    await plantFrame(app, colour);
+    results.push(await addSvg(assets, svg(`${own}<g/>`), []));
+  }
+  expect(results).toEqual(['png 1320x1320 orange clear', 'unreadable', 'png 1320x1320 orange clear', 'unreadable']);
+});
+
+type MediaFeature = { name: string; value: string };
+// Turns system display settings on in the next drawing window, which paints nothing before they are in force.
+const emulateNextDrawing = (app: Launched['app'], features: MediaFeature[]): Promise<void> =>
+  app.evaluate(({ app: electronApp }, wanted) => {
+    electronApp.once('browser-window-created', (_event, { webContents }) => {
+      webContents.stopPainting();
+      // Before a navigation the command may never answer.
+      webContents.once('did-start-navigation', () => {
+        webContents.debugger.attach('1.3');
+        void webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: wanted }).then(() => {
+          webContents.startPainting();
+        });
+      });
+    });
+  }, features);
+
+test('draws in the colours of the file when the system forces its own colours on pages', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  const assets = await assetStore(page);
+  const results: Record<string, string[]> = {};
+  for (const theme of ['light', 'dark']) {
+    const forced = [
+      { name: 'forced-colors', value: 'active' },
+      { name: 'prefers-color-scheme', value: theme },
+    ];
+    // The store answers a file it has seen without drawing it again, so each theme gets files of its own.
+    const own = `<!-- ${theme} -->`;
+    await emulateNextDrawing(app, forced);
+    const drawn = await addSvg(assets, svg(`${own}<rect width="20" height="40" fill="${orange}"/>`), [[5, 5], [1319, 1319]]);
+    await emulateNextDrawing(app, forced);
+    results[theme] = [drawn, await addSvg(assets, svg(`${own}<g/>`), [])];
+  }
+  const expected = ['png 1320x1320 orange clear', 'unreadable'];
+  expect(results).toEqual({ light: expected, dark: expected });
+});
+
+test('draws a file with rules for a dark theme into the same picture in the light and the dark theme', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  const themed = svg(`<style>@media (prefers-color-scheme: dark){rect{fill:#1971C2}}</style><rect width="20" height="40" fill="${orange}"/>`);
+  const drawn: { dark: boolean; png: string }[] = [];
+  for (const theme of ['light', 'dark'] as const) {
+    await app.evaluate(({ app: electronApp, nativeTheme }, source) => {
+      nativeTheme.themeSource = source;
+      electronApp.once('browser-window-created', (_event, window) => {
+        window.webContents.stopPainting();
+      });
+    }, theme);
+    const opened = app.waitForEvent('window');
+    const answer = page.evaluate(async (text) => {
+      const result = await (window as unknown as Bridge).framequilt.rasteriseSvg(new TextEncoder().encode(text));
+      if (!result.ok || 'refused' in result.value) return JSON.stringify(result);
+      return [...new Uint8Array(await crypto.subtle.digest('SHA-256', result.value.png))].join();
+    }, themed);
+    const drawPage = await opened;
+    // The test runner sets a light scheme on every page; without it the drawing's page follows the app's theme, as for a user.
+    await drawPage.emulateMedia({ colorScheme: null });
+    const dark = await drawPage.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches);
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()
+        .find((window) => !window.webContents.getURL().startsWith('file:'))
+        ?.webContents.startPainting();
+    });
+    drawn.push({ dark, png: await answer });
+  }
+  expect(drawn.map(({ dark }) => dark)).toEqual([false, true]);
+  expect(drawn[0]?.png).toMatch(/^[\d,]+$/);
+  expect(drawn[1]?.png).toBe(drawn[0]?.png);
+  // The picture both themes give is the light one.
+  expect(await addSvg(await assetStore(page), themed, [[5, 5], [1319, 1319]])).toBe('png 1320x1320 orange clear');
 });
 
 // Two hundred chained page-sized shadows: far more drawing than the time limit allows, from a file of ten kilobytes.
@@ -437,6 +545,22 @@ test('refuses a drawing whose page never paints once it has waited the limit for
   });
   expect(await answer).toBe('svg-not-drawn');
   await expect.poll(() => drawWindowsLeft(app), { timeout: 3000 }).toEqual({ windows: 0, processes: 0, seen: 1 });
+});
+
+test('logs the frames that were not taken when a drawing is refused at the time limit', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  const assets = await assetStore(page);
+  await holdLimitClock(app, 0, svgLimits.drawMs);
+  await app.evaluate(({ app: electronApp }) => {
+    electronApp.once('browser-window-created', (_event, window) => {
+      window.webContents.stopPainting();
+    });
+  });
+  await plantFrame(app, [255, 255, 255, 255]);
+  const logged = app.waitForEvent('console', (message) => message.text().includes('SVG drawing'));
+  expect(await addSvg(assets, svg(`<rect width="40" height="40" fill="${orange}"/>`), [])).toBe('svg-not-drawn');
+  expect((await logged).text()).toContain('frames not taken: 1 flat 255,255,255,255');
 });
 
 for (const [name, overCap] of [

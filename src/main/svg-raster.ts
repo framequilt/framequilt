@@ -3,7 +3,7 @@ import { app, BrowserWindow, session, type NativeImage, type ProcessMetric, type
 import { svgLimits, type SvgRaster, type SvgRefusal } from '../shared/ipc';
 import { svgRootIsWhole, svgRootTag } from '../shared/svg-root';
 import { encodePng } from './png';
-import { drawingWindow, rasterSize, svgSize, type DrawingWindow, type PixelSize } from './svg-size';
+import { describeFaults, drawingWindow, frameFault, rasterSize, svgSize, type DrawingWindow, type PixelSize } from './svg-size';
 
 const scheme = 'framequilt-svg';
 const pageUrl = `${scheme}:page`;
@@ -11,7 +11,8 @@ const imageUrl = `${scheme}:image`;
 // An SVG shown as an image runs no script and loads nothing; as a background, a broken one shows no icon. Zoom redraws its vectors sharp.
 // The mark, the last CSS pixel of the frame, gets its height from the same image, blown up so a tiny one counts: no image yet, no mark.
 const page = ({ width, height }: PixelSize, scale: number): string =>
-  `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden;background:transparent}div{width:${String(width)}px;height:${String(height)}px;zoom:${String(scale)};background:url("${imageUrl}") 0 0/100% 100% no-repeat}p{position:fixed;right:0;bottom:0;margin:0;width:1px;max-height:1px;overflow:hidden;background:#000}b{display:block;width:10000px}img{display:block;visibility:hidden;zoom:100}</style><div></div><p><b><img src="${imageUrl}"></b></p>`;
+  // A light scheme and no forced colours, so a file gives the same picture in the light and the dark theme of every machine.
+  `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden;background:transparent;color-scheme:light;forced-color-adjust:none}div{width:${String(width)}px;height:${String(height)}px;zoom:${String(scale)};background:url("${imageUrl}") 0 0/100% 100% no-repeat}p{position:fixed;right:0;bottom:0;margin:0;width:1px;max-height:1px;overflow:hidden;background:#000}b{display:block;width:10000px}img{display:block;visibility:hidden;zoom:100}</style><div></div><p><b><img src="${imageUrl}"></b></p>`;
 const pagePolicy = `default-src 'none'; img-src ${scheme}:; style-src 'unsafe-inline'`;
 
 let drawSession: Session | undefined;
@@ -42,16 +43,14 @@ const memoryCheckMs = 10;
 const graphicsKilobytes = (metrics: ProcessMetric[]): number =>
   metrics.reduce((sum, metric) => sum + (metric.type === 'GPU' ? metric.memory.workingSetSize : 0), 0);
 
-const isMarked = (frame: NativeImage): boolean => {
-  const { width, height } = frame.getSize();
-  return frame.crop({ x: width - 1, y: height - 1, width: 1, height: 1 }).toBitmap()[3] === 255;
-};
-
-// A frame of the still empty page can arrive at any time, also after the load event; a complex drawing is painted well after it.
-const paintedFrame = async (window: BrowserWindow): Promise<NativeImage> => {
+// A frame without the drawing can arrive at any time: of the still empty page, also after the load event, or white all over, as Electron makes
+// an offscreen page clear only once its process has started. `skipped` counts them by the reason they were not taken.
+const paintedFrame = async (window: BrowserWindow, view: DrawingWindow, skipped: Map<string, number>): Promise<NativeImage> => {
   const frame = new Promise<NativeImage>((resolve) => {
     window.webContents.on('paint', (_event, _dirty, image) => {
-      if (isMarked(image)) resolve(image);
+      const fault = frameFault(image, view);
+      if (fault === null) resolve(image);
+      else skipped.set(fault, (skipped.get(fault) ?? 0) + 1);
     });
   });
   await window.loadURL(pageUrl);
@@ -86,27 +85,30 @@ const drawFrame = async (bytes: Uint8Array<ArrayBuffer>, html: string, view: Dra
   let window: BrowserWindow | undefined;
   let timer: NodeJS.Timeout | undefined;
   let watch: NodeJS.Timeout | undefined;
+  const skipped = new Map<string, number>();
   // The graphics process is shared with the editor, so only what it grows by during the drawing counts.
   const graphicsAtStart = graphicsKilobytes(app.getAppMetrics());
   try {
     const drawWindow = lockedWindow(drawing, view);
     window = drawWindow;
-    // The picture is served once the empty page has painted, so no frame painted without it can arrive after the load event.
-    const emptyPage = new Promise((resolve) => {
+    // The picture is served at the first frame, which starts `drawMs` too, so that frame never holds it. It is the empty page or, before the
+    // page's process has started, a blank white one; `drawMs` then includes that start.
+    const firstFrame = new Promise((resolve) => {
       drawWindow.webContents.once('paint', resolve);
     });
     drawing.protocol.handle(scheme, async (request) => {
       if (request.url === pageUrl) return new Response(html, { headers: { 'content-type': 'text/html', 'content-security-policy': pagePolicy } });
       if (request.url !== imageUrl) return new Response(null, { status: 404 });
-      await emptyPage;
+      await firstFrame;
       return new Response(bytes, { headers: { 'content-type': 'image/svg+xml' } });
     });
-    // The graphics process may still be busy with the drawing before this one, so the wait for the empty page has a limit of its own.
+    // The graphics process may still be busy with the drawing before this one, so the wait for the first frame has a limit of its own.
     // A drawing therefore takes at most emptyPageMs and drawMs together, plus the start and the close of its window.
     const late = new Promise<SvgRefusal>((resolve) => {
       const startLimit = (ms: number): void => {
         clearTimeout(timer);
         timer = setTimeout(() => {
+          console.warn(`SVG drawing ended after ${String(ms)} ms; frames not taken: ${describeFaults(skipped)}`);
           resolve('too-slow');
         }, ms);
       };
@@ -134,7 +136,7 @@ const drawFrame = async (bytes: Uint8Array<ArrayBuffer>, html: string, view: Dra
         resolve('not-drawable');
       });
     });
-    return await Promise.race([paintedFrame(drawWindow), late, large, gone]);
+    return await Promise.race([paintedFrame(drawWindow, view, skipped), late, large, gone]);
   } catch {
     return 'not-drawable';
   } finally {

@@ -73,3 +73,31 @@ export const drawingWindow = ({ width, height }: PixelSize): DrawingWindow => {
   const side = (pixels: number): number => Math.max(windowSide.min, Math.ceil((pixels + factor) / factor / windowSide.step) * windowSide.step);
   return { width: side(width), height: side(height), factor };
 };
+
+type Frame = { getSize: () => PixelSize; crop: (area: PixelSize & { x: number; y: number }) => { toBitmap: () => Uint8Array } };
+
+/**
+ * Why a painted frame is not taken for the drawing, or null if it is: its last corner is the mark, black and opaque, and the top of its last
+ * column, past the picture and above the mark, is fully clear. No frame of a single colour has both.
+ */
+export const frameFault = (frame: Frame, view: DrawingWindow): string | null => {
+  const { width, height } = frame.getSize();
+  const lastColumn = (y: number): string => frame.crop({ x: width - 1, y, width: 1, height: 1 }).toBitmap().join();
+  const corner = lastColumn(height - 1);
+  // Not in the last row: the page scales a drawing by its width, and the rounded width of a thin one stretches it below the picture.
+  const spare = lastColumn(0);
+  const marked = corner === '0,0,0,255';
+  const whole = width === view.width * view.factor && height === view.height * view.factor;
+  // A smaller frame can have the picture in its last column. It is taken by its mark alone and then refused for its size at once.
+  if (marked && (!whole || spare.endsWith(',0'))) return null;
+  if (!whole) return `wrong size ${String(width)}x${String(height)}`;
+  return corner === spare ? `flat ${corner}` : `no mark: ${corner} beside ${spare}`;
+};
+
+/** The number of frames for each reason, for the log. An animated drawing can give a new reason with every frame, so only four are named. */
+export const describeFaults = (faults: ReadonlyMap<string, number>): string => {
+  const entries = [...faults];
+  const others = entries.slice(4).reduce((sum, [, count]) => sum + count, 0);
+  const named = entries.slice(0, 4).map(([fault, count]) => `${String(count)} ${fault}`);
+  return [...named, ...(others > 0 ? [`${String(others)} for other reasons`] : [])].join('; ') || 'none';
+};
