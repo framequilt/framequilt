@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { copyName, dropSlot, reorderMoves, reorderedSlides } from '../../../src/renderer/slide-order';
+import { copyName, dropSlot, reorderedSlides } from '../../../src/renderer/slide-order';
 
 describe('dropSlot', () => {
   const boxes = [0, 120, 240].map((x) => ({ x, width: 100 }));
@@ -25,24 +25,6 @@ describe('reorderedSlides', () => {
     ['a slide to where it already is', ['p2'], 1, all],
   ])('moves %s', (_name, moving, slot, expected) => {
     expect(reorderedSlides(all, phone, moving, slot)).toEqual(expected);
-  });
-});
-
-describe('reorderMoves', () => {
-  const replay = (from: string[], moves: { id: string; index: number }[]): string[] =>
-    moves.reduce((order, move) => {
-      const rest = order.filter((id) => id !== move.id);
-      return [...rest.slice(0, move.index), move.id, ...rest.slice(move.index)];
-    }, from);
-
-  it.each([
-    [['a', 'b', 'c', 'd'], ['c', 'a', 'b', 'd']],
-    [['a', 'b', 'c', 'd'], ['d', 'c', 'b', 'a']],
-    [['a', 'b'], ['a', 'b']],
-  ])('turns %j into %j by single moves', (from, to) => {
-    const moves = reorderMoves(from, to);
-    expect(replay(from, moves)).toEqual(to);
-    if (from.join() === to.join()) expect(moves).toEqual([]);
   });
 });
 

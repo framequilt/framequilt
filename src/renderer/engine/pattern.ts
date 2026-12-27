@@ -192,6 +192,9 @@ const marks: Record<string, (ctx: Context2D, flat: Flat, cell: number, at: Trans
   },
 };
 
+/** The patterns the engine can draw, in the order the editor offers them. */
+export const patternIds: readonly string[] = Object.keys(marks);
+
 // The colour of a fully covered pixel: the mark colour over the ground at the pattern's opacity, as one fill gives it.
 const flatColour = (background: PatternBackground): Flat => {
   const one = offscreen(1, 1);

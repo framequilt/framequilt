@@ -16,19 +16,6 @@ export const reorderedSlides = (all: readonly Id[], group: readonly Id[], moving
   return all.map((id) => (group.includes(id) ? (order[next++] ?? id) : id));
 };
 
-/** Single moves (take `id` out, put it at `index`) that turn `from` into `to`, as `reorderSlide` commands apply them. */
-export const reorderMoves = (from: readonly Id[], to: readonly Id[]): { id: Id; index: number }[] => {
-  const moves: { id: Id; index: number }[] = [];
-  let order = [...from];
-  to.forEach((id, index) => {
-    if (order[index] === id) return;
-    moves.push({ id, index });
-    const rest = order.filter((candidate) => candidate !== id);
-    order = [...rest.slice(0, index), id, ...rest.slice(index)];
-  });
-  return moves;
-};
-
 /** The first name `format` gives for copy 1, 2, 3 and so on of `name` that is not in `taken`, shortening `name` to keep it within `max` characters. */
 export const copyName = (name: string, taken: readonly string[], format: (name: string, number: number) => string, max: number): string => {
   for (let number = 1; ; number += 1) {

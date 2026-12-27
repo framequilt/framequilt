@@ -6,6 +6,7 @@ import { bundledFonts } from '../../src/renderer/assets/fonts/fonts';
 import { addPictures, chooseDrawnFiles, drawFiles } from './images';
 import { lowestSample, perfLimit } from './limits';
 import { close, editorStore, launch, type Launched, root } from './launch';
+import { settle } from './settle';
 
 // The configuration runs this file on its own, after every other test, so no other app shares the CPU while it measures.
 let launched: Launched | undefined;
@@ -218,6 +219,168 @@ test('scrolls a library of 1000 images within the frame budget', async () => {
   expect(share(0.95)).toBeLessThan(perfLimit(16.7, 'time'));
 });
 
+// Ten slides under one panorama, so each change of the shared fill redraws every slide in view.
+const panoramaStrip = async (page: Page, grain: number): Promise<void> => {
+  const addSlide = page.getByRole('button', { name: 'Add slide', exact: true });
+  for (let i = 0; i < 9; i += 1) await addSlide.click();
+  await expect(page.getByRole('listbox', { name: 'Slides' }).getByRole('option')).toHaveCount(10);
+  await (await editorStore(page)).evaluate((store, amount) => {
+    const slideIds = store.getState().project.slides.map((slide) => slide.id);
+    store.dispatch({ type: 'createPanorama', slideIds, background: { type: 'mesh', base: '#1B2440', ...(amount > 0 ? { grain: amount } : {}), glows: [{ colour: '#5B7CFA', x: 0.2, y: 0.3, radius: 0.6, opacity: 0.9 }, { colour: '#F2709C', x: 0.8, y: 0.7, radius: 0.5, opacity: 0.8 }] } });
+  }, grain);
+  await page.getByRole('tab', { name: 'Background' }).click();
+  await settle(page);
+};
+
+// Moves the slider one step each frame for 1.5 s, as a pointer drag does, and records the time between frames.
+const dragSlider = (page: Page, name: string): Promise<number[]> =>
+  page.getByRole('slider', { name: `${name} slider` }).evaluate(
+    (node) =>
+      new Promise<number[]>((resolve) => {
+        const input = node as HTMLInputElement;
+        // React reads the value through the prototype's setter, so the input's own value property is passed over.
+        const valueProperty = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+        input.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+        const min = Number(input.min);
+        const span = Number(input.max) - min;
+        const times: number[] = [];
+        const step = (time: number): void => {
+          times.push(time);
+          valueProperty?.set?.call(input, String(min + ((times.length * span) / 90) % span));
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          if (time - (times[0] ?? time) < 1500) requestAnimationFrame(step);
+          else {
+            window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+            resolve(times.slice(1).map((at, index) => at - (times[index] ?? at)));
+          }
+        };
+        requestAnimationFrame(step);
+      }),
+  );
+
+const percentile = (frames: number[], part: number): number => {
+  const sorted = [...frames].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.floor(part * sorted.length))] ?? 0;
+};
+
+// Two frames of a 60 Hz display, not one as for a layer drag: every slide in view draws a new fill on each frame of a control drag.
+const controlFrameLimit = perfLimit(33.4, 'time');
+
+for (const gpu of ['on', 'off'] as const) {
+  test(`drags background controls at frame rate and switches slides fast with a panorama across ten slides, GPU ${gpu}`, async () => {
+    launched = await launch(gpu === 'off' ? ['--disable-gpu'] : []);
+    const { page } = launched;
+    await panoramaStrip(page, 0);
+    const load = () => loadavg().map((value) => value.toFixed(2)).join(' ');
+    const panel = page.getByRole('tabpanel', { name: 'Background' });
+    const runs: [string, () => Promise<void>][] = [
+      ['Glow size', async () => panel.getByRole('button', { name: /^Glow 1,/ }).click()],
+      ['Angle', async () => panel.getByRole('radio', { name: 'Gradient' }).check()],
+    ];
+    for (const [name, prepare] of runs) {
+      await prepare();
+      await settle(page);
+      const frames = await dragSlider(page, name);
+      console.log(`GPU ${gpu}, ${name} drag over a ten-slide panorama, frame ms over ${String(frames.length)} frames: median ${percentile(frames, 0.5).toFixed(1)}, 95th percentile ${percentile(frames, 0.95).toFixed(1)}, worst ${percentile(frames, 1).toFixed(1)}; load average ${load()}`);
+      expect(frames.length).toBeGreaterThan(perfLimit(40, 'frames'));
+      expect(percentile(frames, 0.95)).toBeLessThan(controlFrameLimit);
+    }
+    // The preset grid scrolled a fixed step each frame, with every preset picture drawn.
+    const scroll = await panel.evaluate(
+      (node) =>
+        new Promise<number[]>((resolve) => {
+          const body = node.closest('.section-body') ?? node;
+          const times: number[] = [];
+          const step = (time: number): void => {
+            times.push(time);
+            body.scrollTop = (times.length * 40) % Math.max(1, body.scrollHeight - body.clientHeight);
+            if (time - (times[0] ?? time) < 1500) requestAnimationFrame(step);
+            else resolve(times.slice(1).map((at, index) => at - (times[index] ?? at)));
+          };
+          requestAnimationFrame(step);
+        }),
+    );
+    console.log(`GPU ${gpu}, background section scroll frame ms: median ${percentile(scroll, 0.5).toFixed(1)}, 95th percentile ${percentile(scroll, 0.95).toFixed(1)}; load average ${load()}`);
+    expect(percentile(scroll, 0.95)).toBeLessThan(perfLimit(16.7, 'time'));
+
+    const switchTimes = await page.evaluate(async () => {
+      const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+      const times: number[] = [];
+      for (const index of [0, 5, 9, 3, 7, 1, 8, 2, 6, 4]) {
+        const option = options[index];
+        if (!option) throw new Error('missing option');
+        const start = performance.now();
+        option.click();
+        await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+        times.push(performance.now() - start);
+      }
+      return times;
+    });
+    console.log(`GPU ${gpu}, slide switch ms with the Background section open: ${switchTimes.map((time) => time.toFixed(1)).join(', ')}; load average ${load()}`);
+    expect(Math.max(...switchTimes)).toBeLessThan(perfLimit(100, 'time'));
+  });
+}
+
+test('drags background controls over a grained panorama across ten slides with a typical frame of 30 per second or better', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await panoramaStrip(page, 0.08);
+  await page.getByRole('tabpanel', { name: 'Background' }).getByRole('button', { name: /^Glow 1,/ }).click();
+  for (const name of ['Glow size', 'Grain']) {
+    await settle(page);
+    const frames = await dragSlider(page, name);
+    console.log(`grained panorama, ${name} drag frame ms over ${String(frames.length)} frames: median ${percentile(frames, 0.5).toFixed(1)}, 95th percentile ${percentile(frames, 0.95).toFixed(1)}, worst ${percentile(frames, 1).toFixed(1)}; load average ${loadavg().map((value) => value.toFixed(2)).join(' ')}`);
+    expect(frames.length).toBeGreaterThan(perfLimit(20, 'frames'));
+    // Grain is computed for every device pixel on each frame, so the slowest frames sit right at two display frames of 60 Hz:
+    // the typical frame holds that limit, and the slow tail may take one frame more.
+    expect(percentile(frames, 0.5)).toBeLessThan(controlFrameLimit);
+    expect(percentile(frames, 0.95)).toBeLessThan(perfLimit(50.1, 'time'));
+  }
+});
+
+for (const grain of [0, 0.08]) {
+  test(`drags a layer at frame rate over a mesh panorama across ten slides, ${grain > 0 ? 'with' : 'without'} grain`, async () => {
+    launched = await launch();
+    const { page } = launched;
+    await panoramaStrip(page, grain);
+    await addRectangle(page);
+    const frame = page.getByTestId('selection-frame');
+    await expect(frame).toBeVisible();
+    await settle(page);
+    const box = await frame.boundingBox();
+    if (!box) throw new Error('no selection frame');
+    await page.evaluate(() => {
+      const record = window as unknown as { frameTimes: number[]; recording: boolean };
+      record.frameTimes = [];
+      record.recording = true;
+      const loop = (time: number): void => {
+        record.frameTimes.push(time);
+        if (record.recording) requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    });
+    const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    const started = Date.now();
+    let moves = 0;
+    // One pointer move per display frame, as a real drag sends.
+    while (Date.now() - started < 2000) {
+      moves += 1;
+      await page.mouse.move(from.x + Math.sin(moves / 10) * 80, from.y + Math.cos(moves / 13) * 60);
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => { resolve(); })));
+    }
+    await page.mouse.up();
+    const frames = await page.evaluate(() => {
+      const record = window as unknown as { frameTimes: number[]; recording: boolean };
+      record.recording = false;
+      return record.frameTimes.slice(1).map((time, index) => time - (record.frameTimes[index] ?? time));
+    });
+    console.log(`layer drag over a ten-slide mesh panorama, grain ${String(grain)}: frame ms over ${String(frames.length)} frames: median ${percentile(frames, 0.5).toFixed(1)}, 95th percentile ${percentile(frames, 0.95).toFixed(1)}, worst ${percentile(frames, 1).toFixed(1)}; pointer moves ${String(moves)}; load average ${loadavg().map((value) => value.toFixed(2)).join(' ')}`);
+    expect(percentile(frames, 0.95)).toBeLessThan(perfLimit(16.7, 'time'));
+  });
+}
+
 /**
  * Types 90 characters into the focused wording field, one per frame, and returns the main-thread work each one costs: the input
  * handling plus the slide draw, which starts with the frame after the key and ends when the slide canvas counts a new render.
@@ -317,33 +480,34 @@ test.describe('a pattern fill on a strip of ten slides', () => {
   type Strip = 'panorama' | 'separate';
   type Fill = { type: 'pattern'; patternId: string; scale: number; opacity: number; colours: string[] };
   const fillOf = (patternId: string, scale: number): Fill => ({ type: 'pattern', patternId, scale, opacity: 0.35, colours: ['#F4F1FF', '#7C6CF0'] });
-  const percentile = (values: number[], share: number) => [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * share))] ?? 0;
   const stats = (values: number[]) => `median ${percentile(values, 0.5).toFixed(1)}, 95th percentile ${percentile(values, 0.95).toFixed(1)}, worst ${percentile(values, 1).toFixed(1)}`;
   const load = () => loadavg().map((value) => value.toFixed(2)).join(' ');
   const renders = (page: Page) => page.evaluate(() => [...document.querySelectorAll<HTMLCanvasElement>('canvas.slide-canvas')].reduce((sum, canvas) => sum + Number(canvas.dataset['renders'] ?? 0), 0));
 
   type FillSetter = (strip: Strip, fill: Fill, gestureId?: string) => void;
 
-  // No command makes or changes a panorama, so the project's list holds one panorama, replaced on each change, and the
-  // slides point at it. A list that grew on every frame would slow each later measurement.
   const installFillSetter = async (page: Page) => {
     const store = await editorStore(page);
     await store.evaluate((editor) => {
       const setPatternFill: FillSetter = (strip, fill, gestureId) => {
-        const { project } = editor.getState();
-        const id = '00000000-0000-4000-8000-000000000001';
-        if (strip === 'panorama') project.panoramas.splice(0, project.panoramas.length, { id, background: fill });
-        for (const slide of project.slides) {
-          const background = strip === 'panorama' ? { type: 'panorama' as const, panoramaId: id } : fill;
-          editor.dispatch({ type: 'setSlideBackground', slideId: slide.id, background, ...(gestureId === undefined ? {} : { gestureId }) });
-        }
+        const { panoramas, slides } = editor.getState().project;
+        const slideIds = slides.map((slide) => slide.id);
+        const gesture = gestureId === undefined ? {} : { gestureId };
+        const [panorama] = panoramas;
+        if (strip === 'separate') for (const slideId of slideIds) editor.dispatch({ type: 'setSlideBackground', slideId, background: fill, ...gesture });
+        else if (panorama) editor.dispatch({ type: 'setPanoramaBackground', panoramaId: panorama.id, background: fill, ...gesture });
+        else editor.dispatch({ type: 'createPanorama', slideIds, background: fill, ...gesture });
       };
       Object.assign(window, { setPatternFill });
     });
   };
 
-  const showFill = (page: Page, strip: Strip, fill: Fill) =>
-    page.evaluate(({ kind, background }) => { (window as unknown as { setPatternFill: FillSetter }).setPatternFill(kind, background); }, { kind: strip, background: fill });
+  const showFill = async (page: Page, strip: Strip, fill: Fill) => {
+    await page.evaluate(({ kind, background }) => { (window as unknown as { setPatternFill: FillSetter }).setPatternFill(kind, background); }, { kind: strip, background: fill });
+    const { panoramas, slides } = await (await editorStore(page)).evaluate((editor) => editor.getState().project);
+    expect(panoramas.map((panorama) => panorama.background)).toEqual(strip === 'panorama' ? [fill] : []);
+    expect(slides.map((slide) => slide.background)).toEqual(slides.map(() => (strip === 'panorama' ? { type: 'panorama', panoramaId: panoramas[0]?.id } : fill)));
+  };
 
   const tenSlides = async (page: Page) => {
     const store = await editorStore(page);
