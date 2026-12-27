@@ -28,6 +28,7 @@ pnpm dev
 | `pnpm dist` | Build the installers for the current OS under `release/`. |
 | `pnpm test:packaged` | Launch the app that `pnpm dist` or `pnpm pack:dir` built and check that it opens. |
 | `pnpm icon` | Render `build/icon.svg` to `build/icon.png`. Run it after you change the SVG. |
+| `pnpm elements [id...]` | Draw the bundled objects from `art/elements/` into `src/renderer/assets/elements/`, all of them or only those you name. Run it after you change a source. It needs a graphics card with WebGL 2. |
 
 Run `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm test:e2e` before you open a pull request. CI runs the same checks on macOS, Windows and Linux.
 
@@ -55,6 +56,16 @@ This adds a line like `Signed-off-by: Your Name <you@example.com>` to the commit
 - All artwork, themes, sample copy, icons and device frames must be your own original work. Do not trace or copy another product's design, screenshots or marketing text.
 - Fonts and other third-party assets must use a permissive licence: OFL, MIT, ISC, Apache-2.0 or CC0. Add the licence file next to the asset.
 - Do not add dependencies under GPL or AGPL.
+
+## Bundled objects
+
+Each object is a source file `art/elements/<id>.glsl` that describes its shape and its surfaces. `lib.glsl` holds the shared shapes and materials, and `trace.glsl` the camera and the light, so every object matches the others. To add one:
+
+1. Write `art/elements/<id>.glsl`.
+2. Run `pnpm elements <id>` and look at the image it writes.
+3. Add the object to `src/renderer/assets/elements/pack.json` with a name, a category and 3 to 8 tags.
+
+Commit the source, the image and `art/elements/sha256.txt`, which the command updates. A graphics card of another make can give slightly different pixels, so draw only the objects you changed.
 
 ## Security issues
 
