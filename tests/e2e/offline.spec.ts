@@ -1,7 +1,6 @@
-import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { launch, type Launched } from './launch';
+import { close, launch, type Launched } from './launch';
 
 type OfflineRecord = { requests: string[]; connections: string[] };
 type Violations = { securityViolations: string[] };
@@ -15,9 +14,9 @@ let launched: Launched | undefined;
 
 test.afterEach(async () => {
   if (!launched) return;
-  await launched.app.close();
-  await rm(launched.userData, { recursive: true, force: true });
+  const closing = launched;
   launched = undefined;
+  await close(closing);
 });
 
 const offlineRecord = (app: Launched['app']): Promise<OfflineRecord> =>

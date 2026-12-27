@@ -1,16 +1,15 @@
-import { rm } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { bundledFonts } from '../../src/renderer/assets/fonts/fonts';
-import { settle } from './settle';
-import { editorStore, launch, type Launched } from './launch';
+import { recordRedraws, settle, zoomSettled } from './settle';
+import { close, editorStore, launch, type Launched } from './launch';
 
 let launched: Launched | undefined;
 
 test.afterEach(async () => {
   if (!launched) return;
-  await launched.app.close();
-  await rm(launched.userData, { recursive: true, force: true });
+  const closing = launched;
   launched = undefined;
+  await close(closing);
 });
 
 const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspector' });
@@ -20,7 +19,13 @@ const search = (page: Page) => popover(page, 'Font').getByRole('combobox', { nam
 const options = (page: Page) => popover(page, 'Font').getByRole('option');
 const fontIds = async (page: Page) => (await editorStore(page)).evaluate((store) => (store.getState().project.slides[0]?.layers ?? []).map((layer) => (layer.type === 'text' ? layer.fontId : null)));
 const undo = (page: Page) => page.getByRole('button', { name: /^Undo/ });
-const renders = (page: Page) => page.locator('[role="option"][aria-current="true"] canvas').getAttribute('data-renders');
+const renders = async (page: Page) => Number(await page.locator('[role="option"][aria-current="true"] canvas').getAttribute('data-renders'));
+/** Whether the current slide's drawn picture shows anything on its white background. */
+const hasInk = (page: Page) =>
+  page.locator('[role="option"][aria-current="true"] canvas[data-renders]').evaluate((node) => {
+    const canvas = node as HTMLCanvasElement;
+    return canvas.getContext('2d', { willReadFrequently: true })?.getImageData(0, 0, canvas.width, canvas.height).data.some((value) => value !== 255);
+  });
 const hasFace = (page: Page, family: string) => page.evaluate((name) => [...document.fonts].some((face) => face.family.replaceAll('"', '') === name), family);
 
 const addText = async (page: Page) => {
@@ -38,12 +43,13 @@ test('searches, picks with Enter as one undo step, and redraws the slide once, i
   launched = await launch();
   const { page } = launched;
   await addText(page);
-  await expect.poll(() => renders(page)).not.toBeNull();
-  await settle(page);
-  const before = Number(await renders(page));
+  await expect.poll(() => hasInk(page)).toBe(true);
+  await zoomSettled(page);
+  const redraws = await recordRedraws(page);
   await openPicker(page);
   await page.keyboard.type('FRAUN');
   await expect(options(page)).toHaveText(['Fraunces']);
+  const before = await renders(page);
   await page.keyboard.press('Enter');
   await expect(popover(page, 'Font')).toBeHidden();
   await expect(trigger(page, 'Font')).toBeFocused();
@@ -51,10 +57,11 @@ test('searches, picks with Enter as one undo step, and redraws the slide once, i
   expect(await fontIds(page)).toEqual(['fraunces']);
   await expect(undo(page)).toHaveAccessibleName('Undo Font');
   // The draw waits for the face, so the pick gives exactly one new picture and no second one after a fallback.
-  await expect.poll(() => renders(page)).toBe(String(before + 1));
+  await expect.poll(() => renders(page)).toBeGreaterThan(before);
   expect(await page.evaluate(() => document.fonts.check('700 40px "fraunces"'))).toBe(true);
-  await settle(page);
-  expect(await renders(page)).toBe(String(before + 1));
+  await zoomSettled(page);
+  // That one draw keeps the picture size, unless it also serves a new window size.
+  expect(await redraws()).toBeLessThanOrEqual(1);
   await undo(page).click();
   expect(await fontIds(page)).toEqual(['inter']);
 });

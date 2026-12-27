@@ -156,11 +156,18 @@ export const UploadsPanel = () => {
     announce(t('announce.screenshotsPlaced', { count: added.length }));
   };
 
+  // Nothing reaches the project when a read fails, so every file is listed as not read and can be tried again.
+  const readOrRefuse = (read: (files: readonly File[]) => Promise<void>, files: readonly File[]): void => {
+    read(files).catch(() => {
+      uploads.refuseAll(files);
+    });
+  };
+
   const onChosen = (read: (files: readonly File[]) => Promise<void>) => (event: ChangeEvent<HTMLInputElement>) => {
     const files = [...(event.target.files ?? [])];
     // Cleared, so choosing the same files again still reports a change.
     event.target.value = '';
-    void read(files);
+    readOrRefuse(read, files);
   };
 
   const addToSlide = (asset: Asset): void => {
@@ -247,7 +254,7 @@ export const UploadsPanel = () => {
           event.preventDefault();
           event.stopPropagation();
           setDropping(false);
-          void addFiles(transferredFiles(event.dataTransfer));
+          readOrRefuse(addFiles, transferredFiles(event.dataTransfer));
         }}
       >
         <span className="dropzone-icon" aria-hidden="true">

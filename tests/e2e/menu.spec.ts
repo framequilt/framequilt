@@ -1,14 +1,13 @@
-import { rm } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { launch, type Bridge, type Launched } from './launch';
+import { type Bridge, close, launch, type Launched } from './launch';
 
 let launched: Launched | undefined;
 
 test.afterEach(async () => {
   if (!launched) return;
-  await launched.app.close();
-  await rm(launched.userData, { recursive: true, force: true });
+  const closing = launched;
   launched = undefined;
+  await close(closing);
 });
 
 test('has File, Edit, View, Export and Help menus', async () => {

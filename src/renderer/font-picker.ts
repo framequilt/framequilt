@@ -23,3 +23,23 @@ export const nearestWeight = (font: { files: readonly { weight: string }[] }, we
   }
   return best;
 };
+
+/** The weights a family's files draw without synthesis: each static weight, and the hundreds inside a variable range plus its ends. */
+export const fontWeights = (font: { files: readonly { weight: string }[] }): number[] => {
+  const weights = new Set<number>();
+  for (const file of font.files) {
+    const [min = 400, max = min] = file.weight.split(' ').map(Number);
+    weights.add(min).add(max);
+    for (let weight = Math.ceil(min / 100) * 100; weight < max; weight += 100) weights.add(weight);
+  }
+  return [...weights].sort((a, b) => a - b);
+};
+
+/** An imported font's name: its file's base name without the last extension, else the whole name, else `unnamed`. */
+export const userFontName = (asset: { name?: string }, unnamed: string): string => {
+  // Direction, zero-width and control characters would leave an invisible name or reorder the text around it; the joiners stay because scripts and emoji need them.
+  const full = asset.name?.replace(/(?![\u200C\u200D])[\p{Cc}\p{Cf}]/gu, '').trim() ?? '';
+  const visible = (name: string): boolean => /[\p{L}\p{M}\p{N}\p{P}\p{S}]/u.test(name);
+  const base = full.replace(/\.[^.]*$/, '').trim();
+  return visible(base) ? base : visible(full) ? full : unnamed;
+};

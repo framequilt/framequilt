@@ -1,17 +1,17 @@
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { menuActions } from '../../src/shared/menu';
 import { holdClose, sendHeldClose } from './dialog';
-import { editorStore, launch, root, type Launched } from './launch';
+import { close, editorStore, launch, type Launched, root } from './launch';
 
 let launched: Launched | undefined;
 
 test.afterEach(async () => {
   if (!launched) return;
-  await launched.app.close();
-  await rm(launched.userData, { recursive: true, force: true });
+  const closing = launched;
   launched = undefined;
+  await close(closing);
 });
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control';

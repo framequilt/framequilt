@@ -84,6 +84,7 @@ export const InspectorPanel = () => {
   if (layers.length === 0) return <EmptyState icon={MousePointer2} title={t('inspector.emptyTitle')} body={t('inspector.emptyBody')} />;
 
   const locked = layers.every((layer) => layer.locked);
+  const lockedCount = layers.filter((layer) => layer.locked).length;
   // The store leaves locked layers as they are, so the style controls show what the unlocked ones share.
   const editable = locked ? layers : layers.filter((layer) => !layer.locked);
   const ids = layers.map((layer) => layer.id);
@@ -113,6 +114,7 @@ export const InspectorPanel = () => {
   return (
     <div className="inspector-fields">
       <p className="inspector-subject">{single ? t('inspector.one', { kind: t(`layer.kind.${single.type}`) }) : t('inspector.many', { count: layers.length })}</p>
+      {lockedCount > 0 && <p className="locked-note" role="status">{t('inspector.lockedSome', { count: lockedCount })}</p>}
       <NameField key={ids.join(' ')} layers={layers} />
       <div className="field-grid">
         {(['x', 'y', 'w', 'h'] as const).map((key) => (

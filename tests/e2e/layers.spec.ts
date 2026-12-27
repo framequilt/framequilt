@@ -1,6 +1,5 @@
-import { rm } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
-import { editorStore, launch, type Launched } from './launch';
+import { close, editorStore, launch, type Launched } from './launch';
 import { perfLimit } from './limits';
 import { canvasCorner, strayMove } from './pointer';
 
@@ -8,9 +7,9 @@ let launched: Launched | undefined;
 
 test.afterEach(async () => {
   if (!launched) return;
-  await launched.app.close();
-  await rm(launched.userData, { recursive: true, force: true });
+  const closing = launched;
   launched = undefined;
+  await close(closing);
 });
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control';

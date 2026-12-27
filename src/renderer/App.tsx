@@ -329,7 +329,7 @@ export const App = () => {
           </RecentsContext>
           <Canvas ref={canvas} canPaste={clip.length > 0} onPaste={paste} />
         </SlidePickProvider>
-        <aside id="inspector" className="inspector" aria-labelledby="inspector-title" hidden={!inspectorOpen}>
+        <aside id="inspector" className="inspector" aria-labelledby="inspector-title" hidden={!inspectorOpen} tabIndex={-1}>
           <h2 id="inspector-title" className="section-label">
             {t('inspector.title')}
           </h2>

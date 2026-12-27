@@ -1,9 +1,8 @@
-import { rm } from 'node:fs/promises';
 import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { DeviceLayer, ImageLayer, Project } from '../../src/shared/model/types';
-import { editorStore, launch, type Launched } from './launch';
+import { close, editorStore, launch, type Launched } from './launch';
 import { perfLimit } from './limits';
 import { addPictures, chooseDrawnFiles, drawFiles, type FilesWindow, type Picture } from './images';
 import { settle } from './settle';
@@ -12,9 +11,9 @@ let launched: Launched | undefined;
 
 test.afterEach(async () => {
   if (!launched) return;
-  await launched.app.close();
-  await rm(launched.userData, { recursive: true, force: true });
+  const closing = launched;
   launched = undefined;
+  await close(closing);
 });
 
 type Named = Picture & { name: string };
@@ -50,6 +49,56 @@ const chooseFiles = async (page: Page, button: string, files: Awaited<ReturnType
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: button, exact: true }).click();
   await (await chooser).setFiles(files);
+};
+
+// Short of the expect timeout, so a drag that goes wrong fails at the step that broke and says which one.
+const dragStepLimit = 2_000;
+
+type DropWindow = { testDropped?: boolean };
+
+// Chromium drops a press's drag at any move with no button pressed, as a pointer the test does not drive can send between two
+// commands. Sent in one main-process task, the press and the move that starts the drag reach the page with nothing between them.
+const pointerDrag = async ({ app, page }: Launched, from: { x: number; y: number }, to: { x: number; y: number }) => {
+  await page.evaluate(() => {
+    const flag = window as unknown as DropWindow;
+    flag.testDropped = false;
+    window.addEventListener(
+      'drop',
+      () => {
+        flag.testDropped = true;
+      },
+      { once: true, capture: true },
+    );
+  });
+  const cdp = await page.context().newCDPSession(page);
+  const drag: { dropped?: Promise<void> } = {};
+  try {
+    cdp.once('Input.dragIntercepted', ({ data }) => {
+      drag.dropped = (async () => {
+        for (const type of ['dragEnter', 'dragOver', 'drop'] as const) await cdp.send('Input.dispatchDragEvent', { type, ...to, data });
+      })();
+    });
+    // The drag stays inside the page, so it needs no system drag session.
+    await cdp.send('Input.setInterceptDrags', { enabled: true });
+    await app.evaluate(({ BrowserWindow }, ends) => {
+      const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+      if (!contents) throw new Error('no window');
+      contents.sendInputEvent({ type: 'mouseDown', ...ends.from, button: 'left', clickCount: 1 });
+      contents.sendInputEvent({ type: 'mouseMove', ...ends.to, button: 'left', modifiers: ['leftbuttondown'] });
+    }, { from, to });
+    await expect.poll(() => drag.dropped !== undefined, { message: 'the press on the source starts a drag', timeout: dragStepLimit }).toBe(true);
+    await drag.dropped;
+    // Chromium sends the page no drop when the last drag over was not accepted.
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as DropWindow).testDropped), {
+        message: 'the page accepts the drag over the target, so the drop reaches it',
+        timeout: dragStepLimit,
+      })
+      .toBe(true);
+  } finally {
+    await cdp.send('Input.setInterceptDrags', { enabled: false });
+    await cdp.detach();
+  }
 };
 
 /** Fires a drop of page-made files at a point of the window, with the drag events a real drop sends first. */
@@ -192,6 +241,35 @@ test('lists the files of a drop as not added when adding them to the project fai
   await expect(tiles(page).first()).toHaveAccessibleName(/^Retry\.png,/);
 });
 
+test('lists chosen files and files dropped on the dropzone as not read when adding them fails', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await uploadsTab(page).click();
+  const failNextAdd = async () => {
+    await (await editorStore(page)).evaluate((store) => {
+      const dispatch = store.dispatch;
+      store.dispatch = (command) => {
+        if (command.type === 'addAsset') {
+          store.dispatch = dispatch;
+          throw new Error('the project refused the image');
+        }
+        dispatch(command);
+      };
+    });
+  };
+  const refused = page.getByRole('region', { name: '1 file was not added' });
+  await failNextAdd();
+  await chooseFiles(page, 'Choose images', await pngFiles(page, [phone('Chosen.png')]));
+  await expect(refused).toContainText('Chosen.png');
+  await expect(refused).toContainText('could not be read');
+  await failNextAdd();
+  const zone = await page.getByRole('button', { name: 'Choose images', exact: true }).boundingBox();
+  if (!zone) throw new Error('no dropzone');
+  await dropAt(page, { x: zone.x + zone.width / 2, y: zone.y + zone.height / 2 }, [phone('Dropped.png')]);
+  await expect(refused).toContainText('Dropped.png');
+  expect((await project(page)).assets).toHaveLength(0);
+});
+
 test('shows where a drag will land: the window, a slide or a device, and announces it', async () => {
   launched = await launch();
   const { page } = launched;
@@ -283,13 +361,13 @@ test('drags a library image onto a slide and onto a device with the pointer', as
     if (!box) throw new Error('no box');
     return box;
   };
-  await still(tiles(page).nth(1));
-  await still(frame);
-  await tiles(page).nth(1).dragTo(frame, { targetPosition: { x: 8, y: 8 } });
+  const centre = (box: { x: number; y: number; width: number; height: number }) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+  const sticker = await still(tiles(page).nth(1));
+  const slide = await still(frame);
+  await pointerDrag(launched, centre(sticker), { x: slide.x + 8, y: slide.y + 8 });
   await expect.poll(async () => (await layersOf(page)).map((layer) => layer.name)).toEqual(['Generic phone', 'Sticker.png']);
-  await still(tiles(page).nth(2));
-  const settled = await still(frame);
-  await tiles(page).nth(2).dragTo(frame, { targetPosition: { x: settled.width / 2, y: settled.height / 2 } });
+  const third = await still(tiles(page).nth(2));
+  await pointerDrag(launched, centre(third), centre(await still(frame)));
   const other = (await project(page)).assets[2]?.sha256;
   await expect.poll(async () => ((await layersOf(page))[0] as DeviceLayer).screenshotAsset).toBe(other);
   await expect(tiles(page).nth(2)).toHaveAccessibleName(/Used on Slide 1/);

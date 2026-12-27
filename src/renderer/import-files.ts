@@ -7,7 +7,7 @@ export const assetNameLimit = 200;
 const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
-export type Refusal = { name: string; error: AssetError };
+export type Refusal<E extends string = AssetError> = { name: string; error: E };
 
 /** The base name of a file name, trimmed and cut to the cap; a browser gives no folder, but a pasted or odd name may hold one. */
 export const assetName = (fileName: string): string | undefined => {
@@ -25,20 +25,23 @@ export const assetName = (fileName: string): string | undefined => {
 /** Natural order: "Screen 2" before "Screen 10", case ignored. */
 export const byName = (a: { name: string }, b: { name: string }): number => collator.compare(a.name, b.name);
 
+type Read<E extends string> = { ok: true; asset: Asset } | { ok: false; error: E };
+
 /**
- * Adds each file through the store, in order, and calls `onRead` with the count done after each one. A file over the size limit is
- * refused before it is read; the same bytes twice give one asset under the first name.
+ * Adds each file through `add`, in order, and calls `onRead` with the count done after each one. A file over `maxBytes` is refused
+ * before it is read; the same bytes twice give one asset under the first name.
  */
-export const readImages = async (
+export const readFiles = async <E extends string>(
   files: readonly File[],
-  add: AssetStore<Bitmap>['add'],
+  add: (bytes: Uint8Array<ArrayBuffer>) => Promise<Read<E>>,
   onRead: (done: number) => void,
-): Promise<{ assets: Asset[]; refused: Refusal[] }> => {
+  maxBytes: number,
+): Promise<{ assets: Asset[]; refused: Refusal<E | 'file-too-large' | 'unreadable'>[] }> => {
   const assets: Asset[] = [];
-  const refused: Refusal[] = [];
+  const refused: Refusal<E | 'file-too-large' | 'unreadable'>[] = [];
   for (const [index, file] of files.entries()) {
     const name = assetName(file.name);
-    const added = file.size > assetLimits.fileBytes ? ({ ok: false, error: 'file-too-large' } as const) : await addFile(file, add);
+    const added = file.size > maxBytes ? ({ ok: false, error: 'file-too-large' } as const) : await addFile(file, add);
     if (!added.ok) refused.push({ name: name ?? '', error: added.error });
     else if (!assets.some((asset) => asset.sha256 === added.asset.sha256)) assets.push(name === undefined ? added.asset : { ...added.asset, name });
     onRead(index + 1);
@@ -46,12 +49,15 @@ export const readImages = async (
   return { assets, refused };
 };
 
-const addFile = async (file: File, add: AssetStore<Bitmap>['add']) => {
+export const readImages = (files: readonly File[], add: AssetStore<Bitmap>['add'], onRead: (done: number) => void): Promise<{ assets: Asset[]; refused: Refusal[] }> =>
+  readFiles(files, add, onRead, assetLimits.fileBytes);
+
+const addFile = async <E extends string>(file: File, add: (bytes: Uint8Array<ArrayBuffer>) => Promise<Read<E>>): Promise<Read<E | 'unreadable'>> => {
   try {
     return await add(new Uint8Array(await file.arrayBuffer()));
   } catch {
     // The file moved or vanished after it was chosen.
-    return { ok: false, error: 'unreadable' } as const;
+    return { ok: false, error: 'unreadable' };
   }
 };
 

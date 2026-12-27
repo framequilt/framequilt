@@ -50,6 +50,12 @@ jobs:
       - name: E2E tests (virtual display)
         if: runner.os == 'Linux'
         run: xvfb-run --auto-servernum pnpm test:e2e
+      # Every app should be gone by now; any process or shared memory left over is a lead for a stalled test.
+      - name: Processes left after the E2E tests
+        if: always() && runner.os == 'Linux'
+        run: |
+          ps -u "$(id -u)" -ww -o pid,ppid,pgid,stat,etime,time,args | grep -E '^ *PID|(electron/dist/electron|/proc/self/exe)( |$)' || true
+          df -h /dev/shm
 
       - name: Render tests
         id: render

@@ -2,7 +2,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { unzlibSync } from 'fflate';
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import type { SizeSpec } from '../../src/shared/model/sizes';
 import type { Layer, PanoramaFill, Project, Slide } from '../../src/shared/model/types';
+import { addImportedFont } from './harness';
 import type { Harness, RenderRequest } from './page/main';
 
 // Set to a folder path to also save every slide at both target sizes for a visual check.
@@ -26,7 +28,11 @@ const projects = {
   elements: await loadFixture('elements'),
   strip: await loadFixture('strip'),
   fonts: await loadFixture('fonts'),
+  type: await loadFixture('type'),
 };
+
+// Read as a file: Playwright's loader cannot import JSON without an import attribute.
+const registrySizes = JSON.parse(await readFile(join(import.meta.dirname, '../../src/shared/sizes.json'), 'utf8')) as SizeSpec[];
 
 const overflowLayerId = projects.text.slides[1]?.layers.find((layer) => layer.name === 'Too long')?.id;
 const englishOnlyLayerId = projects.text.slides[0]?.layers.find((layer) => layer.name === 'English only')?.id;
@@ -94,6 +100,7 @@ test.beforeAll(async () => {
   app = await electron.launch({ args: [join(import.meta.dirname, 'main.js')], chromiumSandbox: true });
   page = await app.firstWindow();
   await page.waitForFunction(() => 'renderFixture' in window);
+  await addImportedFont(page);
   if (shotsDir) await mkdir(shotsDir, { recursive: true });
 });
 
@@ -255,6 +262,22 @@ test('a rotated overflowing text layer gives identical bytes through the preview
     const exported = await render({ project, slideId, locale: 'en', ...size, path: 'export' });
     expect(exported.png.equals(preview.png)).toBe(true);
   }
+});
+
+test('a text whose imported font is missing draws in the default font and warns, the same through preview and export', async () => {
+  const project = structuredClone(projects.type);
+  const slide = project.slides.find((candidate) => candidate.name === 'Imported');
+  const layer = slide?.layers[0];
+  if (!slide || layer?.type !== 'text') throw new Error('The type fixture needs its imported font text');
+  const request = { project, slideId: slide.id, locale: 'en', ...exportSize };
+  layer.fontId = `user-${'0'.repeat(64)}`;
+  const missing = await render({ ...request, path: 'export' });
+  const preview = await render({ ...request, path: 'preview' });
+  layer.fontId = 'inter';
+  const fallback = await render({ ...request, path: 'export' });
+  expect(missing.warnings).toEqual([{ kind: 'missing-font', layerId: layer.id }]);
+  expect(preview.png.equals(missing.png)).toBe(true);
+  expect(missing.png.equals(fallback.png)).toBe(true);
 });
 
 const slideNamed = (project: Project, name: string): Slide => {
@@ -637,6 +660,24 @@ test.describe('a strip of slides', () => {
       }
       expect(edgePixels).toBeLessThan(size.height / 2);
     });
+  }
+
+  for (const patternId of ['dots', 'stripes', 'grid']) {
+    for (const scale of [0.1, 0.2, 0.37, 1, 2.6, 10]) {
+      test(`sharing a ${patternId} pattern at scale ${String(scale)} joins within one level of the strip render at every registry size`, async () => {
+        test.setTimeout(240_000);
+        const project = structuredClone(stripProject);
+        const panorama = project.panoramas[0];
+        if (!panorama) throw new Error('The strip fixture needs a panorama');
+        panorama.background = { type: 'pattern', patternId, scale, opacity: 0.6, colours: ['#0B3954', '#BFD7EA'] };
+        for (const slide of project.slides) slide.layers = [];
+        for (const { id, width, height } of registrySizes) {
+          const size = { width, height };
+          const { largest } = compare(await joinedRender(project, size), readPixels(await wideRender(project, size)));
+          expect.soft(largest, `largest channel difference at ${id}`).toBeLessThanOrEqual(1);
+        }
+      });
+    }
   }
 
   test('of one slide draws the panorama like a plain background', async () => {

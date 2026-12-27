@@ -1,15 +1,15 @@
-import { rm } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
+import { pauseClock } from './clock';
 import { canvasCorner } from './pointer';
-import { editorStore, launch, type Launched } from './launch';
+import { close, editorStore, launch, type Launched } from './launch';
 
 let launched: Launched | undefined;
 
 test.afterEach(async () => {
   if (!launched) return;
-  await launched.app.close();
-  await rm(launched.userData, { recursive: true, force: true });
+  const closing = launched;
   launched = undefined;
+  await close(closing);
 });
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
@@ -109,8 +109,10 @@ test('changes a channel with a slider key run as one undo step, with the track a
   await openByKeyboard(page, 'Fill');
   const red = popover(page, 'Fill').getByRole('slider', { name: 'Red slider' });
   await red.focus();
-  // The three keys are sent at once: a slow runner must not put more than the length of one key run between them.
-  await Promise.all([page.keyboard.press('ArrowRight'), page.keyboard.press('ArrowRight'), page.keyboard.press('Shift+ArrowRight')]);
+  await pauseClock(page);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Shift+ArrowRight');
   expect(await fills(page)).toEqual(['#495AFE']);
   await expect(red).toHaveAttribute('aria-valuetext', '73');
   expect(await red.evaluate((node) => getComputedStyle(node).backgroundImage)).toContain('linear-gradient');

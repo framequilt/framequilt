@@ -71,7 +71,11 @@ export const Popover = ({ anchor, label, className, onClose, children }: Popover
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true);
       // Focus was inside and went with the popover, so it returns to the button rather than the page.
-      if (document.activeElement === null || document.activeElement === document.body) anchor.current?.focus();
+      if (document.activeElement === null || document.activeElement === document.body) {
+        anchor.current?.focus();
+        // A button that became disabled, as when its layer was locked, cannot take focus; the panel holding it does.
+        if (document.activeElement === document.body) anchor.current?.closest<HTMLElement>('[tabindex]')?.focus();
+      }
     };
   }, [anchor]);
 

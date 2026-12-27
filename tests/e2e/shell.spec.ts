@@ -1,14 +1,13 @@
-import { rm } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { launch, type Launched } from './launch';
+import { close, launch, type Launched } from './launch';
 
 let launched: Launched | undefined;
 
 test.afterEach(async () => {
   if (!launched) return;
-  await launched.app.close();
-  await rm(launched.userData, { recursive: true, force: true });
+  const closing = launched;
   launched = undefined;
+  await close(closing);
 });
 
 test('switches section tabs by click', async () => {

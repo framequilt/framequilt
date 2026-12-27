@@ -16,6 +16,7 @@ import {
   Smartphone,
   Square,
   Trash2,
+  TriangleAlert,
   Type,
   Ungroup,
   type LucideIcon,
@@ -58,8 +59,12 @@ const kindIcon = (layer: Layer): LucideIcon => {
   }
 };
 
-type RowProps = {
+export type RowProps = {
   row: TreeRow;
+  /** Shown instead of the layer name, which stays in the accessible name. */
+  label?: string;
+  /** A problem with the layer, shown as a mark at the end of the row and read with its name. */
+  warning?: string;
   selected: boolean;
   focused: boolean;
   renaming: boolean;
@@ -73,7 +78,7 @@ type RowProps = {
   onStartRename: (row: TreeRow) => void;
 };
 
-const LayerRow = memo(function LayerRow({ row, selected, focused, renaming, drop, onRowPointerDown, onRowClick, onRowMenu, onToggle, onExpand, onRename, onStartRename }: RowProps) {
+export const LayerRow = memo(function LayerRow({ row, label, warning, selected, focused, renaming, drop, onRowPointerDown, onRowClick, onRowMenu, onToggle, onExpand, onRename, onStartRename }: RowProps) {
   const { t } = useTranslation();
   const { layer } = row;
   const Icon = kindIcon(layer);
@@ -91,7 +96,7 @@ const LayerRow = memo(function LayerRow({ row, selected, focused, renaming, drop
       aria-posinset={row.posInSet}
       aria-selected={selected}
       aria-expanded={row.expanded}
-      aria-label={[layer.name, kind, ...states].join(', ')}
+      aria-label={[label ?? layer.name, ...(label === undefined ? [] : [layer.name]), kind, ...states, ...(warning === undefined ? [] : [warning])].join(', ')}
       tabIndex={focused ? 0 : -1}
       data-drop={drop ?? undefined}
       data-hidden={layer.hidden ? 'true' : undefined}
@@ -147,7 +152,14 @@ const LayerRow = memo(function LayerRow({ row, selected, focused, renaming, drop
           }}
         />
       ) : (
-        <span className="layer-name">{layer.name}</span>
+        <span className="layer-name" title={label ?? layer.name}>
+          {label ?? layer.name}
+        </span>
+      )}
+      {warning !== undefined && (
+        <span className="layer-warning" title={warning}>
+          <TriangleAlert size={14} strokeWidth={2} aria-hidden="true" />
+        </span>
       )}
       {(['hidden', 'locked'] as const).map((flag) => {
         const on = layer[flag];

@@ -8,6 +8,7 @@ import { renderSlide, type Context2D, type Providers, type RenderWarning } from 
 import { applyCommand, type EditCommand } from '../../../src/renderer/state/commands';
 import { createEditorState } from '../../../src/renderer/state/editor';
 import { placeScreenshots } from '../../../src/renderer/state/screenshots';
+import { userFonts } from '../../../src/renderer/user-fonts';
 import type { Project } from '../../../src/shared/model/types';
 
 /** `preview` draws into a page canvas, `export` into an OffscreenCanvas; both call the same renderSlide. */
@@ -24,6 +25,8 @@ export type Harness = {
   /** One editor command applied to the project, as the app applies it; ids it makes up are counted from 1. */
   runCommand: (project: Project, command: EditCommand) => Project;
   securityViolations: () => string[];
+  /** Imports font bytes, given as base64, as the font picker does; resolves with whether the font loaded. */
+  addFont: (base64: string) => Promise<boolean>;
   /** Test-only: tries one fetch so the offline spec can show that a blocked attempt is recorded. */
   attemptFetch: (url: string) => Promise<void>;
 };
@@ -194,5 +197,12 @@ const runCommand = (project: Project, command: EditCommand): Project => {
   return applyCommand(createEditorState(project), command, { newId: () => `made-${String((next += 1))}`, assetBytes: () => 0 }).project;
 };
 
-const harness: Harness = { renderFixture, renderThroughStore, placeScreenshots, runCommand, securityViolations: () => [...securityViolations], attemptFetch };
+const addFont = async (base64: string): Promise<boolean> => {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return (await userFonts.add(bytes)).ok;
+};
+
+const harness: Harness = { renderFixture, renderThroughStore, placeScreenshots, runCommand, securityViolations: () => [...securityViolations], attemptFetch, addFont };
 Object.assign(window, harness);
