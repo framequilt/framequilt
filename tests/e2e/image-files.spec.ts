@@ -761,7 +761,7 @@ test('the main process refuses an SVG payload that is not bytes, is over the siz
 
 test('draws in a hidden window with its own session, no bridge to the app and no way to its files or the network', async () => {
   launched = await launch(['--host-resolver-rules=MAP * ~NOTFOUND'], undefined, { preload: join(import.meta.dirname, 'offline-recorder.js') });
-  const { app, page, userData } = launched;
+  const { app, page } = launched;
   const assets = await assetStore(page);
   await app.evaluate(({ app: electronApp, session }) => {
     const created: unknown[] = [];
@@ -802,10 +802,13 @@ test('draws in a hidden window with its own session, no bridge to the app and no
   expect(await slow).toBe(true);
   expect(await app.evaluate(() => (globalThis as unknown as { createdWindows: unknown[] }).createdWindows)).toEqual([{ shown: false, defaultSession: false, preloadScripts: 0 }]);
   await expect.poll(() => app.evaluate(() => (globalThis as unknown as { drawScripts: string[] }).drawScripts)).toEqual(['refused']);
+  // Read before the session is asked below, as the recorder also counts a request that the session blocks.
+  const record = await app.evaluate(() => structuredClone((globalThis as unknown as { offlineRecord: { requests: string[]; connections: string[] } }).offlineRecord));
+  expect(record).toEqual({ requests: [], connections: [] });
   // The drawing's session lets nothing out but its own page and picture, asked from the main process itself.
   const asked = await app.evaluate(async ({ session }) =>
     Promise.all(
-      ['file:///', 'data:text/plain,x'].map((url) =>
+      ['file:///', 'data:text/plain,x', 'https://outside.invalid/', 'http://outside.invalid/'].map((url) =>
         session
           .fromPartition('framequilt-svg')
           .fetch(url)
@@ -816,8 +819,13 @@ test('draws in a hidden window with its own session, no bridge to the app and no
       ),
     ),
   );
-  expect(asked).toEqual([expect.stringContaining('ERR_BLOCKED_BY_CLIENT'), expect.stringContaining('ERR_BLOCKED_BY_CLIENT')]);
+  expect(asked).toEqual(Array(4).fill(expect.stringContaining('ERR_BLOCKED_BY_CLIENT')));
+});
 
+test('loads no file and no address that a drawing names', async () => {
+  launched = await launch(['--host-resolver-rules=MAP * ~NOTFOUND'], undefined, { preload: join(import.meta.dirname, 'offline-recorder.js') });
+  const { app, page, userData } = launched;
+  const assets = await assetStore(page);
   // A red picture in the profile folder and one outside are not loaded: no red pixel is drawn, only the rest of the drawing.
   const redFile = join(userData, 'red.png');
   await writeFile(redFile, Buffer.from(redPng, 'base64'));
