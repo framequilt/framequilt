@@ -28,6 +28,8 @@ const graphemes = new Intl.Segmenter('und', { granularity: 'grapheme' });
 const defaultMetrics = { ascent: 0.8, descent: 0.2 };
 const fitStep = 0.5;
 const minimumScale = 0.4;
+// Largest share of its width by which a text may differ from its scaled width and still count as growing in step with the size.
+const scaleTolerance = 1e-4;
 
 type Span = { start: number; end: number };
 type Paragraph = { text: string; runs: { start: number; end: number; style: RunStyle }[] };
@@ -143,19 +145,45 @@ const result = (input: LayoutInput, fontSize: number, lines: Piece[][], fits: bo
   overflow: !fits,
 });
 
+// Widths at any size, scaled from one measurement at the requested size.
+const scaledMeasure = ({ measure, fontSize: requested }: LayoutInput): LayoutInput['measure'] => {
+  const widths = new Map<string, number>();
+  return (text, style, fontSize) => {
+    const key = `${style} ${text}`;
+    const width = widths.get(key) ?? measure(text, style, requested);
+    widths.set(key, width);
+    return (width * fontSize) / requested;
+  };
+};
+
+// The last step that fits, given that `low` is taken to fit and `high` is not.
+const lastFitting = (low: number, high: number, fits: (step: number) => boolean): number => {
+  if (high - low <= 1) return low;
+  const middle = Math.floor((low + high) / 2);
+  return fits(middle) ? lastFitting(middle, high, fits) : lastFitting(low, middle, fits);
+};
+
 export const layoutText = (input: LayoutInput): LayoutResult => {
   const requested = layoutAt(input, input.fontSize);
   if (requested.fits || !input.autoFit) return result(input, input.fontSize, requested.lines, requested.fits);
-  // Sizes are searched as whole multiples of fitStep: low always fits, high never does.
-  let low = Math.ceil((input.fontSize * minimumScale) / fitStep);
-  let high = Math.ceil(input.fontSize / fitStep);
-  const smallest = layoutAt(input, low * fitStep);
-  if (!smallest.fits) return result(input, low * fitStep, smallest.lines, false);
-  while (high - low > 1) {
-    const middle = Math.floor((low + high) / 2);
-    if (layoutAt(input, middle * fitStep).fits) low = middle;
-    else high = middle;
-  }
-  const best = layoutAt(input, low * fitStep);
-  return result(input, low * fitStep, best.lines, true);
+  // Sizes are searched as whole multiples of fitStep.
+  const low = Math.ceil((input.fontSize * minimumScale) / fitStep);
+  const high = Math.ceil(input.fontSize / fitStep);
+  const fitsWith = (measure: LayoutInput['measure']) => (step: number) => layoutAt({ ...input, measure }, step * fitStep).fits;
+  const scaled = scaledMeasure(input);
+  let inStep = true as boolean;
+  const fitsInStep = fitsWith((text, style, fontSize) => {
+    const width = input.measure(text, style, fontSize);
+    if (Math.abs(width - scaled(text, style, fontSize)) > width * scaleTolerance) inStep = false;
+    return width;
+  });
+  // A size not measured lately costs the browser a new shaping of the text, so the likely answer and the size above it are tried first.
+  const guess = lastFitting(low, high, fitsWith(scaled));
+  const found = fitsWith(scaled)(low) && fitsInStep(guess) && !fitsInStep(guess + 1);
+  // shortcut: only the two sizes around the estimate are measured; a font out of step only at other sizes can differ from the full search,
+  // so measure every size again if a font is found that does.
+  const fits = fitsWith(input.measure);
+  const step = found && inStep ? guess : fits(low) ? lastFitting(low, high, fits) : low;
+  const best = layoutAt(input, step * fitStep);
+  return result(input, step * fitStep, best.lines, best.fits);
 };

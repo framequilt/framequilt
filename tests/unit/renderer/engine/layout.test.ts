@@ -119,6 +119,89 @@ describe('layoutText line limits and auto-fit', () => {
   it('rounds the minimum up to the half-unit grid', () => {
     expect(layout('aaa bbb ccc', { fontSize: 7, width: 1, height: 1, autoFit: true }).fontSize).toBe(3);
   });
+
+  it.each([
+    ['in step with', 0],
+    ['almost in step with', 5e-5],
+  ])('measures at the requested size and the two around the answer only when widths grow %s the size', (_name, change) => {
+    const sizes = new Set<number>();
+    const result = layout('Plan every week in one calm glance and share it with the whole team', {
+      fontSize: 119,
+      height: 400,
+      letterSpacing: -0.01,
+      autoFit: true,
+      measure: (text, style, fontSize) => {
+        sizes.add(fontSize);
+        return measure(text, style, fontSize) * (fontSize < 119 ? 1 + change : 1);
+      },
+    });
+    expect(result.overflow).toBe(false);
+    expect([...sizes].sort((one, other) => one - other)).toEqual([result.fontSize, result.fontSize + 0.5, 119]);
+  });
+
+  it.each([
+    ['faster', 130, 0.004],
+    ['slower', 130, -0.002],
+    ['slower', 70, -0.002],
+  ])('shrinks to the largest size that fits when widths grow %s than the size in a box %i high', (_name, height, bend) => {
+    const input = {
+      fontSize: 60,
+      height,
+      measure: (text: string, style: unknown, fontSize: number) => measure(text, style, fontSize) * (1 + bend * fontSize),
+    };
+    const source = 'Plan every week in one calm glance and share it with the whole team';
+    const { fontSize, overflow } = layout(source, { ...input, autoFit: true });
+    expect(overflow).toBe(false);
+    expect(fontSize).toBeLessThan(60);
+    expect(layout(source, { ...input, fontSize: fontSize + 0.5 }).overflow).toBe(true);
+  });
+
+  it.each([
+    ['a little wider', 1e-5, 150, 29.5],
+    ['a little narrower', -1e-5, 149.999, 30],
+  ])('trusts the real widths when they are %s than the scaled ones', (_name, change, width, fontSize) => {
+    const result = layout('abcdefghij', {
+      fontSize: 60,
+      width,
+      maxLines: 1,
+      autoFit: true,
+      measure: (text, _style, size) => measure(text, 'base', size) * (size < 60 ? 1 + change : 1),
+    });
+    expect(result).toMatchObject({ fontSize, overflow: false });
+  });
+
+  // An emoji font draws every size at a whole one, so with tight spacing a size can fit although a smaller one does not.
+  it.each([
+    ['up', 60, 153.6, 31, false],
+    ['up', 61.25, 120.05, 24.5, true],
+    ['up', 1000, 3840, 799, false],
+    ['down', 60, 134.35, 28.5, false],
+  ])('searches in full when a font rounds sizes %s: size %f, box %f', (way, requested, width, fontSize, overflow) => {
+    const round = way === 'up' ? Math.ceil : Math.floor;
+    const result = layout('⭐⭐⭐⭐⭐', {
+      fontSize: requested,
+      width,
+      height: 2000,
+      letterSpacing: -0.05,
+      maxLines: 1,
+      autoFit: true,
+      measure: (text, _style, size) => [...graphemes.segment(text)].length * round(size),
+    });
+    expect(result).toMatchObject({ fontSize, overflow });
+  });
+
+  // Invisible characters add no width but take the tight spacing, so 43 fits although 40 does not.
+  it('keeps the smallest size when that size does not fit', () => {
+    const result = layout('aaaaa  \u2060\u200e\u200eaaa', {
+      fontSize: 100,
+      width: 54.18,
+      letterSpacing: -0.05,
+      maxLines: 4,
+      autoFit: true,
+      measure: (text, style, size) => measure(text.replace(/\p{Cf}/gu, ''), style, size),
+    });
+    expect(result).toMatchObject({ fontSize: 40, overflow: true });
+  });
 });
 
 describe('layoutText alignment', () => {
