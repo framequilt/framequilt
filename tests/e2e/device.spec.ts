@@ -5,7 +5,7 @@ import { pauseClock } from './clock';
 import { addPictures, chooseDrawnFiles, drawFiles } from './images';
 import { holdKey } from './keys';
 import { close, editorStore, launch, type Launched } from './launch';
-import { settle } from './settle';
+import { settle, zoomSettled } from './settle';
 
 let launched: Launched | undefined;
 
@@ -41,6 +41,14 @@ const openWithDevice = async (page: Page): Promise<void> => {
   await open(page);
   await button(page, largePhone).click();
   await expect(button(page, 'Change model')).toBeVisible();
+};
+
+/** Zooms in to `zoom`, so the drawn size does not depend on the window; the fitted zoom it starts from does. */
+const zoomTo = async (page: Page, zoom: string): Promise<void> => {
+  const strip = page.getByTestId('strip');
+  for (let i = 0; i < 10 && (await strip.getAttribute('data-zoom')) !== zoom; i += 1) await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(strip).toHaveAttribute('data-zoom', zoom);
+  await zoomSettled(page);
 };
 
 /** Runs the action, then checks that one undo gives back the project from before it and one redo the project after it. */
@@ -238,25 +246,28 @@ test('reads a changed number out once it has been still a while', async () => {
   expect((await device(page)).rotation).toBe(0);
 });
 
-test('draws a device softer while its size is dragged, and as sharp as ever once it is let go', async () => {
-  launched = await launch();
-  const { page } = launched;
-  await openWithDevice(page);
-  await holdSlider(page, 'Size', 0.05);
-  const held = await device(page);
-  await settle(page);
-  const draft = await picture(page);
-  await page.mouse.up();
-  expect(await device(page)).toEqual(held);
-  await expect.poll(() => picture(page)).not.toBe(draft);
-  await settle(page);
-  const released = await picture(page);
-  // The same project drawn again with no drag near it.
-  await undo(page).click();
-  await expect.poll(() => picture(page)).not.toBe(released);
-  await redo(page).click();
-  await expect.poll(() => picture(page)).toBe(released);
-});
+for (const ratio of [1, 2])
+  test(`draws a device softer while its size is dragged, and as sharp as ever once it is let go, at ${String(ratio)} device pixels per CSS pixel`, async () => {
+    launched = await launch([`--force-device-scale-factor=${String(ratio)}`]);
+    const { page } = launched;
+    await openWithDevice(page);
+    // A device with fewer pixels than a draft may have is drawn in full during the drag too; at 200% it has more on every screen.
+    await zoomTo(page, '2');
+    await holdSlider(page, 'Size', 0.05);
+    const held = await device(page);
+    await settle(page);
+    const draft = await picture(page);
+    await page.mouse.up();
+    expect(await device(page)).toEqual(held);
+    await expect.poll(() => picture(page)).not.toBe(draft);
+    await settle(page);
+    const released = await picture(page);
+    // The same project drawn again with no drag near it.
+    await undo(page).click();
+    await expect.poll(() => picture(page)).not.toBe(released);
+    await redo(page).click();
+    await expect.poll(() => picture(page)).toBe(released);
+  });
 
 test('draws a device as sharp while its tilt, glare or turn is dragged as once it is let go', async () => {
   launched = await launch();
@@ -406,6 +417,9 @@ test('says that a model or finish is not in the pack and lets another be picked'
   await expect(panel(page).getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Duo' })).toBeDisabled();
 });
 
+// Scrollbars that take width, as on Windows and Linux; macOS shows them so only with a mouse, or when told to for this one launch.
+const wideScrollbars = process.platform === 'darwin' ? ['-AppleShowScrollBars', 'Always'] : [];
+
 // Text or parts wider than their box, or a control that reaches past the section.
 const overflowing = (page: Page): Promise<string[]> =>
   panel(page).evaluate((node) => {
@@ -426,7 +440,7 @@ for (const { name, area } of [
 ] as const) {
   test(`fits the section without overflow at ${name}, in dark and light`, async () => {
     launched = await launch(
-      area === undefined ? [] : ['--force-device-scale-factor=1'],
+      [...(area === undefined ? [] : ['--force-device-scale-factor=1']), ...wideScrollbars],
       undefined,
       area === undefined ? {} : { preload: join(import.meta.dirname, 'work-area.js'), env: { FRAMEQUILT_WORK_AREA: area } },
     );
@@ -437,6 +451,7 @@ for (const { name, area } of [
       });
     }
     await open(page);
+    expect(await panel(page).evaluate((node) => (node as HTMLElement).offsetWidth - node.clientWidth), 'width of the scrollbar').toBeGreaterThan(0);
     expect(await overflowing(page), 'empty').toEqual([]);
     await button(page, 'Phone 9 by 16, punch-hole').click();
     await drawFiles(page, [{ width: 600, height: 1200, colour: '#2F6FED', detail: 0, name: 'A_long_picture_name_that_runs_on_and_on_and_on.png' }]);
@@ -448,6 +463,8 @@ for (const { name, area } of [
       await page.emulateMedia({ colorScheme });
       await settle(page);
       expect(await overflowing(page), colorScheme).toEqual([]);
+      // Only the panel scrolls; the window never does.
+      expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight), colorScheme).toBe(0);
     }
     await panel(page).getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Duo' }).click();
     await panel(page).getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Centre' }).click();

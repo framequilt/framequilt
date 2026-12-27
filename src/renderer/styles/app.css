@@ -254,7 +254,9 @@ select {
   background: var(--accent);
 }
 
+/* Positioned, so text hidden for screen readers scrolls with the panel and does not make the page taller than the window. */
 .section-body {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -3133,9 +3135,11 @@ select {
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--text) 24%, var(--surface));
 }
+/* The tile is narrower than the drawing beside a scrollbar that takes width. */
 .model-picture .engine-picture {
-  width: 84px;
-  height: 84px;
+  width: min(84px, 100%);
+  height: auto;
+  aspect-ratio: 1;
 }
 .model-name {
   font-size: var(--text-xs);
