@@ -643,7 +643,7 @@ export const TextPanel = () => {
     if (event.button !== 0) return;
     drag.current = { pointerId: event.pointerId, y: event.clientY, started: false, id: row.layer.id, to: null };
     stopFollowing.current?.();
-    stopFollowing.current = followPointer(event.pointerId, {
+    stopFollowing.current = followPointer(event, {
       move: (moved) => {
         rowDrag.current.move(moved);
       },

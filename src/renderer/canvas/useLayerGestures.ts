@@ -149,7 +149,7 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
     if (hit === null) {
       if (!event.shiftKey) store.dispatch({ type: 'clearSelection' });
       gesture.current = { kind: 'marquee', pointerId: event.pointerId, slide, start, base: event.shiftKey ? state.selection : [], scope };
-      follow(event.pointerId);
+      follow(event);
       return;
     }
     if (event.shiftKey) {
@@ -172,7 +172,7 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
       started: false,
       clicked: hit,
     };
-    follow(event.pointerId);
+    follow(event);
   };
 
   const onHandleDown = (handle: Handle | 'rotate', event: PointerEvent<SVGElement>): void => {
@@ -192,7 +192,7 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
       handle === 'rotate'
         ? { ...common, kind: 'rotate', single: frames.length === 1, startAngle: angleAt({ x: from.cx, y: from.cy }, start) }
         : { ...common, kind: 'resize', handle, grip: frameAt(from, handle), targets: targetsFor(state) };
-    follow(event.pointerId);
+    follow(event);
   };
 
   const onPointerMove = (event: globalThis.PointerEvent): void => {
@@ -265,9 +265,9 @@ export const useLayerGestures = ({ store, viewport, view, design, slides, insets
   // The window listeners outlive the render that added them, so they call the latest handlers, which see the latest view.
   const handlers = useRef({ onPointerMove, onPointerUp, cancel });
   handlers.current = { onPointerMove, onPointerUp, cancel };
-  const follow = (pointerId: number): void => {
+  const follow = (press: PointerEvent): void => {
     stopFollowing.current?.();
-    stopFollowing.current = followPointer(pointerId, {
+    stopFollowing.current = followPointer(press, {
       move: (event) => {
         handlers.current.onPointerMove(event);
       },

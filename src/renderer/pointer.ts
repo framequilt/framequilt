@@ -1,3 +1,4 @@
+type Press = { pointerId: number; clientX: number; clientY: number };
 type Follow = {
   move: (event: PointerEvent) => void;
   /** `released` is false when the pointer was cancelled. */
@@ -5,13 +6,17 @@ type Follow = {
 };
 
 /**
- * Follows one pressed pointer on the window until it is released or cancelled, so a drag holds even when pointer capture is
- * lost. Moves with no button pressed are skipped: the mouse shares its pointer id with other sources, such as a hover refresh
- * at the system pointer. Returns a function that stops following without calling `end`.
+ * Follows one pressed pointer on the window until release or cancel; the returned function stops it without calling `end`.
+ * A move with no button pressed is skipped, and it releases the capture, so a release at a new place first counts as a move.
  */
-export const followPointer = (pointerId: number, { move, end }: Follow): (() => void) => {
+export const followPointer = ({ pointerId, clientX, clientY }: Press, { move, end }: Follow): (() => void) => {
+  let last = { clientX, clientY };
+  const moveTo = (event: PointerEvent): void => {
+    last = { clientX: event.clientX, clientY: event.clientY };
+    move(event);
+  };
   const onMove = (event: PointerEvent): void => {
-    if (event.pointerId === pointerId && event.buttons !== 0) move(event);
+    if (event.pointerId === pointerId && event.buttons !== 0) moveTo(event);
   };
   const stop = (): void => {
     window.removeEventListener('pointermove', onMove, true);
@@ -21,7 +26,9 @@ export const followPointer = (pointerId: number, { move, end }: Follow): (() => 
   const onEnd = (event: PointerEvent): void => {
     if (event.pointerId !== pointerId) return;
     stop();
-    end(event, event.type === 'pointerup');
+    const released = event.type === 'pointerup';
+    if (released && (event.clientX !== last.clientX || event.clientY !== last.clientY)) moveTo(event);
+    end(event, released);
   };
   window.addEventListener('pointermove', onMove, true);
   window.addEventListener('pointerup', onEnd, true);

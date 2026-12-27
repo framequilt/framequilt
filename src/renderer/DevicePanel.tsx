@@ -48,7 +48,7 @@ const reserveHeight = (line: HTMLDivElement | null): (() => void) | undefined =>
 };
 
 /** Lets devices be drawn as drafts until the pointer is let go, so a drag that repaints frames keeps up. */
-const useDraftWhilePressed = (): ((pointerId: number, draft: Draft) => void) => {
+const useDraftWhilePressed = (): ((press: Parameters<typeof followPointer>[0], draft: Draft) => void) => {
   const stop = useRef<(() => void) | null>(null);
   useEffect(
     () => () => {
@@ -57,10 +57,10 @@ const useDraftWhilePressed = (): ((pointerId: number, draft: Draft) => void) => 
     },
     [],
   );
-  return (pointerId, draft) => {
+  return (press, draft) => {
     stop.current?.();
     setDraft(draft);
-    stop.current = followPointer(pointerId, {
+    stop.current = followPointer(press, {
       move: () => undefined,
       end: () => {
         stop.current = null;
@@ -164,8 +164,8 @@ export const DevicePanel = () => {
   const largestSize = Math.min(...shown.map((layer) => largestDeviceSize(design, layer)));
   const moved = shown.some((layer) => layer.screenshotScale !== ranges.screenshotZoom.default || layer.screenshotOffset.x !== 0 || layer.screenshotOffset.y !== 0);
 
-  const draftDrag = ({ pointerId, target }: PointerEvent): void => {
-    draftWhilePressed(pointerId, draftFor(Math.max(1, ids.length), sizeField.current?.contains(target as Node) === true));
+  const draftDrag = (event: PointerEvent): void => {
+    draftWhilePressed(event, draftFor(Math.max(1, ids.length), sizeField.current?.contains(event.target as Node) === true));
   };
   const pickModel = (device: Device): void => {
     setModel(store, unlocked, device);

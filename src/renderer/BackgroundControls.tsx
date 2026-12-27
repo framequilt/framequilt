@@ -244,7 +244,7 @@ export const GradientControls = ({ fill, commit }: { fill: GradientBackground; c
     event.currentTarget.setPointerCapture(event.pointerId);
     const gestureId = crypto.randomUUID();
     stopDrag.current?.();
-    stopDrag.current = followPointer(event.pointerId, {
+    stopDrag.current = followPointer(event, {
       move: (moved) => {
         move(at, positionAt(moved.clientX), gestureId);
       },
@@ -496,7 +496,7 @@ export const MeshControls = ({ fill, commit }: { fill: MeshBackground; commit: C
     event.currentTarget.setPointerCapture(event.pointerId);
     const gestureId = crypto.randomUUID();
     stopDrag.current?.();
-    stopDrag.current = followPointer(event.pointerId, {
+    stopDrag.current = followPointer(event, {
       move: (moved) => {
         const point = pointAt(moved.clientX, moved.clientY);
         place(at, point.x, point.y, gestureId);

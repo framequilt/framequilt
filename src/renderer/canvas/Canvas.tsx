@@ -272,9 +272,13 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
   useEffect(() => {
     const release = (): void => {
       pressed.current = false;
-      const added = pendingReveal.current;
-      pendingReveal.current = null;
-      if (added !== null) latestReveal.current(added);
+      // On the next task, as a drag still reads its last place from this event after this listener; a new press by then keeps it waiting.
+      setTimeout(() => {
+        const added = pendingReveal.current;
+        if (pressed.current || added === null) return;
+        pendingReveal.current = null;
+        latestReveal.current(added);
+      });
     };
     // On the window and in the capture phase, so a release outside the canvas or under a handler that stops it still counts.
     window.addEventListener('pointerup', release, true);
@@ -431,7 +435,7 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
     stopPan.current?.();
-    stopPan.current = followPointer(event.pointerId, { move: panBy, end: endPan });
+    stopPan.current = followPointer(event, { move: panBy, end: endPan });
   };
   const panBy = (event: globalThis.PointerEvent): void => {
     const start = drag.current;
@@ -544,7 +548,7 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
     event.currentTarget.setPointerCapture(event.pointerId);
     slideDrag.current = { pointerId: event.pointerId, x: event.clientX, id, ids: chosen.includes(id) ? chosen : [id], started: false };
     stopSlideDrag.current?.();
-    stopSlideDrag.current = followPointer(event.pointerId, {
+    stopSlideDrag.current = followPointer(event, {
       move: (moved) => {
         caption.current.move(moved);
       },

@@ -127,7 +127,7 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { pointerId: event.pointerId, x: event.clientX, start: value, id: crypto.randomUUID() };
     stopFollowing.current?.();
-    stopFollowing.current = followPointer(event.pointerId, {
+    stopFollowing.current = followPointer(event, {
       move: (moved) => {
         labelMove.current(moved);
       },
@@ -195,7 +195,7 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
           onPointerDown={(event) => {
             sliderDrag.current = crypto.randomUUID();
             stopSlider.current?.();
-            stopSlider.current = followPointer(event.pointerId, {
+            stopSlider.current = followPointer(event, {
               move: () => undefined,
               end: () => {
                 sliderDrag.current = null;

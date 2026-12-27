@@ -334,7 +334,7 @@ export const LayersPanel = () => {
       const moving = current.selection.includes(row.layer.id) ? rootsOf(live.current.layers, current.selection) : [row.layer.id];
       drag.current = { pointerId: event.pointerId, y: event.clientY, started: false, moving, drop: null };
       stopFollowing.current?.();
-      stopFollowing.current = followPointer(event.pointerId, {
+      stopFollowing.current = followPointer(event, {
         move: (moved) => {
           rowDrag.current.move(moved);
         },

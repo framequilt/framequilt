@@ -152,6 +152,13 @@ const dragOnLastSlide = async (page: Page) => {
   return { before, during, after: await strip.getAttribute('style') };
 };
 
+const lastSlideShown = (page: Page) =>
+  page.evaluate(() => {
+    const viewport = document.querySelector('.canvas-viewport')?.getBoundingClientRect();
+    const last = [...document.querySelectorAll('.slide-frame')].at(-1)?.getBoundingClientRect();
+    return !!viewport && !!last && last.left >= viewport.left && last.right <= viewport.right;
+  });
+
 test('leaves the view alone when a drag starts on a fully visible last slide while Add slide is out of view', async () => {
   launched = await launch();
   const { page } = launched;
@@ -170,15 +177,28 @@ test('moves a layer by the pointer movement when the drag starts on a partly vis
   const views = await dragOnLastSlide(page);
   expect(views.during).toBe(views.before);
   expect((await boxOf(page)).x).toBeCloseTo(square.x + 150, 0);
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const viewport = document.querySelector('.canvas-viewport')?.getBoundingClientRect();
-        const last = [...document.querySelectorAll('.slide-frame')].at(-1)?.getBoundingClientRect();
-        return !!viewport && !!last && last.left >= viewport.left && last.right <= viewport.right;
-      }),
-    )
-    .toBe(true);
+  await expect.poll(() => lastSlideShown(page)).toBe(true);
+});
+
+// The move without a button releases pointer capture, and Chromium then sends no move from outside the window, only the release.
+test('leaves a layer where the pointer is released outside the window after a move without a pressed button, and then shows the slide', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await lastSlideAt(page, -60);
+  const caption = await page.getByRole('option').last().getByTestId('slide-caption').boundingBox();
+  const box = await page.getByRole('option').last().locator('.slide-frame').boundingBox();
+  if (!caption || !box) throw new Error('no last slide');
+  const scale = caption.width / design.width;
+  const from = { x: box.x + 660 * scale, y: box.y + 1434 * scale };
+  const outside = (await page.evaluate(() => window.innerWidth)) + 40;
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x - 10, from.y, { steps: 2 });
+  await strayMove(page, await canvasCorner(page));
+  await page.mouse.move(outside, from.y);
+  await page.mouse.up();
+  expect((await boxOf(page)).x).toBeCloseTo(square.x + (outside - from.x) / scale, 0);
+  await expect.poll(() => lastSlideShown(page)).toBe(true);
 });
 
 test('still selects the layer under the pointer after the keyboard reaches Add slide outside the canvas', async () => {
