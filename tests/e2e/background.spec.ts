@@ -1,18 +1,18 @@
-import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { Background, PanoramaFill, Project } from '../../src/shared/model/types';
+import { pauseClock } from './clock';
 import { addPictures } from './images';
-import { editorStore, launch, type Launched } from './launch';
+import { close, editorStore, launch, type Launched } from './launch';
 import { settle } from './settle';
 
 let launched: Launched | undefined;
 
 test.afterEach(async () => {
   if (!launched) return;
-  await launched.app.close();
-  await rm(launched.userData, { recursive: true, force: true });
+  const closing = launched;
   launched = undefined;
+  await close(closing);
 });
 
 const project = async (page: Page): Promise<Project> => (await editorStore(page)).evaluate((store) => store.getState().project);
@@ -104,7 +104,8 @@ test('builds a three-stop gradient by keyboard alone, each change one undo step'
   const third = panel(page).getByRole('slider', { name: 'Stop 3' });
   await expect(third).toBeFocused();
   await expect(announcement(page)).toHaveText('Stop added at 50 %.');
-  await Promise.all([page.keyboard.press('ArrowRight'), page.keyboard.press('ArrowRight'), page.keyboard.press('ArrowRight')]);
+  await pauseClock(page);
+  for (let key = 0; key < 3; key += 1) await page.keyboard.press('ArrowRight');
   await expect(third).toHaveAttribute('aria-valuenow', '53');
   const built = await fillOf(page);
   expect(built?.type === 'gradient' && built.stops.map((stop) => stop.position)).toEqual([0, 1, 0.53]);
@@ -164,7 +165,8 @@ test('moves a mesh glow with the pad by pointer and arrow keys, and adds glows t
   expect(dragged?.type === 'mesh' && dragged.glows[0]?.y).toBeCloseTo(0.7, 1);
   await expect(undo(page)).toHaveAccessibleName('Undo Background change');
   await dot.focus();
-  await Promise.all([page.keyboard.press('ArrowUp'), page.keyboard.press('ArrowLeft'), page.keyboard.press('ArrowLeft')]);
+  await pauseClock(page);
+  for (const key of ['ArrowUp', 'ArrowLeft', 'ArrowLeft']) await page.keyboard.press(key);
   const before = dragged?.type === 'mesh' ? dragged.glows[0] : undefined;
   await expect.poll(async () => {
     const keyed = await fillOf(page);
@@ -172,6 +174,7 @@ test('moves a mesh glow with the pad by pointer and arrow keys, and adds glows t
   }).toEqual([Number(((before?.x ?? 0) - 0.02).toFixed(2)), Number(((before?.y ?? 0) - 0.01).toFixed(2))]);
   await undo(page).click();
   expect(await fillOf(page)).toEqual(dragged);
+  await page.clock.resume();
   await panel(page).getByRole('button', { name: 'Add glow' }).click();
   await expect(announcement(page)).toHaveText('Glow added.');
   const two = await fillOf(page);
@@ -451,16 +454,25 @@ test('gives every gradient stop handle a target of at least 24 by 24 px', async 
 test('announces the gradient kind and the settled value of a field once per change', async () => {
   launched = await launch();
   const { page } = launched;
+  await pauseClock(page);
   await open(page);
   await panel(page).getByRole('radio', { name: 'Gradient' }).check();
   await panel(page).getByRole('radio', { name: 'Radial' }).check();
+  await page.clock.runFor(1000);
   await expect(announcement(page)).toHaveText('Radial gradient.');
   await panel(page).getByRole('radio', { name: 'Linear' }).check();
   const angle = panel(page).getByRole('spinbutton', { name: 'Angle' });
   await angle.focus();
-  await Promise.all([page.keyboard.press('ArrowUp'), page.keyboard.press('ArrowUp'), page.keyboard.press('ArrowUp')]);
+  for (let key = 0; key < 3; key += 1) await page.keyboard.press('ArrowUp');
+  await page.clock.runFor(1000);
   await expect(announcement(page)).toHaveText('Angle 183 °');
 });
+
+const gapMs = 250;
+// A field is read out once it has been still this long.
+const settleMs = 600;
+// The page's requestAnimationFrame fires every 16 ms of its clock.
+const frameMs = 16;
 
 type Written = { text: string; at: number };
 
@@ -484,39 +496,43 @@ const recordSpoken = async (page: Page) => {
 test('speaks the settled value of each field once, even when another field changes before it settles', async () => {
   launched = await launch();
   const { page } = launched;
+  await pauseClock(page);
   await open(page);
   await panel(page).getByRole('radio', { name: 'Gradient' }).check();
   // The style text is written in a later frame; a recording started before it would catch it.
+  await page.clock.runFor(1000);
   await expect(announcement(page)).toHaveText('Gradient background.');
   const said = await recordSpoken(page);
   await panel(page).getByRole('spinbutton', { name: 'Angle' }).press('ArrowUp');
-  await page.waitForTimeout(250);
+  await page.clock.runFor(250);
   await panel(page).getByRole('spinbutton', { name: 'Grain' }).press('ArrowUp');
-  await expect.poll(said).toEqual(['Angle 181 °', 'Grain 1 %']);
+  // The other field changed while the first one still waited.
+  expect(await said()).toEqual([]);
+  await page.clock.runFor(2000);
+  expect(await said()).toEqual(['Angle 181 °', 'Grain 1 %']);
   // Five quick keys and a drag of 60 frames are one readout each.
   const grain = panel(page).getByRole('spinbutton', { name: 'Grain' });
   await grain.focus();
-  await Promise.all(Array.from({ length: 5 }, () => page.keyboard.press('ArrowUp')));
-  await expect.poll(said).toEqual(['Angle 181 °', 'Grain 1 %', 'Grain 6 %']);
+  for (let key = 0; key < 5; key += 1) await page.keyboard.press('ArrowUp');
+  await page.clock.runFor(2000);
+  expect(await said()).toEqual(['Angle 181 °', 'Grain 1 %', 'Grain 6 %']);
   await panel(page).getByRole('slider', { name: 'Angle slider' }).evaluate(
-    (node) =>
-      new Promise<void>((resolve) => {
-        const input = node as HTMLInputElement;
-        const valueProperty = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
-        let frame = 0;
-        const step = (): void => {
-          frame += 1;
-          valueProperty?.set?.call(input, String(181 + frame));
-          input.dispatchEvent(new Event('input', { bubbles: true }));
-          if (frame < 60) requestAnimationFrame(step);
-          else resolve();
-        };
-        requestAnimationFrame(step);
-      }),
+    (node) => {
+      const input = node as HTMLInputElement;
+      const valueProperty = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+      let frame = 0;
+      const step = (): void => {
+        frame += 1;
+        valueProperty?.set?.call(input, String(181 + frame));
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        if (frame < 60) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    },
   );
-  await expect.poll(said).toEqual(['Angle 181 °', 'Grain 1 %', 'Grain 6 %', 'Angle 241 °']);
+  await page.clock.runFor(60 * frameMs + 2000);
+  expect(await said()).toEqual(['Angle 181 °', 'Grain 1 %', 'Grain 6 %', 'Angle 241 °']);
   // Leaving the section before a value settles drops its readout; the held clock keeps the click inside the settle time.
-  await holdClock(page);
   await grain.press('ArrowUp');
   await page.getByRole('tab', { name: 'Layers' }).click();
   await page.clock.runFor(900);
@@ -604,32 +620,24 @@ test('takes hold of a stop anywhere on its 24 px, at the end of the bar and over
 test('speaks a glow moved by the arrow keys once per run of keys', async () => {
   launched = await launch();
   const { page } = launched;
+  await pauseClock(page);
   await open(page);
   await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+  await page.clock.runFor(1000);
   await expect(announcement(page)).toHaveText('Mesh background.');
   const said = await recordSpoken(page);
   await panel(page).getByRole('button', { name: /^Glow 1,/ }).focus();
-  await Promise.all([page.keyboard.press('ArrowRight'), page.keyboard.press('ArrowRight'), page.keyboard.press('ArrowDown')]);
-  await expect.poll(said).toEqual(['Glow 1, X 27 %, Y 21 %']);
+  for (const key of ['ArrowRight', 'ArrowRight', 'ArrowDown']) await page.keyboard.press(key);
+  await page.clock.runFor(2000);
+  expect(await said()).toEqual(['Glow 1, X 27 %, Y 21 %']);
 });
 
 const pageTime = (page: Page) => page.evaluate(() => performance.now());
-const gapMs = 250;
-// A field is read out once it has been still this long.
-const settleMs = 600;
-// The page's requestAnimationFrame fires every 16 ms of its clock.
-const frameMs = 16;
-
-// Page time then moves only by page.clock.runFor; install it before any announcement, as an earlier timer keeps real time.
-const holdClock = async (page: Page): Promise<void> => {
-  await page.clock.install();
-  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
-};
 
 test('drops a waiting readout when anything else changes the background, the target, the slide or the section', async () => {
   launched = await launch();
   const { page } = launched;
-  await holdClock(page);
+  await pauseClock(page);
   await addSlides(page, 1);
   await open(page);
   const writes = await recordWrites(page);
@@ -684,7 +692,7 @@ test('drops a waiting readout when anything else changes the background, the tar
 test('builds a readout from the value its field has when spoken, and speaks a field that changes again while its readout waits once', async () => {
   launched = await launch();
   const { page } = launched;
-  await holdClock(page);
+  await pauseClock(page);
   await open(page);
   await panel(page).getByRole('radio', { name: 'Mesh' }).check();
   await page.clock.runFor(1000);
@@ -714,7 +722,7 @@ test('builds a readout from the value its field has when spoken, and speaks a fi
 test('speaks a field once with the value it has when spoken, and not at all when it is back where it started', async () => {
   launched = await launch();
   const { page } = launched;
-  await holdClock(page);
+  await pauseClock(page);
   await open(page);
   await panel(page).getByRole('radio', { name: 'Gradient' }).check();
   await page.clock.runFor(1000);
@@ -738,7 +746,7 @@ test('speaks a field once with the value it has when spoken, and not at all when
 test('the live region shows announcements in order, the first two and the newest of one task, with no wait for a single one', async () => {
   launched = await launch();
   const { page } = launched;
-  await holdClock(page);
+  await pauseClock(page);
   await open(page);
   const writes = await recordWrites(page);
   const presets = panel(page).getByRole('group', { name: 'Presets' });
@@ -803,7 +811,7 @@ test('empties the live region in the task of an announcement, so a text said aga
 test('speaks the last of nine quick slide moves soon after the last move, and no older position after it', async () => {
   launched = await launch();
   const { page } = launched;
-  await holdClock(page);
+  await pauseClock(page);
   await addSlides(page, 9);
   const writes = await recordWrites(page);
   await page.getByRole('listbox', { name: 'Slides' }).getByRole('option').first().focus();
@@ -827,6 +835,7 @@ test('speaks the last of nine quick slide moves soon after the last move, and no
 test('keeps the values of picked slides that share a style when that style is pressed, and sets one colour on all from the mixed control', async () => {
   launched = await launch();
   const { page } = launched;
+  await pauseClock(page);
   await addSlides(page, 2);
   await (await editorStore(page)).evaluate((store) => {
     const colours = ['#AA0000', '#00AA00', '#0000AA'];
@@ -840,11 +849,12 @@ test('keeps the values of picked slides that share a style when that style is pr
   await captions.nth(0).click();
   await captions.nth(2).click({ modifiers: ['Shift'] });
   await expect(panel(page).getByText('The 3 picked slides have different backgrounds.', { exact: false })).toBeVisible();
+  await page.clock.runFor(1000);
   const said = await recordSpoken(page);
   const before = await project(page);
   await expect(panel(page).getByRole('radio', { name: 'Solid' })).toBeChecked();
   await panel(page).getByRole('radio', { name: 'Solid' }).click();
-  await page.waitForTimeout(1000);
+  await page.clock.runFor(2000);
   expect(await project(page)).toEqual(before);
   expect(await said()).toEqual([]);
   await panel(page).getByRole('button', { name: 'Colour: Mixed' }).click();
@@ -860,6 +870,7 @@ test('says once how many slides an edit made the same when picked slides share a
   launched = await launch();
   const { page } = launched;
   await addPictures(page, [{ width: 600, height: 1200, colour: '#2F6FED', detail: 0 }]);
+  await pauseClock(page);
   await addSlides(page, 2);
   for (let step = 0; step < 6; step += 1) await page.getByRole('button', { name: 'Zoom out' }).click();
   await open(page);
@@ -899,10 +910,10 @@ test('says once how many slides an edit made the same when picked slides share a
     await captions.nth(2).click({ modifiers: ['Shift'] });
     await expect(panel(page).getByText('The 3 picked slides have different backgrounds.', { exact: false }), style).toBeVisible();
     await expect(panel(page).getByRole('radio', { name: style, exact: true }), style).toBeChecked();
+    await page.clock.runFor(1000);
     const before = (await said()).length;
     await edit();
-    await expect.poll(async () => (await said()).slice(before), style).toContain('Applied to 3 slides.');
-    await page.waitForTimeout(1000);
+    await page.clock.runFor(2000);
     const spoken = (await said()).slice(before);
     expect(spoken.at(-1), style).toBe('Applied to 3 slides.');
     expect(spoken.filter((text) => text === 'Applied to 3 slides.'), style).toHaveLength(1);
@@ -910,10 +921,10 @@ test('says once how many slides an edit made the same when picked slides share a
     // The slides are the same now, so a second edit says nothing about them.
     const after = (await said()).length;
     await edit();
-    // The field's own readout shows the run settled; the colour control has none, so Solid waits a fixed window.
+    await page.clock.runFor(2500);
+    // The field's own readout shows that the run settled; the colour control has none.
     const field = readouts[style];
-    if (field) await expect.poll(async () => (await said()).slice(after).some((text) => text.startsWith(field)), style).toBe(true);
-    await page.waitForTimeout(1500);
+    if (field) expect((await said()).slice(after).some((text) => text.startsWith(field)), style).toBe(true);
     expect((await said()).slice(after), style).not.toContain('Applied to 3 slides.');
   }
 });
@@ -962,7 +973,7 @@ for (const [name, change] of appliedCases) {
   test(`how many slides an edit made the same, in the gap after the field's readout: ${name}`, async () => {
     launched = await launch();
     const { page } = launched;
-    await holdClock(page);
+    await pauseClock(page);
     await addSlides(page, 2);
     for (let step = 0; step < 6; step += 1) await page.getByRole('button', { name: 'Zoom out' }).click();
     await open(page);
