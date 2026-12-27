@@ -1,7 +1,8 @@
+import type { Result, SvgRaster, SvgRefusal } from '../shared/ipc';
 import type { Asset, AssetHash } from '../shared/model/types';
 import { imageSize, sniffFormat, type ImageFormat, type PixelSize } from './image-bytes';
 
-export const assetErrors = ['file-too-large', 'too-many-pixels', 'unsupported-format', 'svg-not-supported', 'unreadable'] as const;
+export const assetErrors = ['file-too-large', 'too-many-pixels', 'unsupported-format', 'svg-not-drawn', 'svg-busy', 'unreadable'] as const;
 /** Each has a catalog message under `asset-error.<error>`. */
 export type AssetError = (typeof assetErrors)[number];
 export type Added = { ok: true; asset: Asset } | { ok: false; error: AssetError };
@@ -11,6 +12,8 @@ export type Bitmap = { readonly width: number; readonly height: number; close: (
 export type Decoder<B extends Bitmap> = (blob: Blob, fit?: PixelSize) => Promise<B>;
 /** Scales a decoded bitmap to `fit` and encodes it as a small image file. */
 export type Shrinker<B extends Bitmap> = (bitmap: B, fit: PixelSize) => Promise<Blob>;
+/** Draws SVG bytes outside the page and returns the picture as a PNG. */
+export type Rasteriser = (bytes: Uint8Array<ArrayBuffer>) => Promise<Result<SvgRaster>>;
 
 // An 8K frame (7680 x 4320) fits; a decoded image stays under 160 MB.
 export const assetLimits = { fileBytes: 50 * 1024 * 1024, pixels: 40_000_000, side: 16_384 } as const;
@@ -20,6 +23,8 @@ const defaultCacheBytes = 32 * 1024 * 1024;
 export const thumbnailSide = 144;
 /** Decoded bytes of all thumbnails together: about 75 square ones or 160 phone screenshots. */
 export const thumbnailCacheBytes = 6 * 1024 * 1024;
+
+const refusalErrors: Record<SvgRefusal, AssetError> = { 'too-large': 'svg-not-drawn', 'too-slow': 'svg-not-drawn', busy: 'svg-busy', 'not-drawable': 'unreadable' };
 
 const mimeTypes: Record<ImageFormat, string> = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', avif: 'image/avif' };
 
@@ -49,7 +54,10 @@ type Entry<B> = {
 };
 
 export type AssetStore<B extends Bitmap> = {
-  /** Checks, hashes and decodes the bytes of a PNG, JPEG, WebP or AVIF image; the same bytes give the same asset. An SVG is refused unread. */
+  /**
+   * Checks, hashes and decodes the bytes of a PNG, JPEG, WebP or AVIF image; the same bytes give the same asset. An SVG is never read
+   * here: the rasteriser draws it and the PNG it returns is added in its place.
+   */
   add: (bytes: Uint8Array<ArrayBuffer>) => Promise<Added>;
   /** Registers the image of an element that ships with the app or an installed pack. */
   addElement: (packId: string, elementId: string, bytes: Uint8Array<ArrayBuffer>) => Promise<Added>;
@@ -75,10 +83,18 @@ export type AssetStore<B extends Bitmap> = {
  * Keeps the encoded bytes of every image of the open project, so undo can bring a removed one back, and a cache of decoded bitmaps
  * that drops cold images on trim and decodes them again when they are next drawn.
  */
-export const createAssetStore = <B extends Bitmap>(decode: Decoder<B>, cacheBytes = defaultCacheBytes, shrink?: Shrinker<B>): AssetStore<B> => {
+export const createAssetStore = <B extends Bitmap>(
+  decode: Decoder<B>,
+  cacheBytes = defaultCacheBytes,
+  shrink?: Shrinker<B>,
+  rasterise?: Rasteriser,
+): AssetStore<B> => {
   // Map order is use order: an entry moves to the end each time its bitmap is asked for.
   const entries = new Map<AssetHash, Entry<B>>();
-  const adding = new Map<AssetHash, Promise<Added>>();
+  // Keyed by the hash of the bytes added, which for an SVG is not the hash of the PNG it became.
+  const adding = new Map<string, Promise<Added>>();
+  // The PNG each SVG became, so adding the same SVG again draws nothing while the project still holds that PNG.
+  const drawnSvgs = new Map<string, AssetHash>();
   const elements = new Map<string, AssetHash>();
   // Map order is use order, as for `entries`.
   const thumbnails = new Map<AssetHash, { bitmap: Promise<B | null>; bytes: number }>();
@@ -131,11 +147,11 @@ export const createAssetStore = <B extends Bitmap>(decode: Decoder<B>, cacheByte
   };
 
   // The header size only screens the caps, which treat width and height alike, so a rotation the header leaves out changes nothing.
-  const check = (bytes: Uint8Array<ArrayBuffer>): { format: ImageFormat } | AssetError => {
+  const check = (bytes: Uint8Array<ArrayBuffer>): { format: ImageFormat | 'svg' } | AssetError => {
     if (bytes.length > assetLimits.fileBytes) return 'file-too-large';
     const format = sniffFormat(bytes);
     if (!format) return 'unsupported-format';
-    if (format === 'svg') return 'svg-not-supported';
+    if (format === 'svg') return { format };
     const size = imageSize(bytes, format);
     if (!size || size.width === 0 || size.height === 0) return 'unreadable';
     return fitsPixelCap(size) ? { format } : 'too-many-pixels';
@@ -145,15 +161,29 @@ export const createAssetStore = <B extends Bitmap>(decode: Decoder<B>, cacheByte
     const checked = check(bytes);
     if (typeof checked === 'string') return { ok: false, error: checked };
     const hash = toHex(await crypto.subtle.digest('SHA-256', bytes));
-    const known = entries.get(hash);
+    const known = entries.get(drawnSvgs.get(hash) ?? hash);
     if (known) return { ok: true, asset: known.asset };
-    const pending = adding.get(hash) ?? store(hash, bytes, checked.format);
+    const pending = adding.get(hash) ?? (checked.format === 'svg' ? addSvg(hash, bytes) : store(hash, bytes, checked.format));
     adding.set(hash, pending);
     try {
       return await pending;
     } finally {
       adding.delete(hash);
     }
+  };
+
+  const addSvg = async (hash: string, bytes: Uint8Array<ArrayBuffer>): Promise<Added> => {
+    if (!rasterise) return { ok: false, error: 'svg-not-drawn' };
+    const drawn = await rasterise(bytes);
+    if (!drawn.ok) return { ok: false, error: 'unreadable' };
+    if ('refused' in drawn.value) return { ok: false, error: refusalErrors[drawn.value.refused] };
+    // Only a PNG may come back, so a drawing can never be sent to be drawn again.
+    if (sniffFormat(drawn.value.png) !== 'png') return { ok: false, error: 'unreadable' };
+    // Main keeps every drawing under the file cap; a larger answer is not taken as one.
+    if (drawn.value.png.length > assetLimits.fileBytes) return { ok: false, error: 'svg-not-drawn' };
+    const added = await addChecked(drawn.value.png);
+    if (added.ok) drawnSvgs.set(hash, added.asset.sha256);
+    return added;
   };
 
   // A batch of files must not stop at a bad one, so nothing a file contains can make add throw.

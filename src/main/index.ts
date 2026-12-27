@@ -8,6 +8,7 @@ import { registerHandler } from './ipc';
 import { buildMenuTemplate } from './menu';
 import { isAllowedNavigation } from './navigation';
 import { createSettingsStore, type SettingsStore } from './settings';
+import { rasteriseSvg } from './svg-raster';
 import { fitWindowBounds, minWindowSize } from './window-bounds';
 
 const devServerUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL'];
@@ -136,10 +137,12 @@ const start = async (): Promise<void> => {
     }
     return null;
   });
+  registerHandler(ipcMain, isTrustedSender, 'svg:rasterise', rasteriseSvg);
 
   createWindow(store);
+  // Not a count of windows: a hidden window drawing an SVG may be open while the editor is closed.
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow(store);
+    if (!mainWindow) createWindow(store);
   });
 };
 

@@ -15,6 +15,22 @@ export type MenuLabels = Partial<Record<(typeof labelledMenuActions)[number], st
 /** An action without a label in `labels` shows its default label; `textFocus` is true while a text field in the page has focus. */
 export type MenuState = { enabled: MenuActionId[]; labels?: MenuLabels; textFocus?: boolean };
 
+/** Why an SVG was not drawn: over a size or memory cap, over the time limit, too many drawings already waiting, or not an SVG with
+ * a size that can be drawn. */
+export type SvgRefusal = 'too-large' | 'too-slow' | 'busy' | 'not-drawable';
+
+/** The drawing as a PNG with transparency, or the reason there is none. */
+export type SvgRaster = { png: Uint8Array<ArrayBuffer>; width: number; height: number } | { refused: SvgRefusal };
+
+// withGraphicsBytes caps the drawing process plus what the shared graphics process has grown by since the drawing began.
+export const svgLimits = {
+  bytes: 10 * 1024 * 1024,
+  processBytes: 512 * 1024 * 1024,
+  withGraphicsBytes: 552 * 1024 * 1024,
+  drawMs: 5000,
+  waiting: 16,
+} as const;
+
 export type IpcErrorCode = 'invalid-payload' | 'internal';
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: { code: IpcErrorCode; message: string } };
@@ -24,6 +40,7 @@ export type IpcContract = {
   'settings:get': { request: null; response: Settings };
   'settings:set': { request: SettingsPatch; response: Settings };
   'menu:setState': { request: MenuState; response: null };
+  'svg:rasterise': { request: Uint8Array<ArrayBuffer>; response: SvgRaster };
 };
 
 export type InvokeChannel = keyof IpcContract;
@@ -74,6 +91,8 @@ export const payloadSchemas = {
       textFocus: { type: 'boolean' },
     },
   },
+  // A keyword main adds, as JSON Schema has no type for bytes; the size cap is checked by the handler so it can say why.
+  'svg:rasterise': { uint8Array: true },
 } as const satisfies Record<InvokeChannel, SchemaObject>;
 
 type Invoke<C extends InvokeChannel> = (
@@ -85,6 +104,7 @@ export type FramequiltApi = {
   getSettings: Invoke<'settings:get'>;
   setSettings: Invoke<'settings:set'>;
   setMenuState: Invoke<'menu:setState'>;
+  rasteriseSvg: Invoke<'svg:rasterise'>;
   /** Returns a function that removes the listener. */
   onMenuAction: (listener: (id: MenuActionId) => void) => () => void;
 };

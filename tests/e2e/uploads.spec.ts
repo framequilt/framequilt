@@ -18,7 +18,7 @@ test.afterEach(async () => {
 
 type Named = Picture & { name: string };
 
-const svgText = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>';
+const svgText = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#E8590C"/></svg>';
 
 /** Draws the pictures in the page and returns them as PNG file payloads for the file chooser. */
 const pngFiles = async (page: Page, pictures: Named[]) => {
@@ -130,7 +130,7 @@ test('adds chosen files to the library, lists the refused ones by name with the 
   await uploadsTab(page).click();
   await expect(page.getByText('No images yet')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Choose images', exact: true })).not.toHaveAttribute('data-compact');
-  await expect(page.getByRole('button', { name: 'Choose images' })).toHaveAccessibleDescription('PNG, JPEG, WebP or AVIF, up to 50 MB each');
+  await expect(page.getByRole('button', { name: 'Choose images' })).toHaveAccessibleDescription('PNG, JPEG, WebP, AVIF or SVG, up to 50 MB each');
   const [home, banner] = await pngFiles(page, [phone('Home.png'), { name: 'Banner.png', width: 1200, height: 400, colour: '#E8590C', detail: 40 }]);
   if (!home || !banner) throw new Error('no pictures');
   await chooseFiles(page, 'Choose images', [
@@ -139,9 +139,11 @@ test('adds chosen files to the library, lists the refused ones by name with the 
     { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a picture') },
     banner,
   ]);
-  await expect(tiles(page)).toHaveCount(2);
+  await expect(tiles(page)).toHaveCount(3);
   await expect(tiles(page).first()).toHaveAccessibleName('Home.png, 1290 by 2796 pixels, Not used yet, Fits Generic phone');
-  await expect(tiles(page).nth(1)).toHaveAccessibleName('Banner.png, 1200 by 400 pixels, Not used yet');
+  // An SVG is drawn as a PNG and keeps the name it was chosen under.
+  await expect(tiles(page).nth(1)).toHaveAccessibleName('logo.svg, 1320 by 1320 pixels, Not used yet');
+  await expect(tiles(page).nth(2)).toHaveAccessibleName('Banner.png, 1200 by 400 pixels, Not used yet');
   const search = page.getByRole('searchbox', { name: 'Search images' });
   await search.fill('BAN');
   await expect(tiles(page)).toHaveCount(1);
@@ -155,12 +157,9 @@ test('adds chosen files to the library, lists the refused ones by name with the 
   await expect(tiles(page)).toHaveCount(0);
   await expect(page.getByText('No images match “nothing like it”')).toBeVisible();
   await search.fill('');
-  const refused = page.getByRole('region', { name: '2 files were not added' });
-  await expect(refused.getByRole('listitem')).toHaveText([
-    'logo.svgSVG files cannot be added. Export the picture as PNG and add it again.',
-    'notes.txtThis file is not a PNG, JPEG, WebP or AVIF image. Export it as PNG or JPEG and add it again.',
-  ]);
-  await expect(page.getByTestId('announcement')).toHaveText('2 images added. 2 files were not added');
+  const refused = page.getByRole('region', { name: '1 file was not added' });
+  await expect(refused.getByRole('listitem')).toHaveText(['notes.txtThis file is not a PNG, JPEG, WebP, AVIF or SVG image. Export it as PNG or JPEG and add it again.']);
+  await expect(page.getByTestId('announcement')).toHaveText('3 images added. 1 file was not added');
   await expect(undo(page)).toHaveAccessibleName('Undo Add images');
   await undo(page).click();
   await expect(tiles(page)).toHaveCount(0);
@@ -179,14 +178,14 @@ test('adds files dropped anywhere in the window to the library, ignoring dropped
   await expect(tiles(page)).toHaveCount(1);
   const zone = await page.getByRole('button', { name: 'Choose images' }).boundingBox();
   await dropAt(page, { x: (zone?.x ?? 0) + 20, y: (zone?.y ?? 0) + 20 }, [phone('Again.png', '#112233'), phone('Second.png', '#445566')], { svg: 'drawing.svg' });
-  await expect(tiles(page)).toHaveCount(2);
+  await expect(tiles(page)).toHaveCount(3);
   await expect(tiles(page).first()).toHaveAccessibleName(/^First\.png,/);
-  await expect(page.getByRole('region', { name: '1 file was not added' })).toContainText('drawing.svg');
-  await expect(page.getByTestId('announcement')).toHaveText('1 image added. 1 image was already in the project. 1 file was not added');
+  await expect(tiles(page).nth(2)).toHaveAccessibleName(/^drawing\.svg,/);
+  await expect(page.getByTestId('announcement')).toHaveText('2 images added. 1 image was already in the project');
   // A drag of text alone changes nothing and raises no error.
   await dropAt(page, { x: (top?.x ?? 0) + 400, y: (top?.y ?? 0) + 20 }, [], { text: 'plain words' });
   await settle(page);
-  expect((await project(page)).assets).toHaveLength(2);
+  expect((await project(page)).assets).toHaveLength(3);
   expect(errors).toEqual([]);
   // A dropped link must not take the window away from the editor.
   await expect(uploadsTab(page)).toBeVisible();
@@ -505,7 +504,7 @@ test('imports screenshots in natural name order, one per slide, adding a device 
     phone('shot 2.png', '#000002'),
     phone('shot 1.png', '#000001'),
   ]);
-  await chooseFiles(page, 'Import screenshots', [...files, { name: 'shot 3.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svgText) }]);
+  await chooseFiles(page, 'Import screenshots', [...files, { name: 'shot 3.txt', mimeType: 'text/plain', buffer: Buffer.from('not a picture') }]);
   await expect.poll(async () => (await project(page)).slides.length).toBe(3);
   const after = await project(page);
   const byHash = new Map(after.assets.map((asset) => [asset.sha256, asset.name]));
@@ -513,14 +512,14 @@ test('imports screenshots in natural name order, one per slide, adding a device 
   // The third slide copies the second, whose device stays a phone.
   expect(shots).toEqual([['generic-phone shot 1.png'], ['generic-phone shot 2.png'], ['generic-phone shot 10.png']]);
   expect(after.slides.map((slide) => slide.name)).toEqual(['Slide 1', 'Slide 2', 'Slide 3']);
-  await expect(page.getByRole('region', { name: '1 file was not added' })).toContainText('shot 3.svg');
+  await expect(page.getByRole('region', { name: '1 file was not added' })).toContainText('shot 3.txt');
   await expect(undo(page)).toHaveAccessibleName('Undo Import screenshots');
   await undo(page).click();
   await expect.poll(async () => (await project(page)).slides.map((slide) => slide.layers.length)).toEqual([0, 0]);
   expect((await project(page)).assets).toEqual([]);
 
   // Only refused files: nothing changes, and the refusal is listed.
-  await chooseFiles(page, 'Import screenshots', [{ name: 'only.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svgText) }]);
+  await chooseFiles(page, 'Import screenshots', [{ name: 'only.txt', mimeType: 'text/plain', buffer: Buffer.from('not a picture') }]);
   await expect(page.getByTestId('announcement')).toHaveText('No screenshots were imported.');
   expect((await project(page)).slides.map((slide) => slide.layers.length)).toEqual([0, 0]);
 });
@@ -549,7 +548,7 @@ test('fits the section without overflow at the smallest window, in dark and ligh
   await tiles(page).first().click();
   // A filled library keeps the dropzone a named, described button, in one compact row.
   await expect(dropzone).toHaveAttribute('data-compact', 'true');
-  await expect(dropzone).toHaveAccessibleDescription('PNG, JPEG, WebP or AVIF, up to 50 MB each');
+  await expect(dropzone).toHaveAccessibleDescription('PNG, JPEG, WebP, AVIF or SVG, up to 50 MB each');
   const top = (selector: string) => page.locator(selector).evaluate((node) => node.getBoundingClientRect().top);
   const actionsTop = await top('.asset-actions');
   for (let i = 0; i < 3; i += 1) {

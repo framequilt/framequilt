@@ -45,6 +45,28 @@ describe('createHandler', () => {
     expect(await run({ any: 1 })).toMatchObject({ ok: false, error: { code: 'invalid-payload' } });
   });
 
+  it('passes bytes to the SVG handler', async () => {
+    const run = createHandler('svg:rasterise', (bytes) => ({ refused: bytes.byteLength > 2 ? 'too-large' : 'not-drawable' }));
+    expect(await run(new Uint8Array(3))).toEqual({ ok: true, value: { refused: 'too-large' } });
+  });
+
+  it.each([
+    ['text', '<svg/>'],
+    ['an array of numbers', [60, 115, 118, 103, 47, 62]],
+    ['an ArrayBuffer', new ArrayBuffer(4)],
+    ['another typed array', new Uint16Array(4)],
+    ['an object shaped like bytes', { byteLength: 4, length: 4, 0: 60 }],
+    ['nothing', null],
+  ])('refuses %s as an SVG payload without calling the handler', async (_name, payload) => {
+    let called = false;
+    const run = createHandler('svg:rasterise', () => {
+      called = true;
+      return { refused: 'not-drawable' };
+    });
+    expect(await run(payload)).toMatchObject({ ok: false, error: { code: 'invalid-payload' } });
+    expect(called).toBe(false);
+  });
+
   it('turns a thrown error into an internal error without its details', async () => {
     const run = createHandler('settings:get', () => {
       throw new Error('EACCES: /secret/path');

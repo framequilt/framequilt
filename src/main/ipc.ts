@@ -8,6 +8,8 @@ type Response<C extends InvokeChannel> = IpcContract[C]['response'];
 type Handler<C extends InvokeChannel> = (payload: Request<C>) => Response<C> | Promise<Response<C>>;
 
 const ajv = new Ajv();
+// Byte payloads arrive through structured clone as Uint8Array, which no JSON type describes.
+ajv.addKeyword({ keyword: 'uint8Array', schemaType: 'boolean', validate: (_schema: boolean, data: unknown) => data instanceof Uint8Array });
 
 const failure = (code: IpcErrorCode): Result<never> => ({
   ok: false,

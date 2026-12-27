@@ -1,3 +1,5 @@
+import { svgRootTag } from '../shared/svg-root';
+
 export type ImageFormat = 'png' | 'jpg' | 'webp' | 'avif';
 export type PixelSize = { width: number; height: number };
 
@@ -38,49 +40,13 @@ const isAvif = (bytes: Uint8Array): boolean => {
   return false;
 };
 
-// Only this much is read; an SVG whose root starts later is not recognised and is refused as an unknown format instead.
-const svgPrefixBytes = 64 * 1024;
-const spaces = new Set([' ', '\t', '\r', '\n']);
-
-// Skips an XML declaration, comments and a DOCTYPE, then reads the root element's local name. Every search starts where the last one
-// ended, so the scan is linear in the prefix.
-const looksLikeSvg = (bytes: Uint8Array): boolean => {
-  // latin1 gives one character per byte, which is all an ASCII markup scan needs.
-  const head = new TextDecoder('latin1').decode(bytes.subarray(0, svgPrefixBytes));
-  let at = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
-  const skipTo = (from: number, end: string): number => {
-    const found = head.indexOf(end, from);
-    return found < 0 ? -1 : found + end.length;
-  };
-  while (at >= 0 && at < head.length) {
-    if (spaces.has(head.charAt(at))) at += 1;
-    else if (head.startsWith('<?', at)) at = skipTo(at + 2, '?>');
-    else if (head.startsWith('<!--', at)) at = skipTo(at + 4, '-->');
-    else if (head.startsWith('<!DOCTYPE', at)) {
-      const close = head.indexOf('>', at);
-      // An internal subset in brackets may hold '>', so a DOCTYPE with one ends at the first '>' after its ']'.
-      const subset = close < 0 ? -1 : head.slice(at, close).indexOf('[');
-      const afterSubset = subset < 0 ? at : skipTo(at + subset, ']');
-      at = close < 0 || afterSubset < 0 ? -1 : skipTo(afterSubset, '>');
-    } else if (head.startsWith('<', at)) {
-      // A root name with a prefix is a few dozen characters at most.
-      const limit = Math.min(head.length, at + 128);
-      let end = at + 1;
-      while (end < limit && !spaces.has(head.charAt(end)) && head.charAt(end) !== '>' && head.charAt(end) !== '/') end += 1;
-      const name = head.slice(at + 1, end);
-      return name.slice(name.lastIndexOf(':') + 1) === 'svg';
-    } else return false;
-  }
-  return false;
-};
-
-/** The image format the bytes are in, read from their content; 'svg' for an SVG, which is recognised only to be refused; null for any other content. */
+/** The image format the bytes are in, read from their content; 'svg' for an SVG; null for any other content. */
 export const sniffFormat = (bytes: Uint8Array): ImageFormat | 'svg' | null => {
   if (startsWith(bytes, 0, '\x89PNG\r\n\x1a\n')) return 'png';
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpg';
   if (startsWith(bytes, 0, 'RIFF') && startsWith(bytes, 8, 'WEBP')) return 'webp';
   if (isAvif(bytes)) return 'avif';
-  return looksLikeSvg(bytes) ? 'svg' : null;
+  return svgRootTag(bytes) === null ? null : 'svg';
 };
 
 const jpegSize = (bytes: Uint8Array): PixelSize | null => {

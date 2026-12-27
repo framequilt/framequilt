@@ -14,7 +14,7 @@ import { assetUsage, assetUses } from './state/assets';
 import { addToLibrary, importScreenshots, placeImages, setScreenshot } from './upload-actions';
 import { useUploads } from './uploads';
 
-const accepted = 'image/png,image/jpeg,image/webp,image/avif';
+const accepted = 'image/png,image/jpeg,image/webp,image/avif,image/svg+xml';
 // Tiles per row of the library grid; the up and down arrows move by this many.
 const columns = 3;
 

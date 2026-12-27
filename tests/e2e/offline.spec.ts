@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { close, launch, type Launched } from './launch';
+import { assetStore, close, launch, type Launched } from './launch';
 
 type OfflineRecord = { requests: string[]; connections: string[] };
 type Violations = { securityViolations: string[] };
@@ -48,13 +48,24 @@ test('works with every host name failing to resolve and makes no network request
   await expect.poll(() => page.locator('canvas.slide-canvas').first().getAttribute('data-renders')).toBe('2');
   expect(await page.evaluate(() => (window as unknown as Violations).securityViolations)).toEqual([]);
   expect(await offlineRecord(app)).toEqual({ requests: [], connections: [] });
+  // An SVG is drawn in a session of its own, which the record covers too.
+  const drawing = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#E8590C"/><image href="https://outside.invalid/a.png" width="20" height="20"/></svg>';
+  const added = await (await assetStore(page)).evaluate(async (store, text) => {
+    const result = await store.add(new TextEncoder().encode(text));
+    return result.ok ? `${result.asset.ext} ${String(result.asset.width)}x${String(result.asset.height)}` : result.error;
+  }, drawing);
+  expect(added).toBe('png 1320x1320');
+  expect(await offlineRecord(app)).toEqual({ requests: [], connections: [] });
 });
 
-test('records requests the main process makes before the app starts', async () => {
+test('records requests the main process makes before the app starts, in any session', async () => {
   launched = await launch(offlineArgs, undefined, { preload: recorder, env: probeEnv });
   const { app, page } = launched;
   await expect(page.getByRole('tablist')).toBeVisible();
   await expect
-    .poll(() => offlineRecord(app))
-    .toEqual({ requests: ['https://offline-probe.invalid/net-fetch'], connections: ['offline-probe.invalid:443'] });
+    .poll(async () => {
+      const { requests, connections } = await offlineRecord(app);
+      return { requests: requests.toSorted(), connections };
+    })
+    .toEqual({ requests: ['https://offline-probe.invalid/net-fetch', 'https://offline-probe.invalid/other-session'], connections: ['offline-probe.invalid:443'] });
 });

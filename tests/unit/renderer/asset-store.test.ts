@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { assetErrors, assetLimits, createAssetStore, thumbnailCacheBytes, thumbnailSide, type Bitmap } from '../../../src/renderer/asset-store';
 import { imageSize, sniffFormat, type ImageFormat, type PixelSize } from '../../../src/renderer/image-bytes';
+import type { Result, SvgRaster } from '../../../src/shared/ipc';
 import catalog from '../../../src/shared/locales/en.json';
 
 const u32be = (value: number): number[] => [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];
@@ -33,6 +34,17 @@ const fakeDecoder = () => {
   };
   return { decode, decoded };
 };
+
+// Answers every drawing with `answer` and records the SVG text it was asked to draw.
+const fakeRasteriser = (answer: () => Result<SvgRaster>) => {
+  const drawn: string[] = [];
+  const rasterise = (bytes: Uint8Array<ArrayBuffer>): Promise<Result<SvgRaster>> => {
+    drawn.push(new TextDecoder().decode(bytes));
+    return Promise.resolve(answer());
+  };
+  return { rasterise, drawn };
+};
+const raster = (bytes: Uint8Array<ArrayBuffer>, width: number, height: number): Result<SvgRaster> => ({ ok: true, value: { png: bytes, width, height } });
 
 describe('asset store', () => {
   it('names an image by the lowercase hex SHA-256 of its bytes and records its format and pixel size', async () => {
@@ -66,9 +78,7 @@ describe('asset store', () => {
     ['an image with a side over the cap', png(assetLimits.side + 1, 100), 'too-many-pixels'],
     ['an image with no pixels', png(0, 100), 'unreadable'],
     ['a GIF', new TextEncoder().encode('GIF89a\x01\x00\x01\x00'), 'unsupported-format'],
-    ['an SVG', svg('<rect width="20" height="10"/>'), 'svg-not-supported'],
-    ['an SVG with a script', svg('<script>top.ran = 1</script>'), 'svg-not-supported'],
-    ['an SVG that is not valid UTF-8', new Uint8Array([...svg('<text>'), 0xff, 0xfe, ...new TextEncoder().encode('</text></svg>')]), 'svg-not-supported'],
+    ['an SVG, when the store has nothing to draw it with', svg('<rect width="20" height="10"/>'), 'svg-not-drawn'],
   ])('refuses %s before decoding it', async (_name, bytes, error) => {
     const { decode, decoded } = fakeDecoder();
     expect(await createAssetStore(decode).add(bytes)).toEqual({ ok: false, error });
@@ -82,7 +92,70 @@ describe('asset store', () => {
   it('returns an error for each bad file of a batch and still adds the others', async () => {
     const store = createAssetStore(fakeDecoder().decode);
     const results = await Promise.all([store.add(png(10, 10, 1)), store.add(svg('')), store.add(png(10, 10, 0xee)), store.add(png(10, 10, 2))]);
-    expect(results.map((result) => (result.ok ? 'added' : result.error))).toEqual(['added', 'svg-not-supported', 'unreadable', 'added']);
+    expect(results.map((result) => (result.ok ? 'added' : result.error))).toEqual(['added', 'svg-not-drawn', 'unreadable', 'added']);
+  });
+
+  describe('SVG', () => {
+    it('adds the PNG the rasteriser draws as a PNG asset and never decodes the SVG', async () => {
+      const drawing = png(2048, 1024);
+      const { decode, decoded } = fakeDecoder();
+      const { rasterise, drawn } = fakeRasteriser(() => raster(drawing, 2048, 1024));
+      const added = await createAssetStore(decode, undefined, undefined, rasterise).add(svg('<rect width="20" height="10"/>'));
+      expect(added).toEqual({ ok: true, asset: { sha256: createHash('sha256').update(drawing).digest('hex'), ext: 'png', kind: 'image', width: 2048, height: 1024 } });
+      expect(drawn).toEqual([new TextDecoder().decode(svg('<rect width="20" height="10"/>'))]);
+      expect(decoded.map(({ format }) => format)).toEqual(['png']);
+    });
+
+    it('gives the same asset for the same SVG bytes and draws them once', async () => {
+      const { rasterise, drawn } = fakeRasteriser(() => raster(png(2048, 1024), 2048, 1024));
+      const store = createAssetStore(fakeDecoder().decode, undefined, undefined, rasterise);
+      const [first, second] = await Promise.all([store.add(svg('')), store.add(svg(''))]);
+      const third = await store.add(svg(''));
+      expect(second).toEqual(first);
+      expect(third).toEqual(first);
+      expect(drawn).toHaveLength(1);
+    });
+
+    it('sends an SVG that is not valid UTF-8 to be drawn as the bytes it is', async () => {
+      const bytes = new Uint8Array([...svg('<text>').subarray(0, -6), 0xff, 0xfe, ...new TextEncoder().encode('</text></svg>')]);
+      const sent: Uint8Array[] = [];
+      const rasterise = (given: Uint8Array<ArrayBuffer>): Promise<Result<SvgRaster>> => {
+        sent.push(given);
+        return Promise.resolve(raster(png(2048, 1024), 2048, 1024));
+      };
+      expect(await createAssetStore(fakeDecoder().decode, undefined, undefined, rasterise).add(bytes)).toMatchObject({ ok: true });
+      expect(sent).toEqual([bytes]);
+    });
+
+    it('draws an SVG again once the project has let go of its picture', async () => {
+      const { rasterise, drawn } = fakeRasteriser(() => raster(png(2048, 1024), 2048, 1024));
+      const store = createAssetStore(fakeDecoder().decode, undefined, undefined, rasterise);
+      const added = await store.add(svg(''));
+      if (!added.ok) throw new Error(added.error);
+      store.retain(new Set([added.asset.sha256]), new Set());
+      store.retain(new Set(), new Set());
+      expect(await store.add(svg(''))).toEqual(added);
+      expect(drawn).toHaveLength(2);
+    });
+
+    it.each([
+      ['too large', { ok: true, value: { refused: 'too-large' } }, 'svg-not-drawn'],
+      ['too slow', { ok: true, value: { refused: 'too-slow' } }, 'svg-not-drawn'],
+      ['busy with other drawings', { ok: true, value: { refused: 'busy' } }, 'svg-busy'],
+      ['not drawable', { ok: true, value: { refused: 'not-drawable' } }, 'unreadable'],
+      ['refused by the main process', { ok: false, error: { code: 'invalid-payload', message: 'no' } }, 'unreadable'],
+      ['answered with an SVG instead of a PNG', raster(svg(''), 20, 10), 'unreadable'],
+      ['answered with a PNG over the file size cap', raster(new Uint8Array([...png(4096, 4096), ...new Uint8Array(assetLimits.fileBytes)]), 4096, 4096), 'svg-not-drawn'],
+      ['answered with a picture over the pixel cap', raster(png(assetLimits.side + 1, 10), assetLimits.side + 1, 10), 'too-many-pixels'],
+    ] as const)('refuses an SVG the rasteriser found %s', async (_name, answer, error) => {
+      const { rasterise } = fakeRasteriser(() => answer);
+      expect(await createAssetStore(fakeDecoder().decode, undefined, undefined, rasterise).add(svg(''))).toEqual({ ok: false, error });
+    });
+
+    it('refuses an SVG as unreadable when the rasteriser throws', async () => {
+      const store = createAssetStore(fakeDecoder().decode, undefined, undefined, () => Promise.reject(new Error('gone')));
+      expect(await store.add(svg(''))).toEqual({ ok: false, error: 'unreadable' });
+    });
   });
 
   it('refuses a decoded bitmap larger than the pixel cap and closes it', async () => {
