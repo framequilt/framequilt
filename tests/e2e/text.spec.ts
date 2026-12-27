@@ -850,8 +850,13 @@ for (const count of [1, 3, 10]) {
       await page.keyboard.press('Tab');
       await expect(list).toBeFocused();
       const items = list.getByRole('listitem');
+      // Chromium drops a scroll key that comes after the last frame of a key's scroll and before its scrollend, on any page.
+      const end = await list.evaluateHandle((node) => ({
+        rested: node.scrollHeight > node.clientHeight ? new Promise((resolve) => { node.addEventListener('scrollend', resolve, { once: true }); }) : undefined,
+      }));
       await page.keyboard.press('End');
       await expect(items.last()).toBeInViewport({ ratio: 1 });
+      await end.evaluate(async ({ rested }) => { await rested; });
       await page.keyboard.press('Home');
       await expect(items.first()).toBeInViewport({ ratio: 1 });
       await page.keyboard.press('Escape');
