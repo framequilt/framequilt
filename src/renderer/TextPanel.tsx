@@ -680,9 +680,8 @@ export const TextPanel = () => {
     const handled = ((): boolean => {
       if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
         moveTo(row.layer.id, index + (event.key === 'ArrowUp' ? -1 : 1));
-        requestAnimationFrame(() => {
-          focusRow(row.layer.id);
-        });
+        // At once: a frame later it would take the focus back from the row the next key went to.
+        focusRow(row.layer.id);
         return true;
       }
       if (event.altKey) return false;

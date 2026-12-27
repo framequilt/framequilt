@@ -1,5 +1,6 @@
 import { Check, GalleryHorizontalEnd, ImagePlus, Images, Laptop, Plus, Search, Smartphone, Tablet, TabletSmartphone, Trash, TriangleAlert, Watch, X, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { Device } from '../shared/devices/devices';
 import type { Asset, AssetHash } from '../shared/model/types';
@@ -185,10 +186,11 @@ export const UploadsPanel = () => {
     const next = shown[shown.indexOf(asset) + 1] ?? shown[shown.indexOf(asset) - 1];
     store.dispatch({ type: 'removeAsset', sha256: asset.sha256 });
     announce(t('announce.imageDeleted', { name: nameOf(asset) }));
-    setActive(next?.sha256 ?? null);
-    requestAnimationFrame(() => {
-      focusTile(next?.sha256);
+    // Drawn at once, with the question closed, so the next key already goes to this tile.
+    flushSync(() => {
+      setActive(next?.sha256 ?? null);
     });
+    focusTile(next?.sha256);
   };
 
   const askToDelete = (asset: Asset): void => {
@@ -453,11 +455,11 @@ export const UploadsPanel = () => {
           name={nameOf(asked)}
           uses={assetUses(project, asked.sha256)}
           onCancel={() => {
-            setAsking(null);
-            // After the dialog has closed, when the page behind it takes focus again.
-            requestAnimationFrame(() => {
-              opener.current?.focus();
+            // The page behind the dialog takes focus again only once it has closed.
+            flushSync(() => {
+              setAsking(null);
             });
+            opener.current?.focus();
           }}
           onConfirm={() => {
             setAsking(null);

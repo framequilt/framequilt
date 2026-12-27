@@ -122,6 +122,34 @@ test('builds a three-stop gradient by keyboard alone, each change one undo step'
   expect(kept?.type === 'gradient' && kept.stops).toHaveLength(2);
 });
 
+test('gives a key pressed right after a stop or a glow is added or removed to the one that takes focus', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  const stops = async () => {
+    const fill = await fillOf(page);
+    return fill?.type === 'gradient' ? fill.stops.map((stop) => stop.position) : [];
+  };
+  await panel(page).getByRole('button', { name: 'Add stop' }).focus();
+  // No frame of the page runs between the keys.
+  await pauseClock(page);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowRight');
+  expect(await stops()).toEqual([0, 1, 0.51]);
+  await page.keyboard.press('Delete');
+  await page.keyboard.press('ArrowLeft');
+  expect(await stops()).toEqual([0, 0.99]);
+  await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+  await panel(page).getByRole('button', { name: 'Add glow' }).focus();
+  await page.keyboard.press('Enter');
+  const added = await fillOf(page);
+  await page.keyboard.press('ArrowRight');
+  const moved = await fillOf(page);
+  if (added?.type !== 'mesh' || moved?.type !== 'mesh') throw new Error('no mesh');
+  expect(moved.glows.at(-1)?.x).toBeCloseTo((added.glows.at(-1)?.x ?? 0) + 0.01, 5);
+});
+
 test('adds a stop where the bar is clicked and moves a stop by dragging, one undo step per drag', async () => {
   launched = await launch();
   const { page } = launched;
@@ -134,6 +162,7 @@ test('adds a stop where the bar is clicked and moves a stop by dragging, one und
   const added = await fillOf(page);
   expect(added?.type === 'gradient' && added.stops[2]?.position).toBeCloseTo(0.25, 1);
   const handle = panel(page).getByRole('slider', { name: 'Stop 3' });
+  await expect(handle).toBeFocused();
   const start = await stillBox(page, handle);
   await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
   await page.mouse.down();
