@@ -13,7 +13,8 @@ test.afterEach(async () => {
 test('keeps a changed setting after a relaunch', async () => {
   const first = await launch();
   const set = await first.page.evaluate(() => (window as unknown as Bridge).framequilt.setSettings({ appearance: 'dark' }));
-  expect(set).toEqual({ ok: true, value: { appearance: 'dark', language: 'en' } });
+  // The app may have saved its window position already; any other entry here is a fault.
+  expect(set.ok && { ...set.value, window: undefined }).toEqual({ appearance: 'dark', language: 'en' });
   expect(await first.app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)).toBe('dark');
   await first.app.close();
 
