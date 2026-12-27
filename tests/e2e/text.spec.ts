@@ -2,6 +2,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { Layer, TextLayer } from '../../src/shared/model/types';
+import { pauseClock } from './clock';
 import { close, editorStore, launch, type Launched, root } from './launch';
 import { settle } from './settle';
 
@@ -424,6 +425,26 @@ test('reorders texts by drag and by keys, moving only the text layers among thei
   await expect(row(page, 'Beta')).toHaveAttribute('aria-selected', 'true');
   await section(page).getByRole('button', { name: 'Move down' }).click();
   expect(await order()).toEqual(['Beta', 'shape', 'Alpha']);
+});
+
+test('leaves focus on the row that a key reaches right after a reorder by keys', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addText(page);
+  await setWording(page, 'Alpha');
+  await section(page).getByRole('button', { name: 'Add text' }).click();
+  await setWording(page, 'Beta');
+  await row(page, 'Alpha').focus();
+  // No frame of the page runs between the keys, nor before the clock moves on.
+  await pauseClock(page);
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(list(page).getByRole('treeitem')).toHaveText(['Alpha', 'Beta']);
+  await expect(row(page, 'Alpha')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(row(page, 'Beta')).toBeFocused();
+  await page.clock.runFor(1000);
+  await expect(row(page, 'Beta')).toBeFocused();
+  await expect(list(page).locator('[role="treeitem"][tabindex="0"]')).toHaveText(['Beta']);
 });
 
 test('imports a font, lists it under Your fonts, applies it in one step and draws with it; the same file twice is one font', async () => {

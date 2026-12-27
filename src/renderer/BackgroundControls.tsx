@@ -1,5 +1,6 @@
 import { ImagePlus, Minus, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { Asset, Colour, GradientBackground, ImageBackground, MeshBackground, PanoramaFill, PatternBackground } from '../shared/model/types';
 import { ranges, type RangeKey } from '../shared/ranges';
@@ -186,8 +187,11 @@ export const GradientControls = ({ fill, commit }: { fill: GradientBackground; c
     return box && box.width > 0 ? (clientX - box.left) / box.width : 0;
   };
   const focusStop = (at: number): void => {
-    setChosen(at);
-    requestAnimationFrame(() => handles.current[at]?.focus());
+    // Drawn at once, so the next key already goes to this stop, which can be new.
+    flushSync(() => {
+      setChosen(at);
+    });
+    handles.current[at]?.focus();
   };
   const add = (at?: number): void => {
     const added = addStop(fill.stops, at);
@@ -281,7 +285,10 @@ export const GradientControls = ({ fill, commit }: { fill: GradientBackground; c
           aria-describedby="stop-bar-hint"
           style={{ background: stopCss(fill) }}
           onPointerDown={(event) => {
-            if (event.button === 0 && event.target === event.currentTarget) add(positionAt(event.clientX));
+            if (event.button !== 0 || event.target !== event.currentTarget) return;
+            // The press would move the focus off the new stop.
+            event.preventDefault();
+            add(positionAt(event.clientX));
           }}
         >
           {fill.stops.map((item, at) => (
@@ -440,8 +447,10 @@ export const MeshControls = ({ fill, commit }: { fill: MeshBackground; commit: C
     return box && box.width > 0 && box.height > 0 ? { x: (clientX - box.left) / box.width, y: (clientY - box.top) / box.height } : { x: ranges.position.default, y: ranges.position.default };
   };
   const focusGlow = (at: number): void => {
-    setChosen(at);
-    requestAnimationFrame(() => dots.current[at]?.focus());
+    flushSync(() => {
+      setChosen(at);
+    });
+    dots.current[at]?.focus();
   };
   const add = (): void => {
     const glows = addGlow(fill.glows);

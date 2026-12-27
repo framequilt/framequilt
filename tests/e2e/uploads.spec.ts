@@ -2,6 +2,7 @@ import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { DeviceLayer, ImageLayer, Project } from '../../src/shared/model/types';
+import { pauseClock } from './clock';
 import { close, editorStore, launch, type Launched } from './launch';
 import { perfLimit } from './limits';
 import { addPictures, chooseDrawnFiles, drawFiles, type FilesWindow, type Picture } from './images';
@@ -493,6 +494,38 @@ test('deletes an unused image at once, asks before deleting one in use naming wh
   await undo(page).click();
   await expect(tiles(page)).toHaveCount(3);
   expect(await layersOf(page)).toHaveLength(2);
+});
+
+test('gives a key pressed right after an image is deleted, or its question is answered, to the element that takes focus', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await uploadsTab(page).click();
+  await chooseFiles(page, 'Import screenshots', await pngFiles(page, [phone('A.png')]));
+  await chooseFiles(page, 'Choose images', await pngFiles(page, [phone('B.png', '#00FF00'), phone('C.png', '#FF0000')]));
+  await expect(tiles(page)).toHaveCount(3);
+  await tiles(page).nth(1).focus();
+  await tiles(page).nth(1).click();
+  // No frame of the page runs between the keys.
+  await pauseClock(page);
+  await page.keyboard.press('Delete');
+  await page.keyboard.press('ArrowLeft');
+  await expect(tiles(page).first()).toBeFocused();
+  await page.clock.runFor(1000);
+  await expect(tiles(page).first()).toBeFocused();
+
+  await page.keyboard.press('Delete');
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ArrowRight');
+  await page.clock.runFor(1000);
+  await expect(tiles(page).nth(1)).toBeFocused();
+
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Delete');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await layersOf(page)).map((layer) => layer.name)).toEqual(['Generic phone', 'C.png']);
 });
 
 test('imports screenshots in natural name order, one per slide, adding a device where none is and slides for the rest, in one undo step', async () => {
