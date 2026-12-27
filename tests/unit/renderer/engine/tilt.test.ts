@@ -40,6 +40,16 @@ describe('projectTilt', () => {
     const right = projectTilt(size, { x: 0, y: 20 });
     expect(right({ x: 300, y: 600 }).y - right({ x: 300, y: 0 }).y).toBeLessThan(right({ x: 0, y: 600 }).y - right({ x: 0, y: 0 }).y);
   });
+  it('shows a point behind the face past the edge turned toward the viewer, and behind the face with no tilt', () => {
+    const size = { width: 300, height: 600 };
+    const turned = projectTilt(size, { x: 0, y: 20 });
+    expect(turned({ x: 0, y: 300 }, 30).x).toBeLessThan(turned({ x: 0, y: 300 }).x);
+    const tipped = projectTilt(size, { x: 20, y: 0 });
+    expect(tipped({ x: 150, y: 600 }, 30).y).toBeGreaterThan(tipped({ x: 150, y: 600 }).y);
+    const flat = projectTilt(size, { x: 0, y: 0 });
+    expect(flat({ x: 0, y: 0 }, 30).x).toBeGreaterThan(0);
+    expect(flat({ x: 0, y: 0 }, 30).y).toBeGreaterThan(0);
+  });
 });
 
 describe('tiltGrid', () => {
@@ -76,6 +86,25 @@ describe('tiltCells', () => {
       expect(worst).toBeLessThan(0.25);
     },
   );
+
+  it('places cells held behind the front where the projection puts that depth', () => {
+    const size = { width: 300, height: 600 };
+    const tilt = { x: 12, y: -24 };
+    const project = projectTilt(size, tilt);
+    for (const { source, transform } of tiltCells(size, tilt, 40)) expect(distance(apply(transform, source), project(source, 40))).toBeLessThan(0.25);
+  });
+
+  it('gives neighbouring cells the same corners, so no pixel lies between them or in both', () => {
+    const size = { width: 333, height: 701 };
+    const cells = tiltCells(size, { x: 14, y: -27 });
+    const { columns } = tiltGrid(size);
+    cells.forEach(({ corners: [, topRight, bottomRight, bottomLeft] }, i) => {
+      const [topLeftOfRight, , , bottomLeftOfRight] = cells[i + 1]?.corners ?? [];
+      if ((i + 1) % columns !== 0) expect([topLeftOfRight, bottomLeftOfRight]).toEqual([topRight, bottomRight]);
+      const below = cells[i + columns]?.corners;
+      if (below) expect([below[0], below[1]]).toEqual([bottomLeft, bottomRight]);
+    });
+  });
 
   it('tiles the source exactly', () => {
     const size = { width: 333, height: 701 };

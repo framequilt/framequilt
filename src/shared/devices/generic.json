@@ -1,31 +1,767 @@
 {
   "id": "dev.framequilt.generic-devices",
   "name": "Generic devices",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "license": "PolyForm-Perimeter-1.0.0",
   "devices": [
     {
       "id": "generic-phone",
       "label": "Generic phone",
       "kind": "phone",
-      "body": { "w": 1000, "h": 2080, "cornerRadius": 150 },
-      "screen": { "x": 44, "y": 44, "w": 912, "h": 1992, "cornerRadius": 110 },
+      "body": {
+        "w": 1000,
+        "h": 2080,
+        "cornerRadius": 150,
+        "depth": 80
+      },
+      "screen": {
+        "x": 44,
+        "y": 44,
+        "w": 912,
+        "h": 1992,
+        "cornerRadius": 110
+      },
+      "parts": [
+        {
+          "kind": "punch-hole",
+          "x": 482,
+          "y": 74,
+          "w": 36,
+          "h": 36
+        },
+        {
+          "kind": "button",
+          "side": "right",
+          "at": 520,
+          "length": 200
+        },
+        {
+          "kind": "button",
+          "side": "left",
+          "at": 420,
+          "length": 120
+        },
+        {
+          "kind": "button",
+          "side": "left",
+          "at": 580,
+          "length": 120
+        }
+      ],
       "finishes": [
-        { "id": "graphite", "label": "Graphite", "colour": "#2B2D31" },
-        { "id": "silver", "label": "Silver", "colour": "#D8DADD" },
-        { "id": "sage", "label": "Sage", "colour": "#8FA79A" }
+        {
+          "id": "graphite",
+          "label": "Graphite",
+          "colour": "#2B2D31",
+          "material": "matte"
+        },
+        {
+          "id": "silver",
+          "label": "Silver",
+          "colour": "#D8DADD",
+          "material": "brushed"
+        },
+        {
+          "id": "sage",
+          "label": "Sage",
+          "colour": "#8FA79A",
+          "material": "matte"
+        }
       ]
     },
     {
       "id": "generic-tablet",
       "label": "Generic tablet",
       "kind": "tablet",
-      "body": { "w": 1720, "h": 2300, "cornerRadius": 110 },
-      "screen": { "x": 76, "y": 76, "w": 1568, "h": 2148, "cornerRadius": 44 },
+      "body": {
+        "w": 1720,
+        "h": 2300,
+        "cornerRadius": 110,
+        "depth": 60
+      },
+      "screen": {
+        "x": 76,
+        "y": 76,
+        "w": 1568,
+        "h": 2148,
+        "cornerRadius": 44
+      },
+      "parts": [
+        {
+          "kind": "camera",
+          "x": 860,
+          "y": 38,
+          "d": 18
+        },
+        {
+          "kind": "button",
+          "side": "top",
+          "at": 1380,
+          "length": 160
+        },
+        {
+          "kind": "button",
+          "side": "right",
+          "at": 260,
+          "length": 120
+        },
+        {
+          "kind": "button",
+          "side": "right",
+          "at": 400,
+          "length": 120
+        }
+      ],
       "finishes": [
-        { "id": "graphite", "label": "Graphite", "colour": "#2B2D31" },
-        { "id": "silver", "label": "Silver", "colour": "#D8DADD" },
-        { "id": "sand", "label": "Sand", "colour": "#CDBA9C" }
+        {
+          "id": "graphite",
+          "label": "Graphite",
+          "colour": "#2B2D31",
+          "material": "matte"
+        },
+        {
+          "id": "silver",
+          "label": "Silver",
+          "colour": "#D8DADD",
+          "material": "brushed"
+        },
+        {
+          "id": "sand",
+          "label": "Sand",
+          "colour": "#CDBA9C",
+          "material": "matte"
+        }
+      ]
+    },
+    {
+      "id": "phone-6-9-island",
+      "label": "Phone 6.9\", island",
+      "kind": "phone",
+      "body": {
+        "w": 1440,
+        "h": 2988,
+        "cornerRadius": 230,
+        "depth": 115
+      },
+      "screen": {
+        "x": 60,
+        "y": 60,
+        "w": 1320,
+        "h": 2868,
+        "cornerRadius": 175
+      },
+      "parts": [
+        {
+          "kind": "island",
+          "x": 530,
+          "y": 100,
+          "w": 380,
+          "h": 112
+        },
+        {
+          "kind": "button",
+          "side": "left",
+          "at": 470,
+          "length": 100
+        },
+        {
+          "kind": "button",
+          "side": "left",
+          "at": 640,
+          "length": 190
+        },
+        {
+          "kind": "button",
+          "side": "left",
+          "at": 870,
+          "length": 190
+        },
+        {
+          "kind": "button",
+          "side": "right",
+          "at": 760,
+          "length": 300
+        }
+      ],
+      "screenshotSizes": [
+        {
+          "w": 1320,
+          "h": 2868
+        }
+      ],
+      "finishes": [
+        {
+          "id": "basalt",
+          "label": "Basalt",
+          "colour": "#3A3C40",
+          "material": "brushed"
+        },
+        {
+          "id": "mist",
+          "label": "Mist",
+          "colour": "#DCDDDF",
+          "material": "glossy"
+        },
+        {
+          "id": "dune",
+          "label": "Dune",
+          "colour": "#C9B79F",
+          "material": "brushed"
+        }
+      ]
+    },
+    {
+      "id": "phone-6-3-island",
+      "label": "Phone 6.3\", island",
+      "kind": "phone",
+      "body": {
+        "w": 1318,
+        "h": 2734,
+        "cornerRadius": 215,
+        "depth": 110
+      },
+      "screen": {
+        "x": 56,
+        "y": 56,
+        "w": 1206,
+        "h": 2622,
+        "cornerRadius": 162
+      },
+      "parts": [
+        {
+          "kind": "island",
+          "x": 484,
+          "y": 92,
+          "w": 350,
+          "h": 104
+        },
+        {
+          "kind": "button",
+          "side": "left",
+          "at": 430,
+          "length": 92
+        },
+        {
+          "kind": "button",
+          "side": "left",
+          "at": 590,
+          "length": 175
+        },
+        {
+          "kind": "button",
+          "side": "left",
+          "at": 800,
+          "length": 175
+        },
+        {
+          "kind": "button",
+          "side": "right",
+          "at": 700,
+          "length": 280
+        }
+      ],
+      "screenshotSizes": [
+        {
+          "w": 1206,
+          "h": 2622
+        },
+        {
+          "w": 1179,
+          "h": 2556
+        }
+      ],
+      "finishes": [
+        {
+          "id": "ink",
+          "label": "Ink",
+          "colour": "#24262B",
+          "material": "glossy"
+        },
+        {
+          "id": "chalk",
+          "label": "Chalk",
+          "colour": "#ECEAE4",
+          "material": "matte"
+        },
+        {
+          "id": "fern",
+          "label": "Fern",
+          "colour": "#7E9C86",
+          "material": "glossy"
+        }
+      ]
+    },
+    {
+      "id": "phone-16x9-punch",
+      "label": "Phone 9 by 16, punch-hole",
+      "kind": "phone",
+      "body": {
+        "w": 1168,
+        "h": 2008,
+        "cornerRadius": 150,
+        "depth": 100
+      },
+      "screen": {
+        "x": 44,
+        "y": 44,
+        "w": 1080,
+        "h": 1920,
+        "cornerRadius": 110
+      },
+      "parts": [
+        {
+          "kind": "punch-hole",
+          "x": 554,
+          "y": 84,
+          "w": 60,
+          "h": 60
+        },
+        {
+          "kind": "button",
+          "side": "right",
+          "at": 560,
+          "length": 240
+        },
+        {
+          "kind": "button",
+          "side": "right",
+          "at": 880,
+          "length": 150
+        }
+      ],
+      "screenshotSizes": [
+        {
+          "w": 1080,
+          "h": 1920
+        }
+      ],
+      "finishes": [
+        {
+          "id": "carbon",
+          "label": "Carbon",
+          "colour": "#1F2124",
+          "material": "matte"
+        },
+        {
+          "id": "glacier",
+          "label": "Glacier",
+          "colour": "#B9CDE0",
+          "material": "glossy"
+        },
+        {
+          "id": "coral",
+          "label": "Coral",
+          "colour": "#E08F7A",
+          "material": "matte"
+        }
+      ]
+    },
+    {
+      "id": "tablet-13",
+      "label": "Tablet 13\"",
+      "kind": "tablet",
+      "body": {
+        "w": 2244,
+        "h": 2932,
+        "cornerRadius": 150,
+        "depth": 75
+      },
+      "screen": {
+        "x": 90,
+        "y": 90,
+        "w": 2064,
+        "h": 2752,
+        "cornerRadius": 70
+      },
+      "parts": [
+        {
+          "kind": "camera",
+          "x": 1122,
+          "y": 45,
+          "d": 24
+        },
+        {
+          "kind": "button",
+          "side": "top",
+          "at": 1860,
+          "length": 200
+        },
+        {
+          "kind": "button",
+          "side": "right",
+          "at": 300,
+          "length": 170
+        },
+        {
+          "kind": "button",
+          "side": "right",
+          "at": 500,
+          "length": 170
+        }
+      ],
+      "screenshotSizes": [
+        {
+          "w": 2064,
+          "h": 2752
+        }
+      ],
+      "finishes": [
+        {
+          "id": "slate",
+          "label": "Slate",
+          "colour": "#4A4D52",
+          "material": "brushed"
+        },
+        {
+          "id": "pearl",
+          "label": "Pearl",
+          "colour": "#DADBDD",
+          "material": "brushed"
+        },
+        {
+          "id": "dusk",
+          "label": "Dusk",
+          "colour": "#6E6A86",
+          "material": "brushed"
+        }
+      ]
+    },
+    {
+      "id": "foldable-open",
+      "label": "Foldable, open",
+      "kind": "foldable",
+      "body": {
+        "w": 2973,
+        "h": 2127,
+        "cornerRadius": 120,
+        "depth": 70
+      },
+      "screen": {
+        "x": 60,
+        "y": 60,
+        "w": 2853,
+        "h": 2007,
+        "cornerRadius": 60
+      },
+      "parts": [
+        {
+          "kind": "hinge",
+          "at": 1486.5
+        },
+        {
+          "kind": "punch-hole",
+          "x": 2175,
+          "y": 90,
+          "w": 50,
+          "h": 50
+        },
+        {
+          "kind": "button",
+          "side": "top",
+          "at": 2350,
+          "length": 240
+        }
+      ],
+      "screenshotSizes": [
+        {
+          "w": 2853,
+          "h": 2007
+        }
+      ],
+      "finishes": [
+        {
+          "id": "obsidian",
+          "label": "Obsidian",
+          "colour": "#232428",
+          "material": "matte"
+        },
+        {
+          "id": "oat",
+          "label": "Oat",
+          "colour": "#D6CCBB",
+          "material": "matte"
+        },
+        {
+          "id": "spruce",
+          "label": "Spruce",
+          "colour": "#3F5A50",
+          "material": "glossy"
+        }
+      ]
+    },
+    {
+      "id": "foldable-folded",
+      "label": "Foldable, folded",
+      "kind": "foldable",
+      "body": {
+        "w": 1510,
+        "h": 2146,
+        "cornerRadius": 160,
+        "depth": 140
+      },
+      "screen": {
+        "x": 56,
+        "y": 56,
+        "w": 1398,
+        "h": 2034,
+        "cornerRadius": 110
+      },
+      "parts": [
+        {
+          "kind": "hinge",
+          "at": 0
+        },
+        {
+          "kind": "punch-hole",
+          "x": 729,
+          "y": 90,
+          "w": 52,
+          "h": 52
+        },
+        {
+          "kind": "button",
+          "side": "right",
+          "at": 700,
+          "length": 260
+        },
+        {
+          "kind": "button",
+          "side": "right",
+          "at": 1040,
+          "length": 160
+        }
+      ],
+      "screenshotSizes": [
+        {
+          "w": 1398,
+          "h": 2034
+        }
+      ],
+      "finishes": [
+        {
+          "id": "obsidian",
+          "label": "Obsidian",
+          "colour": "#232428",
+          "material": "matte"
+        },
+        {
+          "id": "oat",
+          "label": "Oat",
+          "colour": "#D6CCBB",
+          "material": "matte"
+        },
+        {
+          "id": "spruce",
+          "label": "Spruce",
+          "colour": "#3F5A50",
+          "material": "glossy"
+        }
+      ]
+    },
+    {
+      "id": "watch",
+      "label": "Watch",
+      "kind": "watch",
+      "body": {
+        "w": 476,
+        "h": 564,
+        "cornerRadius": 150,
+        "depth": 75
+      },
+      "screen": {
+        "x": 40,
+        "y": 40,
+        "w": 396,
+        "h": 484,
+        "cornerRadius": 110
+      },
+      "parts": [
+        {
+          "kind": "band",
+          "side": "top",
+          "w": 320,
+          "length": 150
+        },
+        {
+          "kind": "band",
+          "side": "bottom",
+          "w": 320,
+          "length": 150
+        },
+        {
+          "kind": "crown",
+          "side": "right",
+          "at": 160,
+          "length": 100
+        },
+        {
+          "kind": "button",
+          "side": "right",
+          "at": 280,
+          "length": 110
+        }
+      ],
+      "finishes": [
+        {
+          "id": "night",
+          "label": "Night",
+          "colour": "#26282C",
+          "material": "matte"
+        },
+        {
+          "id": "frost",
+          "label": "Frost",
+          "colour": "#D9DCE0",
+          "material": "brushed"
+        },
+        {
+          "id": "rose",
+          "label": "Rose",
+          "colour": "#D8B4A8",
+          "material": "glossy"
+        }
+      ]
+    },
+    {
+      "id": "laptop-16x10",
+      "label": "Laptop 16 by 10",
+      "kind": "laptop",
+      "body": {
+        "w": 3020,
+        "h": 2010,
+        "cornerRadius": 60,
+        "depth": 40
+      },
+      "screen": {
+        "x": 70,
+        "y": 90,
+        "w": 2880,
+        "h": 1800,
+        "cornerRadius": 20
+      },
+      "parts": [
+        {
+          "kind": "camera",
+          "x": 1510,
+          "y": 45,
+          "d": 18
+        },
+        {
+          "kind": "base",
+          "w": 3400,
+          "h": 110
+        }
+      ],
+      "finishes": [
+        {
+          "id": "graphite",
+          "label": "Graphite",
+          "colour": "#3B3D42",
+          "material": "brushed"
+        },
+        {
+          "id": "silver",
+          "label": "Silver",
+          "colour": "#D3D5D8",
+          "material": "brushed"
+        },
+        {
+          "id": "ink-blue",
+          "label": "Ink blue",
+          "colour": "#2C3546",
+          "material": "brushed"
+        }
+      ]
+    },
+    {
+      "id": "laptop-notch",
+      "label": "Laptop 16 by 10, notch",
+      "kind": "laptop",
+      "body": {
+        "w": 2984,
+        "h": 1912,
+        "cornerRadius": 84,
+        "depth": 36
+      },
+      "screen": {
+        "x": 52,
+        "y": 52,
+        "w": 2880,
+        "h": 1800,
+        "cornerRadius": 44
+      },
+      "parts": [
+        {
+          "kind": "notch",
+          "x": 1332,
+          "y": 52,
+          "w": 320,
+          "h": 58
+        },
+        {
+          "kind": "base",
+          "w": 3340,
+          "h": 92
+        }
+      ],
+      "finishes": [
+        {
+          "id": "umber",
+          "label": "Umber",
+          "colour": "#4B443D",
+          "material": "matte"
+        },
+        {
+          "id": "shell",
+          "label": "Shell",
+          "colour": "#DDD6CC",
+          "material": "brushed"
+        },
+        {
+          "id": "steel",
+          "label": "Steel",
+          "colour": "#8A94A0",
+          "material": "brushed"
+        }
+      ]
+    },
+    {
+      "id": "frameless",
+      "label": "Frameless",
+      "kind": "frameless",
+      "body": {
+        "w": 1328,
+        "h": 2876,
+        "cornerRadius": 180,
+        "depth": 16
+      },
+      "screen": {
+        "x": 4,
+        "y": 4,
+        "w": 1320,
+        "h": 2868,
+        "cornerRadius": 176
+      },
+      "parts": [],
+      "finishes": [
+        {
+          "id": "clear",
+          "label": "Clear",
+          "colour": "#FFFFFF",
+          "material": "glossy"
+        },
+        {
+          "id": "smoke",
+          "label": "Smoke",
+          "colour": "#1A1A1A",
+          "material": "glossy"
+        },
+        {
+          "id": "frost",
+          "label": "Frost",
+          "colour": "#E6E8EB",
+          "material": "matte"
+        }
       ]
     }
   ]

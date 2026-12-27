@@ -2,8 +2,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { unzlibSync } from 'fflate';
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import type { Device, DevicePack } from '../../src/shared/devices/devices';
 import type { SizeSpec } from '../../src/shared/model/sizes';
-import type { Layer, PanoramaFill, Project, Slide } from '../../src/shared/model/types';
+import type { DeviceLayer, Layer, PanoramaFill, Project, Slide } from '../../src/shared/model/types';
+import { deviceLimits, sparseDeviceFilled } from './device-limits';
 import { addImportedFont } from './harness';
 import type { Harness, RenderRequest } from './page/main';
 
@@ -33,6 +35,7 @@ const projects = {
 
 // Read as a file: Playwright's loader cannot import JSON without an import attribute.
 const registrySizes = JSON.parse(await readFile(join(import.meta.dirname, '../../src/shared/sizes.json'), 'utf8')) as SizeSpec[];
+const devicePack = JSON.parse(await readFile(join(import.meta.dirname, '../../src/shared/devices/generic.json'), 'utf8')) as DevicePack;
 
 const overflowLayerId = projects.text.slides[1]?.layers.find((layer) => layer.name === 'Too long')?.id;
 const englishOnlyLayerId = projects.text.slides[0]?.layers.find((layer) => layer.name === 'English only')?.id;
@@ -323,6 +326,209 @@ test.describe('a device', () => {
     const flat = await render({ project, slideId: slide.id, locale: 'en', ...exportSize, path: 'export' });
     expect(tilted.png.equals(flat.png)).toBe(true);
   });
+
+  // Images the harness draws: a run tracker screen at the 6.3 inch store size, and a green disc on a white square.
+  const sampleApp = { sha256: 'c0ffee00'.repeat(8), ext: 'png', kind: 'image', width: 1206, height: 2622 } as const;
+  const disc = { sha256: 'd15cd15c'.repeat(8), ext: 'png', kind: 'image', width: 1000, height: 1000 } as const;
+
+  const withLayers = (layers: (template: DeviceLayer) => DeviceLayer[]): { project: Project; slide: Slide } => {
+    const project = structuredClone(projects.devices);
+    project.assets.push(sampleApp, disc);
+    const slide = slideNamed(project, 'Flat');
+    const template = slide.layers[0];
+    if (template?.type !== 'device') throw new Error('The flat slide needs its device');
+    slide.layers = layers(template);
+    return { project, slide };
+  };
+
+  for (const device of devicePack.devices) {
+    test(`${device.id}: every finish, flat and at both ends of the tilt range, with and without a screenshot and glare, gives the same bytes through preview and export and on a second render`, async () => {
+      const styles: Partial<DeviceLayer>[] = [
+        { style: 'flat', glare: true, screenshotAsset: sampleApp.sha256, frameShadow: true },
+        { style: '3d', tilt: { x: 35, y: -35 }, glare: false, screenshotAsset: null, frameShadow: true },
+        { style: '3d', tilt: { x: -35, y: 35 }, glare: true, screenshotAsset: sampleApp.sha256, frameShadow: false },
+      ];
+      const { project, slide } = withLayers((template) =>
+        device.finishes.flatMap((finish, column) =>
+          styles.map((style, row) => ({ ...template, ...style, id: `${template.id.slice(0, -2)}${String(column)}${String(row)}`, deviceId: device.id, finishId: finish.id, x: 40 + column * 420, y: 60 + row * 930, w: 400, h: 860 })),
+        ),
+      );
+      const preview = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'preview' });
+      const exported = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' });
+      expect(preview.warnings.filter((warning) => (warning as { kind: string }).kind !== 'missing-screenshot')).toEqual([]);
+      expect(exported.png.equals(preview.png)).toBe(true);
+      const again = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' });
+      expect(again.png.equals(exported.png)).toBe(true);
+    });
+  }
+
+  test('gives the same picture whichever devices were drawn before it', async () => {
+    const first: Partial<DeviceLayer> = { style: '3d', tilt: { x: 12, y: -24 }, glare: true, glareStrength: 0.4, frameShadow: true, screenshotAsset: sampleApp.sha256 };
+    const phone = devicePack.devices.find((device) => device.id === 'phone-6-9-island');
+    const dune = phone?.finishes.find((finish) => finish.id === 'dune');
+    if (!phone || !dune) throw new Error('The pack needs its large phone in dune');
+    // One more finish that differs only in its material, and a second device that differs only in its parts.
+    const finishes = [...phone.finishes, { ...dune, id: 'dune-matte', material: 'matte' as const }];
+    const devices: Device[] = [
+      { ...phone, id: 'phone-6-9-finishes', finishes },
+      { ...phone, id: 'phone-6-9-punch', parts: phone.parts.map((part) => (part.kind === 'island' ? { kind: 'punch-hole', x: 690, y: 110, w: 60, h: 60 } : part)) },
+    ];
+    const draw = async (change: Partial<DeviceLayer>) => {
+      const { project, slide } = withLayers((template) => [{ ...template, ...first, x: 200, y: 400, w: 900, h: 2000, deviceId: 'phone-6-9-finishes', finishId: 'dune', ...change }]);
+      return (await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'preview', devices })).png;
+    };
+    // Each differs from the first in one setting; a kept frame that ignores that setting would show the first one's.
+    const changes: Partial<DeviceLayer>[] = [
+      {},
+      { deviceId: 'phone-6-3-island', finishId: 'ink' },
+      { finishId: 'mist' },
+      { finishId: 'basalt' },
+      { finishId: 'dune-matte' },
+      { deviceId: 'phone-6-9-punch' },
+      { style: 'flat' },
+      { tilt: { x: 13, y: -24 } },
+      { tilt: { x: 12, y: -23 } },
+      { glare: false },
+      { glareStrength: 0.8 },
+      { frameShadow: false },
+      { shadow: { colour: '#FF0000FF', blur: 10, offsetX: 0, offsetY: 40 } },
+      { w: 700 },
+      { screenshotAsset: disc.sha256 },
+      { screenshotAsset: null },
+      { screenshotScale: 0.5 },
+      { screenshotOffset: { x: 80, y: 0 } },
+    ];
+    const pictures: Buffer[] = [];
+    for (const change of changes) pictures.push(await draw(change));
+    for (const [i, change] of changes.entries()) {
+      await page.reload();
+      await page.waitForFunction(() => 'renderFixture' in window);
+      expect((await draw(change)).equals(pictures[i] ?? Buffer.alloc(0)), JSON.stringify(change)).toBe(true);
+    }
+  });
+
+  // Cover at scale 0.4 keeps the whole disc on the screen, so its full width can be measured.
+  for (const fit of ['cover', 'contain'] as const) {
+    test(`keeps the screenshot's aspect with fit ${fit}: a disc stays as wide as it is tall`, async () => {
+      const { project, slide } = withLayers((template) => [{ ...template, deviceId: 'phone-6-9-island', finishId: 'basalt', x: 0, y: 0, w: 1320, h: 2868, screenshotAsset: disc.sha256, screenshotFit: fit, screenshotScale: fit === 'cover' ? 0.4 : 1, glare: false }]);
+      const { png } = await render({ project, slideId: slide.id, locale: 'en', ...designSize, path: 'export' });
+      const pixels = readPixels(png);
+      let left = Infinity;
+      let right = -Infinity;
+      let top = Infinity;
+      let bottom = -Infinity;
+      for (let y = 0; y < designSize.height; y += 1) {
+        for (let x = 0; x < designSize.width; x += 1) {
+          const i = (y * designSize.width + x) * 3;
+          const [r = 0, g = 0, b = 0] = pixels.subarray(i, i + 3);
+          if (g - Math.max(r, b) < 60) continue;
+          left = Math.min(left, x);
+          right = Math.max(right, x);
+          top = Math.min(top, y);
+          bottom = Math.max(bottom, y);
+        }
+      }
+      expect(right - left).toBeGreaterThan(300);
+      expect(Math.abs(right - left - (bottom - top))).toBeLessThanOrEqual(2);
+    });
+  }
+
+  for (const { name, threshold } of [
+    { name: 'an even lower edge, with no specks along it', threshold: 40 },
+    // The dim outer rim of the side wall, where walls seen edge-on would break into dashes.
+    { name: 'even shading along the side wall below it, with no dashes', threshold: 20 },
+  ]) {
+    test(`tilted has ${name}`, async () => {
+      const { project, slide } = withLayers((template) => [{ ...template, deviceId: 'phone-6-9-island', finishId: 'mist', style: '3d', tilt: { x: 10, y: -24 }, x: 120, y: 160, w: 1080, h: 2548, frameShadow: false, glare: false }]);
+      slide.background = { type: 'solid', colour: '#000000' };
+      const { png } = await render({ project, slideId: slide.id, locale: 'en', ...designSize, path: 'export' });
+      const pixels = readPixels(png);
+      const level = (x: number, y: number): number => pixels[(y * designSize.width + x) * 3] ?? 0;
+      // Where the edge crosses the threshold in each column, to a fraction of a pixel; the middle of the edge is straight.
+      const edge = Array.from({ length: 500 }, (_, i) => {
+        const x = 380 + i;
+        let y = 2700;
+        while (level(x, y) < threshold) y -= 1;
+        return y + (level(x, y) - threshold) / Math.max(1, level(x, y) - level(x, y + 1));
+      });
+      const bumps = edge.slice(1, -1).map((y, i) => Math.abs(y - ((edge[i] ?? y) + (edge[i + 2] ?? y)) / 2));
+      expect(Math.max(...bumps)).toBeLessThan(0.09);
+    });
+  }
+
+  test('in a layer box with no width or no height draws nothing, flat or turned', async () => {
+    const { project, slide } = withLayers(() => []);
+    const draw = async () => (await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' })).png;
+    const empty = await draw();
+    for (const [w, h] of [[0, 0], [0, 500], [500, 0]] as const) {
+      slide.layers = withLayers((template) =>
+        devicePack.devices.flatMap((device, i) =>
+          (['flat', '3d'] as const).map((style, j) => ({ ...template, id: `${template.id.slice(0, -3)}${String(i).padStart(2, '0')}${String(j)}`, deviceId: device.id, finishId: device.finishes[0]?.id ?? '', style, tilt: { x: 20, y: -20 }, x: 400, y: 900, w, h })),
+        ),
+      ).slide.layers;
+      expect((await draw()).equals(empty), `${String(w)} by ${String(h)}`).toBe(true);
+    }
+  });
+
+  for (const tilt of [{ x: 1, y: 1 }, { x: 10, y: -24 }, { x: 35, y: 35 }, { x: -35, y: -35 }]) {
+    test(`a laptop turned by ${String(tilt.x)}, ${String(tilt.y)} keeps its deck inside the layer box`, async () => {
+      const box = { x: 200, y: 900, w: 900, h: 600 };
+      const { project, slide } = withLayers((template) => [{ ...template, deviceId: 'laptop-notch', finishId: 'shell', style: '3d', tilt, ...box, frameShadow: false }]);
+      slide.background = { type: 'solid', colour: '#FF00FF' };
+      const { png } = await render({ project, slideId: slide.id, locale: 'en', ...designSize, path: 'export' });
+      const pixels = readPixels(png);
+      let outside = 0;
+      for (let y = 0; y < designSize.height; y += 1) {
+        for (let x = 0; x < designSize.width; x += 1) {
+          if (x >= box.x - 1 && x <= box.x + box.w && y >= box.y - 1 && y <= box.y + box.h) continue;
+          const i = (y * designSize.width + x) * 3;
+          if ((pixels[i] ?? 0) < 250 || (pixels[i + 1] ?? 0) > 5) outside += 1;
+        }
+      }
+      expect(outside).toBe(0);
+    });
+  }
+
+  // From the smallest slide on the canvas to the largest store size.
+  const smallest = { width: 60, height: 130 };
+  const largest = registrySizes.reduce((best, size) => (size.width * size.height > best.width * best.height ? size : best));
+  for (const device of [...deviceLimits, sparseDeviceFilled]) {
+    test(`at a limit of the pack format (${device.id}) draws at the smallest and the largest size, the same through preview and export`, async () => {
+      const looks: Partial<DeviceLayer>[] = [
+        { style: 'flat' },
+        { style: '3d', tilt: { x: 35, y: -35 } },
+        { style: '3d', tilt: { x: -35, y: 35 } },
+      ];
+      for (const { width, height } of [smallest, largest]) {
+        const size = { width, height };
+        const { project, slide } = withLayers(() => []);
+        slide.background = { type: 'solid', colour: '#FF00FF' };
+        const empty = readPixels((await render({ project, slideId: slide.id, locale: 'en', ...size, path: 'export' })).png);
+        for (const look of looks) {
+          slide.layers = withLayers((template) => [{ ...template, ...look, deviceId: device.id, finishId: device.finishes[0]?.id ?? '', x: 160, y: 434, w: 1000, h: 2000, frameShadow: false }]).slide.layers;
+          const exported = await render({ project, slideId: slide.id, locale: 'en', ...size, path: 'export', devices: [device] });
+          const preview = await render({ project, slideId: slide.id, locale: 'en', ...size, path: 'preview', devices: [device] });
+          expect(exported.warnings).toEqual([]);
+          expect(preview.png.equals(exported.png)).toBe(true);
+          const pixels = readPixels(exported.png);
+          let changed = 0;
+          for (let i = 0; i < pixels.length; i += 3) if (Math.max(Math.abs((pixels[i] ?? 0) - (empty[i] ?? 0)), Math.abs((pixels[i + 1] ?? 0) - (empty[i + 1] ?? 0))) > 40) changed += 1;
+          // The thinnest frame allowed in this box still covers more of the widest slide than this.
+          expect(changed / (width * height), JSON.stringify(look)).toBeGreaterThan(0.005);
+        }
+      }
+    });
+  }
+
+  for (const style of ['flat', '3d'] as const) {
+    test(`${style} in a layer box far larger than the slide still draws`, async () => {
+      const { project, slide } = withLayers((template) => [{ ...template, style, tilt: { x: 20, y: 20 }, x: -19340, y: -38566, w: 40000, h: 80000 }]);
+      const { png } = await render({ project, slideId: slide.id, locale: 'en', ...designSize, path: 'export' });
+      slide.layers = [];
+      const { png: empty } = await render({ project, slideId: slide.id, locale: 'en', ...designSize, path: 'export' });
+      expect(png.equals(empty)).toBe(false);
+    });
+  }
 
   test('with an unknown device or finish draws the first one and warns', async () => {
     const project = structuredClone(projects.devices);
