@@ -6,6 +6,7 @@ import { announce } from './announce';
 import { bundledFonts, fontCategories } from './assets/fonts/fonts';
 import { provideFont } from './canvas/providers';
 import { useEditorState, useEditorStore } from './editor';
+import { focusAfterRemoval } from './focus-after-removal';
 import { filterFonts, fold, userFontName, type CategoryFilter } from './font-picker';
 import { assetName, readFiles, type Refusal } from './import-files';
 import { Popover } from './Popover';
@@ -293,7 +294,7 @@ const FontList = ({ value, yours, onPick }: FontListProps) => {
           <header>
             <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
             <h3 id={`${id}-refused`}>{t('font.refused', { count: fontImport.refused.length })}</h3>
-            <button type="button" className="icon-button" aria-label={t('font.dismissRefused')} onClick={fontImport.dismiss}>
+            <button type="button" className="icon-button" aria-label={t('font.dismissRefused')} onClick={() => { focusAfterRemoval(fontImport.dismiss); }}>
               <X size={16} strokeWidth={2} />
             </button>
           </header>

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { pauseClock } from './clock';
+import { holdKey } from './keys';
 import { close, editorStore, launch, type Launched } from './launch';
 import { canvasCorner, strayMove } from './pointer';
 
@@ -288,6 +289,29 @@ test('flips the selection horizontally and vertically, one undo step per press',
   await horizontal.click();
   await horizontal.click();
   expect((await layers(page))[0]?.flipX).toBe(false);
+});
+
+test('takes the focus itself when Delete on one of its buttons removes the layer it shows', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle', 'Ellipse');
+  await inspector(page).getByRole('button', { name: 'Flip horizontal' }).focus();
+  await holdKey(page, 'Delete');
+  await page.keyboard.press('Delete');
+  expect(await layers(page)).toHaveLength(1);
+  await expect(inspector(page)).toBeFocused();
+});
+
+test('takes the focus itself when Escape on one of its buttons clears the selection, and lets Delete remove what is selected next', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle', 'Ellipse');
+  await inspector(page).getByRole('button', { name: 'Flip horizontal' }).focus();
+  await page.keyboard.press('Escape');
+  await expect(inspector(page)).toBeFocused();
+  await page.keyboard.press(`${mod}+a`);
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await layers(page)).length).toBe(0);
 });
 
 test('changes a focused field under the pointer with the wheel, one undo step per wheel run', async () => {

@@ -8,10 +8,12 @@ import { announce, announceWhenDue } from './announce';
 import { ColourControl } from './ColourControl';
 import { EnginePicture } from './EnginePicture';
 import { patternIds } from './engine/pattern';
+import { focusAfterRemoval } from './focus-after-removal';
 import type { NumberRange } from './number-field';
 import { NumberField } from './NumberField';
 import { followPointer } from './pointer';
 import { addGlow, addStop, moveStop, removeGlow, removeStop } from './state/backgrounds';
+import { unavailableWhen } from './unavailable';
 import { Thumbnail, useNearView } from './UploadsPanel';
 
 /** Calls sharing a gesture id are one drag, wheel run or key run, which the caller makes one undo step. */
@@ -167,6 +169,11 @@ export const SolidControls = ({ fill, mixed, commit }: { fill: Extract<PanoramaF
   return <ColourControl label={t('section.background.colour')} value={mixed ? null : fill.colour} onChange={(colour, gestureId) => { commit({ ...fill, colour }, gestureId); }} />;
 };
 
+// A press moves the choice before the browser takes focus off a field, so a value still being typed is committed first, to its own stop or glow.
+const commitTyped = (): void => {
+  if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+};
+
 const stopCss = (fill: GradientBackground): string =>
   `linear-gradient(to right, ${[...fill.stops].sort((a, b) => a.position - b.position).map((stop) => `${stop.colour} ${String(stop.position * 100)}%`).join(', ')})`;
 
@@ -194,17 +201,18 @@ export const GradientControls = ({ fill, commit }: { fill: GradientBackground; c
     handles.current[at]?.focus();
   };
   const add = (at?: number): void => {
-    const added = addStop(fill.stops, at);
+    const added = addStop(latest.current.stops, at);
     if (!added) return;
-    commit({ ...fill, stops: added.stops }, crypto.randomUUID());
+    commit({ ...latest.current, stops: added.stops }, crypto.randomUUID());
     focusStop(added.index);
     announce(t('announce.stopAdded', { position: toPercent(added.stops[added.index]?.position ?? 0) }));
   };
   const remove = (at: number): void => {
     const stops = removeStop(fill.stops, at);
     if (!stops) return;
-    commit({ ...fill, stops }, crypto.randomUUID());
-    focusStop(Math.max(0, at - 1));
+    focusAfterRemoval(() => {
+      commit({ ...fill, stops }, crypto.randomUUID());
+    }, handles.current[at]);
     announce(t('announce.stopRemoved'));
   };
   // Keys pressed faster than the panel draws each build on the last change, not on the last drawn fill.
@@ -220,6 +228,7 @@ export const GradientControls = ({ fill, commit }: { fill: GradientBackground; c
   const onHandleDown = (at: number, event: PointerEvent<HTMLButtonElement>): void => {
     if (event.button !== 0) return;
     event.stopPropagation();
+    commitTyped();
     setChosen(at);
     event.currentTarget.setPointerCapture(event.pointerId);
     const gestureId = crypto.randomUUID();
@@ -285,9 +294,10 @@ export const GradientControls = ({ fill, commit }: { fill: GradientBackground; c
           aria-describedby="stop-bar-hint"
           style={{ background: stopCss(fill) }}
           onPointerDown={(event) => {
-            if (event.button !== 0 || event.target !== event.currentTarget) return;
+            if (event.button !== 0 || event.target !== event.currentTarget || fill.stops.length >= ranges.stopCount.max) return;
             // The press would move the focus off the new stop.
             event.preventDefault();
+            commitTyped();
             add(positionAt(event.clientX));
           }}
         >
@@ -351,11 +361,11 @@ export const GradientControls = ({ fill, commit }: { fill: GradientBackground; c
         </fieldset>
       )}
       <div className="background-buttons">
-        <button type="button" className="action-button" disabled={fill.stops.length >= ranges.stopCount.max} onClick={() => { add(); }}>
+        <button type="button" className="action-button" data-focus-home="background-style-gradient" {...unavailableWhen(fill.stops.length >= ranges.stopCount.max, () => { add(); })}>
           <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
           {t('section.background.addStop')}
         </button>
-        <button type="button" className="action-button" disabled={fill.stops.length <= ranges.stopCount.min} onClick={() => { remove(index); }}>
+        <button type="button" className="action-button" {...unavailableWhen(fill.stops.length <= ranges.stopCount.min, () => { remove(index); })}>
           <Minus size={16} strokeWidth={1.75} aria-hidden="true" />
           {t('section.background.removeStop')}
         </button>
@@ -462,13 +472,15 @@ export const MeshControls = ({ fill, commit }: { fill: MeshBackground; commit: C
   const remove = (at: number): void => {
     const glows = removeGlow(fill.glows, at);
     if (!glows) return;
-    commit({ ...fill, glows }, crypto.randomUUID());
-    setChosen(Math.max(0, at - 1));
+    focusAfterRemoval(() => {
+      commit({ ...fill, glows }, crypto.randomUUID());
+    }, dots.current[at]);
     announce(t('announce.glowRemoved'));
   };
 
   const onDotDown = (at: number, event: PointerEvent<HTMLButtonElement>): void => {
     if (event.button !== 0) return;
+    commitTyped();
     setChosen(at);
     event.currentTarget.setPointerCapture(event.pointerId);
     const gestureId = crypto.randomUUID();
@@ -559,11 +571,11 @@ export const MeshControls = ({ fill, commit }: { fill: MeshBackground; commit: C
         </fieldset>
       )}
       <div className="background-buttons">
-        <button type="button" className="action-button" disabled={fill.glows.length >= ranges.glowCount.max} onClick={add}>
+        <button type="button" className="action-button" data-focus-home="background-style-mesh" {...unavailableWhen(fill.glows.length >= ranges.glowCount.max, add)}>
           <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
           {t('section.background.addGlow')}
         </button>
-        <button type="button" className="action-button" disabled={!glow} onClick={() => { remove(index); }}>
+        <button type="button" className="action-button" {...unavailableWhen(!glow, () => { remove(index); })}>
           <Minus size={16} strokeWidth={1.75} aria-hidden="true" />
           {t('section.background.removeGlow')}
         </button>
@@ -614,7 +626,7 @@ export const ImageControls = ({ fill, images, nameOf, onPick, onAdd, commit }: I
         <span id="background-library-label" className="field-label">
           {t('section.background.library')}
         </span>
-        <button type="button" className="action-button" onClick={onAdd}>
+        <button type="button" className="action-button" data-focus-home="background-style-image" onClick={onAdd}>
           <ImagePlus size={16} strokeWidth={1.75} aria-hidden="true" />
           {t('section.background.addImage')}
         </button>

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { DeviceLayer, ImageLayer, Project } from '../../src/shared/model/types';
 import { pauseClock } from './clock';
+import { holdKey } from './keys';
 import { close, editorStore, launch, type Launched } from './launch';
 import { perfLimit } from './limits';
 import { addPictures, chooseDrawnFiles, drawFiles, type FilesWindow, type Picture } from './images';
@@ -525,6 +526,132 @@ test('gives a key pressed right after an image is deleted, or its question is an
   await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await layersOf(page)).map((layer) => layer.name)).toEqual(['Generic phone', 'C.png']);
+});
+
+test('gives the focus of a deleted image to the next, the previous, then the dropzone, and never deletes the selected layer', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await page.getByRole('tab', { name: 'Elements' }).click();
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+  const before = await layersOf(page);
+  await uploadsTab(page).click();
+  await chooseFiles(page, 'Choose images', await pngFiles(page, [phone('A.png'), phone('B.png', '#00FF00'), phone('C.png', '#FF0000')]));
+  await expect(tiles(page)).toHaveCount(3);
+  const dropzone = page.getByRole('button', { name: 'Choose images' });
+  const tile = (name: string) => grid(page).getByRole('option', { name: new RegExp(`^${name}`) });
+  await tile('B').click();
+  await tile('B').focus();
+  await pauseClock(page);
+  await page.keyboard.press('Delete');
+  await expect(tile('C')).toBeFocused();
+  await page.keyboard.press('Delete');
+  await expect(tile('A')).toBeFocused();
+  await page.keyboard.press('Delete');
+  await expect(dropzone).toBeFocused();
+  expect(await dropzone.evaluate((node) => getComputedStyle(node).outlineStyle)).toBe('solid');
+  for (const key of ['Delete', 'Backspace', 'ArrowLeft']) await page.keyboard.press(key);
+  expect(await layersOf(page)).toEqual(before);
+  await page.clock.runFor(1000);
+  await expect(dropzone).toBeFocused();
+});
+
+test('selects the image that takes the place of one deleted by a click on the button', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await uploadsTab(page).click();
+  await chooseFiles(page, 'Choose images', await pngFiles(page, [phone('A.png'), phone('B.png', '#00FF00'), phone('C.png', '#FF0000')]));
+  await tiles(page).nth(1).click();
+  await page.getByRole('button', { name: 'Delete image' }).click();
+  await expect(tiles(page)).toHaveCount(2);
+  await expect(tiles(page).nth(1)).toBeFocused();
+  await expect(tiles(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+});
+
+for (const how of ['the keyboard', 'a click'] as const) test(`deletes the image that has the focus after an undo took away the one chosen by ${how}`, async () => {
+  launched = await launch();
+  const { page } = launched;
+  await uploadsTab(page).click();
+  await chooseFiles(page, 'Choose images', await pngFiles(page, [phone('A.png'), phone('B.png', '#00FF00')]));
+  await expect(tiles(page)).toHaveCount(2);
+  await chooseFiles(page, 'Choose images', await pngFiles(page, [phone('C.png', '#FF0000')]));
+  await expect(tiles(page)).toHaveCount(3);
+  if (how === 'the keyboard') {
+    await tiles(page).first().focus();
+    await page.keyboard.press('End');
+  } else await tiles(page).nth(2).click();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(tiles(page)).toHaveCount(2);
+  await expect(tiles(page).nth(1)).toBeFocused();
+  await expect(tiles(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Delete');
+  expect((await project(page)).assets.map((asset) => asset.name)).toEqual(['A.png']);
+});
+
+test('deletes the focused image, not the chosen one, after a right-click on its tile', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await uploadsTab(page).click();
+  await chooseFiles(page, 'Choose images', await pngFiles(page, [phone('A.png'), phone('B.png', '#00FF00')]));
+  await tiles(page).nth(1).click();
+  await tiles(page).first().click({ button: 'right' });
+  await expect(tiles(page).first()).toBeFocused();
+  await expect(tiles(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Delete');
+  expect((await project(page)).assets.map((asset) => asset.name)).toEqual(['B.png']);
+});
+
+test('moves the focus to the section when the list of refused files goes, and to the dropzone when the last image goes, by its button', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await page.getByRole('tab', { name: 'Elements' }).click();
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+  const before = await layersOf(page);
+  await uploadsTab(page).click();
+  await chooseFiles(page, 'Choose images', [...(await pngFiles(page, [phone('A.png')])), { name: 'bad.txt', mimeType: 'text/plain', buffer: Buffer.from('not a picture') }]);
+  const dropzone = page.getByRole('button', { name: 'Choose images' });
+  let choosers = 0;
+  page.on('filechooser', () => { choosers += 1; });
+  for (const [name, target] of [['Dismiss', page.getByRole('tabpanel', { name: 'Uploads' })], ['Delete image', dropzone]] as const) {
+    await page.getByRole('button', { name }).focus();
+    await holdKey(page, 'Enter');
+    await expect(target).toBeFocused();
+    await page.keyboard.press('Delete');
+    expect(choosers).toBe(0);
+    expect(await layersOf(page)).toEqual(before);
+  }
+});
+
+test('deletes one image and adds none for one held key, by key, by button and in the question', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await uploadsTab(page).click();
+  await chooseFiles(page, 'Choose images', await pngFiles(page, [phone('A.png'), phone('B.png', '#00FF00'), phone('C.png', '#FF0000'), phone('D.png', '#0000FF')]));
+  await expect(tiles(page)).toHaveCount(4);
+  await tiles(page).first().click();
+  await holdKey(page, 'Delete');
+  await expect(tiles(page)).toHaveCount(3);
+  const remove = page.getByRole('button', { name: 'Delete image' });
+  await remove.focus();
+  await holdKey(page, 'Enter');
+  await expect(tiles(page)).toHaveCount(2);
+  expect(await layersOf(page)).toEqual([]);
+
+  await page.getByRole('button', { name: 'Add to slide' }).click();
+  await remove.focus();
+  await holdKey(page, 'Enter');
+  const dialog = page.getByRole('dialog');
+  const cancel = dialog.getByRole('button', { name: 'Cancel' });
+  await expect(cancel).toBeFocused();
+  await holdKey(page, 'Enter');
+  await expect(dialog).toBeHidden();
+  await expect(remove).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await holdKey(page, 'Enter');
+  await expect(dialog).toBeHidden();
+  await expect(tiles(page)).toHaveCount(1);
+  await expect(tiles(page).first()).toBeFocused();
+  expect(await layersOf(page)).toEqual([]);
 });
 
 test('imports screenshots in natural name order, one per slide, adding a device where none is and slides for the rest, in one undo step', async () => {

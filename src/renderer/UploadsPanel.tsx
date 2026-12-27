@@ -9,6 +9,7 @@ import { DeleteAssetDialog } from './DeleteAssetDialog';
 import { fittingDevice } from './device-fit';
 import { useAssetStore, useEditorState, useEditorStore } from './editor';
 import { EmptyState } from './EmptyState';
+import { focusAfterRemoval, spendHeldKey } from './focus-after-removal';
 import { fold } from './font-picker';
 import { assetDragType, byName, carriesImages, transferredFiles } from './import-files';
 import { assetUsage, assetUses } from './state/assets';
@@ -183,14 +184,16 @@ export const UploadsPanel = () => {
   };
 
   const remove = (asset: Asset): void => {
-    const next = shown[shown.indexOf(asset) + 1] ?? shown[shown.indexOf(asset) - 1];
-    store.dispatch({ type: 'removeAsset', sha256: asset.sha256 });
+    // Also closes the question: the page behind it takes focus again only once it has closed.
+    focusAfterRemoval(() => {
+      setAsking(null);
+      store.dispatch({ type: 'removeAsset', sha256: asset.sha256 });
+    }, tiles.current.get(asset.sha256));
     announce(t('announce.imageDeleted', { name: nameOf(asset) }));
-    // Drawn at once, with the question closed, so the next key already goes to this tile.
-    flushSync(() => {
-      setActive(next?.sha256 ?? null);
-    });
-    focusTile(next?.sha256);
+    const next = shown.find((other) => tiles.current.get(other.sha256) === document.activeElement);
+    if (!next) return;
+    setActive(next.sha256);
+    reveal(next.sha256);
   };
 
   const askToDelete = (asset: Asset): void => {
@@ -200,11 +203,14 @@ export const UploadsPanel = () => {
     }
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setAsking(asset.sha256);
+    spendHeldKey();
   };
 
   const onGridKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (!current || event.altKey || event.metaKey || event.ctrlKey) return;
-    const at = shown.indexOf(current);
+    // A right-click focuses a tile without choosing it; the keys act on the one that has the focus.
+    const focused = shown.find((asset) => tiles.current.get(asset.sha256) === event.target);
+    if (!focused || event.altKey || event.metaKey || event.ctrlKey) return;
+    const at = shown.indexOf(focused);
     const steps: Partial<Record<string, number>> = { ArrowRight: at + 1, ArrowLeft: at - 1, ArrowDown: at + columns, ArrowUp: at - columns, Home: 0, End: shown.length - 1 };
     const step = steps[event.key];
     // Taken here, so the editor's own uses of these keys (nudge, delete layers) do not run as well.
@@ -215,10 +221,10 @@ export const UploadsPanel = () => {
       focusTile(next?.sha256);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      addToSlide(current);
+      addToSlide(focused);
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
-      askToDelete(current);
+      askToDelete(focused);
     }
   };
 
@@ -241,6 +247,7 @@ export const UploadsPanel = () => {
       <button
         type="button"
         className="dropzone"
+        data-focus-home
         data-drop={dropping ? 'true' : undefined}
         data-compact={compact ? 'true' : undefined}
         title={compact ? t('section.uploads.formats') : undefined}
@@ -297,7 +304,7 @@ export const UploadsPanel = () => {
           <header>
             <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
             <h3 id="uploads-refused-title">{t('section.uploads.refused', { count: refused.length })}</h3>
-            <button type="button" className="icon-button" aria-label={t('section.uploads.dismissRefused')} onClick={uploads.dismissRefused}>
+            <button type="button" className="icon-button" aria-label={t('section.uploads.dismissRefused')} onClick={() => { focusAfterRemoval(uploads.dismissRefused); }}>
               <X size={16} strokeWidth={2} />
             </button>
           </header>
@@ -362,6 +369,10 @@ export const UploadsPanel = () => {
                       aria-label={[name, t('section.uploads.sizeLabel', size), used, ...(fits ? [fits] : [])].join(', ')}
                       tabIndex={selected ? 0 : -1}
                       draggable
+                      onFocus={(event) => {
+                        // A pressed tile waits for its click: naming it in the actions can change their height, which moves the tile from under the pointer.
+                        if (!event.currentTarget.matches(':active')) setActive(asset.sha256);
+                      }}
                       onClick={() => {
                         setActive(asset.sha256);
                         reveal(asset.sha256);
@@ -460,9 +471,9 @@ export const UploadsPanel = () => {
               setAsking(null);
             });
             opener.current?.focus();
+            spendHeldKey();
           }}
           onConfirm={() => {
-            setAsking(null);
             remove(asked);
           }}
         />

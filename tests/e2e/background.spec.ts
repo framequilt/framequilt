@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Background, PanoramaFill, Project } from '../../src/shared/model/types';
 import { pauseClock } from './clock';
 import { addPictures } from './images';
+import { holdKey } from './keys';
 import { close, editorStore, launch, type Launched } from './launch';
 import { settle } from './settle';
 
@@ -25,6 +26,7 @@ const fillOf = async (page: Page, index = 0): Promise<PanoramaFill | undefined> 
 const undo = (page: Page) => page.getByRole('button', { name: /^Undo/ });
 const panel = (page: Page) => page.getByRole('tabpanel', { name: 'Background' });
 const announcement = (page: Page) => page.getByTestId('announcement');
+const tinyPng = 'iVBORw0KGgoAAAANSUhEUgAAAAwAAAAGEAAAAACCFfweAAAAEklEQVR4nGNsYMAOmHCI00UCAE6aAIywJIWTAAAAAElFTkSuQmCC';
 const white: Background = { type: 'solid', colour: '#FFFFFF' };
 
 const open = async (page: Page): Promise<void> => {
@@ -61,6 +63,7 @@ test('applies a preset from the grid by pointer or keyboard as one undo step, an
   await expect(presets.getByRole('button', { name: 'Tide' })).toHaveAttribute('aria-pressed', 'true');
   await expect(undo(page)).toHaveAccessibleName('Undo Background preset');
   await expect(announcement(page)).toHaveText('Tide background applied.');
+  await expect(presets.getByRole('button', { name: 'Tide' })).toBeFocused();
   await undo(page).click();
   expect(await backgrounds(page)).toEqual([white]);
 
@@ -148,6 +151,426 @@ test('gives a key pressed right after a stop or a glow is added or removed to th
   const moved = await fillOf(page);
   if (added?.type !== 'mesh' || moved?.type !== 'mesh') throw new Error('no mesh');
   expect(moved.glows.at(-1)?.x).toBeCloseTo((added.glows.at(-1)?.x ?? 0) + 0.01, 5);
+});
+
+const addRectangle = async (page: Page): Promise<void> => {
+  await page.getByRole('tab', { name: 'Elements' }).click();
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+};
+const firstSlideLayers = async (page: Page) => (await project(page)).slides[0]?.layers;
+
+for (const theme of ['dark', 'light'] as const) {
+  test(`gives the focus of a removed glow to the next, the previous, then Add glow, with a ring in ${theme}, and never deletes the selected layer`, async () => {
+    launched = await launch();
+    const { page } = launched;
+    await page.emulateMedia({ colorScheme: theme });
+    await pauseClock(page);
+    await addRectangle(page);
+    const before = await firstSlideLayers(page);
+    await open(page);
+    await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+    const dots = panel(page).getByRole('group', { name: 'Glow positions' }).getByRole('button');
+    const add = panel(page).getByRole('button', { name: 'Add glow' });
+    const ring = () => page.evaluate(() => getComputedStyle(document.activeElement ?? document.body).outlineStyle);
+    while ((await dots.count()) < 3) await add.click();
+    await dots.nth(1).focus();
+    const [, , third] = await dots.evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).style.left));
+    // The texts of the steps before are written in later frames; a recording started before them would catch them.
+    await page.clock.runFor(1000);
+    const said = await recordSpoken(page);
+    await page.keyboard.press('Delete');
+    await expect(dots.nth(1)).toBeFocused();
+    expect(await dots.nth(1).evaluate((node) => node.style.left)).toBe(third);
+    await page.clock.runFor(1000);
+    expect(await said()).toEqual(['Glow removed.']);
+    await page.keyboard.press('Delete');
+    await expect(dots).toHaveCount(1);
+    await expect(dots.first()).toBeFocused();
+    expect(await ring()).toBe('solid');
+    await page.keyboard.press('Delete');
+    await expect(add).toBeFocused();
+    expect(await ring()).toBe('solid');
+    for (const key of ['Delete', 'Backspace', 'ArrowLeft']) await page.keyboard.press(key);
+    expect(await firstSlideLayers(page)).toEqual(before);
+    await page.clock.runFor(1000);
+    await expect(add).toBeFocused();
+  });
+}
+
+test('gives the focus to the glow list after Remove glow, and to Add glow once no glow is left', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addRectangle(page);
+  const before = await firstSlideLayers(page);
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+  const dots = panel(page).getByRole('group', { name: 'Glow positions' }).getByRole('button');
+  const remove = panel(page).getByRole('button', { name: 'Remove glow' });
+  for (let left = await dots.count(); left > 1; left -= 1) {
+    await remove.focus();
+    await page.keyboard.press('Enter');
+    await expect(dots.first()).toBeFocused();
+  }
+  await remove.focus();
+  await page.keyboard.press('Enter');
+  await expect(panel(page).getByRole('button', { name: 'Add glow' })).toBeFocused();
+  await page.keyboard.press('Delete');
+  expect(await firstSlideLayers(page)).toEqual(before);
+});
+
+test('keeps the focus in the section when undo takes back the glow or the panorama note that holds it', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addSlides(page, 1);
+  await addRectangle(page);
+  const before = await firstSlideLayers(page);
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+  const dots = panel(page).getByRole('group', { name: 'Glow positions' }).getByRole('button');
+  const count = await dots.count();
+  await panel(page).getByRole('button', { name: 'Add glow' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(dots.nth(count)).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(dots).toHaveCount(count);
+  await expect(dots.nth(count - 1)).toBeFocused();
+
+  await page.getByTestId('slide-caption').nth(1).click({ modifiers: ['Shift'] });
+  await panel(page).getByRole('radio', { name: 'Panorama' }).check();
+  await panel(page).getByRole('button', { name: 'Remove from panorama' }).focus();
+  await holdKey(page, 'Enter');
+  await page.keyboard.press('Enter');
+  await expect(panel(page)).toBeFocused();
+  await expect(panel(page).getByRole('radio', { name: 'Panorama' })).not.toBeChecked();
+  await page.keyboard.press('Delete');
+  expect(await firstSlideLayers(page)).toEqual(before);
+});
+
+test('still deletes nothing on the slide with Delete on Add glow after the window lost the focus and got it back', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addRectangle(page);
+  const before = await firstSlideLayers(page);
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+  const dots = panel(page).getByRole('group', { name: 'Glow positions' }).getByRole('button');
+  while ((await dots.count()) > 1) await panel(page).getByRole('button', { name: 'Remove glow' }).click();
+  await dots.first().focus();
+  await page.keyboard.down('Delete');
+  const add = panel(page).getByRole('button', { name: 'Add glow' });
+  await expect(add).toBeFocused();
+  // The test tools keep the page focused, so this sends the events of a window switch: the element stays the active one.
+  await add.evaluate((node) => {
+    node.dispatchEvent(new FocusEvent('blur'));
+    window.dispatchEvent(new FocusEvent('blur'));
+    window.dispatchEvent(new FocusEvent('focus'));
+    node.dispatchEvent(new FocusEvent('focus'));
+  });
+  await page.keyboard.up('Delete');
+  await page.keyboard.press('Delete');
+  expect(await firstSlideLayers(page)).toEqual(before);
+  // The key let go elsewhere is not held any more: Enter, pressed and repeated, works as on any button.
+  await page.keyboard.press('Enter');
+  await expect(dots).toHaveCount(1);
+});
+
+test('gives the focus to the Image style when undo takes away the only image and its controls', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  await panel(page).getByRole('radio', { name: 'Image' }).check();
+  await panel(page).getByTestId('background-image-file').setInputFiles({ name: 'p.png', mimeType: 'image/png', buffer: Buffer.from(tinyPng, 'base64') });
+  const images = panel(page).getByRole('group', { name: 'Library images' }).getByRole('button');
+  await expect(images).toHaveCount(1);
+  await images.first().focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(images).toHaveCount(0);
+  await expect(panel(page).getByRole('radio', { name: 'Image' })).toBeFocused();
+});
+
+const step = async (id: 'edit.undo' | 'edit.redo', how: 'key' | 'menu'): Promise<void> => {
+  if (how === 'key') await launched?.page.keyboard.press(id === 'edit.undo' ? 'ControlOrMeta+z' : 'ControlOrMeta+Shift+z');
+  else
+    await launched?.app.evaluate(({ Menu }, item) => {
+      Menu.getApplicationMenu()?.getMenuItemById(item)?.click();
+    }, id);
+};
+
+for (const how of ['key', 'menu'] as const) {
+  for (const key of ['Delete', 'ArrowRight']) {
+    test(`leaves the selected layer alone when ${key} follows a removed glow and its undo and redo by ${how}`, async () => {
+      launched = await launch();
+      const { page } = launched;
+      await addRectangle(page);
+      const before = await firstSlideLayers(page);
+      await open(page);
+      await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+      const dots = panel(page).getByRole('group', { name: 'Glow positions' }).getByRole('button');
+      while ((await dots.count()) > 1) await panel(page).getByRole('button', { name: 'Remove glow' }).click();
+      await dots.first().focus();
+      await page.keyboard.press('Delete');
+      for (const [id, glows] of [['edit.undo', 1], ['edit.redo', 0]] as const) {
+        await step(id, how);
+        await expect(dots).toHaveCount(glows);
+        await expect(panel(page).getByRole('button', { name: 'Add glow' })).toBeFocused();
+        await page.keyboard.press(key);
+        expect(await firstSlideLayers(page)).toEqual(before);
+      }
+    });
+  }
+}
+
+// Leaves the focus on Add glow, with the shapes on the slide as they are.
+const removeLastGlow = async (page: Page): Promise<void> => {
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+  const dots = panel(page).getByRole('group', { name: 'Glow positions' }).getByRole('button');
+  while ((await dots.count()) > 1) await panel(page).getByRole('button', { name: 'Remove glow' }).click();
+  await dots.first().focus();
+  await page.keyboard.press('Delete');
+  await expect(panel(page).getByRole('button', { name: 'Add glow' })).toBeFocused();
+};
+
+for (const [name, edit] of [['Hide', 'ControlOrMeta+Shift+h'], ['Send to back', 'ControlOrMeta+[']] as const) {
+  test(`leaves the selected layer alone when an arrow and Delete follow a removed glow and ${name}`, async () => {
+    launched = await launch();
+    const { page } = launched;
+    await addRectangle(page);
+    await addRectangle(page);
+    const before = await firstSlideLayers(page);
+    await removeLastGlow(page);
+    await page.keyboard.press(edit);
+    const edited = await firstSlideLayers(page);
+    expect(edited).not.toEqual(before);
+    for (const key of ['ArrowRight', 'Delete']) {
+      await page.keyboard.press(key);
+      expect(await firstSlideLayers(page)).toEqual(edited);
+    }
+  });
+}
+
+test('lets Delete remove the copy that Duplicate selects after a removed glow, also when an undo came before', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addRectangle(page);
+  const before = await firstSlideLayers(page);
+  await addRectangle(page);
+  await step('edit.undo', 'key');
+  await expect.poll(() => firstSlideLayers(page)).toEqual(before);
+  await removeLastGlow(page);
+  await page.keyboard.press('ControlOrMeta+d');
+  expect(await firstSlideLayers(page)).toHaveLength(2);
+  await expect(panel(page).getByRole('button', { name: 'Add glow' })).toBeFocused();
+  await page.keyboard.press('Delete');
+  expect(await firstSlideLayers(page)).toEqual(before);
+});
+
+test('lets Delete remove every layer after a removed glow and Select All, also when all were selected already', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addRectangle(page);
+  await removeLastGlow(page);
+  await page.keyboard.press('ControlOrMeta+a');
+  await expect(panel(page).getByRole('button', { name: 'Add glow' })).toBeFocused();
+  await page.keyboard.press('Delete');
+  expect(await firstSlideLayers(page)).toEqual([]);
+});
+
+test('leaves a layer that redo brings back selected alone when Delete follows on the style choice', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addRectangle(page);
+  const before = await firstSlideLayers(page);
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+  await panel(page).getByRole('group', { name: 'Glow positions' }).getByRole('button').first().focus();
+  await step('edit.undo', 'key');
+  await expect(panel(page).getByRole('radio', { name: 'Mesh' })).toBeFocused();
+  await step('edit.undo', 'key');
+  await expect.poll(() => firstSlideLayers(page)).toEqual([]);
+  await step('edit.redo', 'key');
+  await expect.poll(() => firstSlideLayers(page)).toEqual(before);
+  await page.keyboard.press('Delete');
+  expect(await firstSlideLayers(page)).toEqual(before);
+});
+
+test('lets the arrows change the style after undo gives its choice the focus, and leaves the slide alone', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addRectangle(page);
+  const before = await firstSlideLayers(page);
+  await open(page);
+  const style = (name: string) => panel(page).getByRole('radio', { name, exact: true });
+  for (const [name, item, next] of [['Mesh', '.glow-dot', 'Image'], ['Gradient', '.stop-handle', 'Mesh']] as const) {
+    await style(name).check();
+    await panel(page).locator(item).first().focus();
+    await step('edit.undo', 'key');
+    await expect(style(name)).toBeFocused();
+    await expect(style(name)).not.toBeChecked();
+    await page.keyboard.press('Delete');
+    expect(await firstSlideLayers(page)).toEqual(before);
+    await page.keyboard.press('ArrowRight');
+    await expect(style(next)).toBeFocused();
+    await expect(style(next)).toBeChecked();
+    expect(await firstSlideLayers(page)).toEqual(before);
+    await style('Solid').check();
+  }
+});
+
+test('lets Delete remove the selected layer again once the focus has left Add glow and come back', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addRectangle(page);
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+  const dots = panel(page).getByRole('group', { name: 'Glow positions' }).getByRole('button');
+  while ((await dots.count()) > 1) await panel(page).getByRole('button', { name: 'Remove glow' }).click();
+  await dots.first().focus();
+  await page.keyboard.press('Delete');
+  await expect(panel(page).getByRole('button', { name: 'Add glow' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(panel(page).getByRole('button', { name: 'Add glow' })).toBeFocused();
+  await page.keyboard.press('Delete');
+  expect(await firstSlideLayers(page)).toEqual([]);
+});
+
+test('removes one glow or stop for one held key and adds none, and keeps the focus on an add button at its limit', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+  const dots = panel(page).getByRole('group', { name: 'Glow positions' }).getByRole('button');
+  const add = panel(page).getByRole('button', { name: 'Add glow' });
+  while ((await dots.count()) < 5) await add.click();
+  await expect(add).toBeDisabled();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(dots).toHaveCount(4);
+  await add.focus();
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(dots).toHaveCount(5);
+  await expect(add).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dots).toHaveCount(5);
+  await dots.first().focus();
+  await holdKey(page, 'Delete');
+  await expect(dots).toHaveCount(4);
+  const remove = panel(page).getByRole('button', { name: 'Remove glow' });
+  for (const left of [3, 2, 1, 0]) {
+    await remove.focus();
+    await holdKey(page, 'Enter');
+    await expect(dots).toHaveCount(left);
+  }
+  await expect(add).toBeFocused();
+
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  const stops = panel(page).getByRole('group', { name: 'Colour stops' }).getByRole('slider');
+  const addStop = panel(page).getByRole('button', { name: 'Add stop' });
+  while ((await stops.count()) < 5) await addStop.click();
+  await stops.first().focus();
+  await holdKey(page, 'Delete');
+  await expect(stops).toHaveCount(4);
+  await panel(page).getByRole('button', { name: 'Remove stop' }).focus();
+  await holdKey(page, 'Enter');
+  await expect(stops).toHaveCount(3);
+  // The arrows keep repeating on the stop that took the focus.
+  const at = Number(await stops.last().getAttribute('aria-valuenow'));
+  await stops.last().focus();
+  await holdKey(page, 'ArrowLeft');
+  await expect(stops.last()).toHaveAttribute('aria-valuenow', String(at - 4));
+});
+
+test('gives the focus of a removed stop to the next stop, and to the previous one after the last', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addRectangle(page);
+  const before = await firstSlideLayers(page);
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  const stop = (number: number) => panel(page).getByRole('slider', { name: `Stop ${String(number)}`, exact: true });
+  const add = panel(page).getByRole('button', { name: 'Add stop' });
+  await add.click();
+  await add.click();
+  await stop(2).focus();
+  await pauseClock(page);
+  await page.keyboard.press('Delete');
+  await expect(stop(2)).toBeFocused();
+  await expect(stop(2)).toHaveAttribute('aria-valuenow', '50');
+  await stop(3).focus();
+  await page.keyboard.press('Delete');
+  await expect(stop(2)).toBeFocused();
+  await page.keyboard.press('Delete');
+  await expect(stop(2)).toBeFocused();
+  expect(await firstSlideLayers(page)).toEqual(before);
+});
+
+test('keeps a position typed for a stop or a glow on it when the pointer then adds a stop or takes another one', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  await panel(page).getByRole('button', { name: 'Add stop' }).click();
+  const bar = panel(page).getByRole('group', { name: 'Colour stops' });
+  const stops = async () => {
+    const fill = await fillOf(page);
+    return fill?.type === 'gradient' ? fill.stops.map((stop) => stop.position) : [];
+  };
+  const position = panel(page).getByRole('spinbutton', { name: 'Stop 3 position' });
+  await position.fill('40');
+  await bar.scrollIntoViewIfNeeded();
+  const box = await stillBox(page, bar);
+  await page.mouse.click(box.x + box.width * 0.9, box.y + box.height / 2);
+  await expect(panel(page).getByRole('slider', { name: 'Stop 4' })).toBeFocused();
+  const [first, second, third, added] = await stops();
+  expect([first, second, third]).toEqual([0, 1, 0.4]);
+  expect(added).toBeCloseTo(0.9, 1);
+
+  await panel(page).getByRole('slider', { name: 'Stop 3' }).focus();
+  await position.fill('60');
+  await panel(page).getByRole('slider', { name: 'Stop 4' }).click();
+  expect((await stops()).slice(0, 3)).toEqual([0, 1, 0.6]);
+  expect((await stops())[3]).toBeCloseTo(0.9, 1);
+
+  await panel(page).getByRole('radio', { name: 'Mesh' }).check();
+  const dots = panel(page).getByRole('group', { name: 'Glow positions' }).getByRole('button');
+  await panel(page).getByRole('button', { name: 'Add glow' }).click();
+  await dots.first().focus();
+  const glows = async () => {
+    const fill = await fillOf(page);
+    return fill?.type === 'mesh' ? fill.glows.map((glow) => glow.x) : [];
+  };
+  const rest = (await glows()).slice(1);
+  await panel(page).getByRole('spinbutton', { name: 'Glow X' }).fill('33');
+  await dots.nth(1).click();
+  expect(await glows()).toEqual([0.33, ...rest]);
+});
+
+test('commits a typed stop position when the bar is clicked with no room for another stop', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Gradient' }).check();
+  const add = panel(page).getByRole('button', { name: 'Add stop' });
+  for (let count = 2; count < 16; count += 1) await add.click();
+  await expect(add).toBeDisabled();
+  const bar = panel(page).getByRole('group', { name: 'Colour stops' });
+  const position = panel(page).getByRole('spinbutton', { name: 'Stop 16 position' });
+  await position.fill('97');
+  await bar.scrollIntoViewIfNeeded();
+  const box = await stillBox(page, bar);
+  // The first point of the bar that no handle covers.
+  const bare = await bar.evaluate((node) => {
+    const area = node.getBoundingClientRect();
+    for (let x = area.left + 1; x < area.right; x += 1) if (document.elementFromPoint(x, area.top + area.height / 2) === node) return x;
+    return null;
+  });
+  if (bare === null) throw new Error('no bare part of the bar');
+  await page.mouse.click(bare, box.y + box.height / 2);
+  await expect(position).not.toBeFocused();
+  const fill = await fillOf(page);
+  expect(fill?.type === 'gradient' && fill.stops).toHaveLength(16);
+  expect(fill?.type === 'gradient' && fill.stops[15]?.position).toBe(0.97);
 });
 
 test('adds a stop where the bar is clicked and moves a stop by dragging, one undo step per drag', async () => {

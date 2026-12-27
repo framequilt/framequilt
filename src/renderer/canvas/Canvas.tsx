@@ -54,6 +54,7 @@ export type CanvasHandle = {
   toggleSnap: () => void;
   act: (action: LayerAction) => void;
   nudge: (direction: NudgeDirection, large: boolean) => void;
+  focusCurrentSlide: () => void;
 };
 
 type Props = { ref?: Ref<CanvasHandle>; canPaste: boolean; onPaste: () => void };
@@ -314,7 +315,17 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
     },
     [store],
   );
-  useImperativeHandle(ref, () => ({ zoomIn, zoomOut, zoomFit, toggleGuides, toggleSnap, act, nudge }), [zoomIn, zoomOut, zoomFit, toggleGuides, toggleSnap, act, nudge]);
+  const focusSlide = useCallback((id: Id) => {
+    options.current.get(id)?.focus({ preventScroll: true });
+  }, []);
+  const focusCurrentSlide = useCallback(() => {
+    focusSlide(store.getState().slideId);
+  }, [store, focusSlide]);
+  useImperativeHandle(
+    ref,
+    () => ({ zoomIn, zoomOut, zoomFit, toggleGuides, toggleSnap, act, nudge, focusCurrentSlide }),
+    [zoomIn, zoomOut, zoomFit, toggleGuides, toggleSnap, act, nudge, focusCurrentSlide],
+  );
 
   useEffect(() => {
     const node = viewport.current;
@@ -364,9 +375,6 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
 
   const spec = sizeId === undefined ? undefined : getSize(sizeId);
   const insets = safeAreaFor(spec, design);
-  const focusSlide = useCallback((id: Id) => {
-    options.current.get(id)?.focus({ preventScroll: true });
-  }, []);
   const closeMenu = useCallback(() => {
     setMenu(null);
     focusSlide(slideId);

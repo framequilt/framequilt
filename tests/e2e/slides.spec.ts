@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { holdKey } from './keys';
 import { close, editorStore, launch, type Launched } from './launch';
 import { canvasCorner, strayMove } from './pointer';
 
@@ -52,6 +53,28 @@ test('adds, duplicates, renames and deletes slides from the slide menu, each one
     expect(await slideNames(page)).toHaveLength(length);
   }
   expect(await slideNames(page)).toEqual(['Slide 1']);
+});
+
+test('focuses the next slide after a delete, the previous one after the last, and the current one when undo takes the focused slide', async () => {
+  launched = await launch();
+  const { page } = launched;
+  const slides = page.getByRole('listbox', { name: 'Slides' }).getByRole('option');
+  for (let count = 0; count < 3; count += 1) await page.getByRole('button', { name: 'Add slide', exact: true }).click();
+  await expect(slides).toHaveCount(4);
+  await slides.last().click();
+  await slides.last().focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(slides).toHaveCount(3);
+  await expect(currentSlide(page)).toBeFocused();
+  for (const [index, name] of [[1, 'Slide 3'], [1, 'Slide 1']] as const) {
+    const left = (await slides.count()) - 1;
+    await page.getByTestId('slide-caption').nth(index).click({ button: 'right' });
+    await page.keyboard.press('End');
+    await holdKey(page, 'Enter');
+    await expect(slides).toHaveCount(left);
+    await expect(currentSlide(page)).toBeFocused();
+    await expect(currentSlide(page)).toHaveAccessibleName(new RegExp(`^${name},`));
+  }
 });
 
 test('never deletes the last slide', async () => {

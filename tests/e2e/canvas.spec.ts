@@ -155,6 +155,22 @@ test('undoes and redoes through the buttons, the keyboard and the menu', async (
   await expect.poll(async () => (await pixelsOf(page)).hash).toBe(drawn.hash);
 });
 
+test('keeps the focus on Undo and Redo when the history ends under them', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await page.getByRole('tab', { name: 'Elements' }).click();
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+  const undo = page.getByRole('button', { name: /^Undo/ });
+  const redo = page.getByRole('button', { name: /^Redo/ });
+  for (const button of [undo, redo]) {
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await expect(button).toBeDisabled();
+    await expect(button).toBeFocused();
+  }
+});
+
 test('tells the menu to ignore only the undo and redo keys the page handles', async () => {
   launched = await launch();
   const { app, page } = launched;

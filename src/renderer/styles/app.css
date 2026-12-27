@@ -177,12 +177,6 @@ select {
   background: var(--warning);
 }
 
-.icon-button:disabled {
-  color: color-mix(in srgb, var(--text-muted) 45%, transparent);
-  background: transparent;
-  cursor: default;
-}
-
 .icon-button {
   display: inline-grid;
   place-items: center;
@@ -987,11 +981,6 @@ select {
   color: var(--text-muted);
 }
 
-.align-toolbar .instrument-button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
 .context-menu {
   position: fixed;
   z-index: 10;
@@ -1227,16 +1216,6 @@ select {
   display: flex;
   gap: 2px;
   color: var(--text-muted);
-}
-
-.layers-toolbar .instrument-button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.layers-toolbar .instrument-button:disabled:hover {
-  background: transparent;
-  color: inherit;
 }
 
 .layer-tree {
@@ -1631,8 +1610,8 @@ select {
   animation: popover-in var(--motion-fast) var(--ease-out);
 }
 
-/* The panel takes focus only from a press on its empty space; its controls show their own rings. */
-.popover:focus {
+/* A press on its empty space focuses the panel without a ring; focus moved there after a key shows one. */
+.popover:focus:not(:focus-visible) {
   outline: none;
 }
 
@@ -2336,7 +2315,9 @@ select {
   white-space: nowrap;
 }
 
-.icon-button[aria-disabled='true'] {
+/* Colour and not opacity, which would also fade the focus ring these buttons can still show. */
+.icon-button[aria-disabled='true'],
+.instrument-button[aria-disabled='true'] {
   color: color-mix(in srgb, var(--text-muted) 45%, transparent);
   background: transparent;
   cursor: default;
@@ -2506,11 +2487,6 @@ select {
   display: flex;
   gap: 2px;
   color: var(--text-muted);
-}
-
-.text-current-actions .instrument-button:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 
 .locked-note {
@@ -2918,8 +2894,10 @@ select {
   flex-wrap: wrap;
   gap: var(--space-1);
 }
-.background-buttons .action-button:disabled {
-  opacity: 0.5;
+.background-buttons .action-button[aria-disabled='true'] {
+  border-color: color-mix(in srgb, var(--control-border) 50%, transparent);
+  background: transparent;
+  color: color-mix(in srgb, var(--text) 50%, transparent);
   cursor: default;
 }
 .glow-pad {

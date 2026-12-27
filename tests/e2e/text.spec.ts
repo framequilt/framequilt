@@ -1,8 +1,9 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Layer, TextLayer } from '../../src/shared/model/types';
 import { pauseClock } from './clock';
+import { holdKey } from './keys';
 import { close, editorStore, launch, type Launched, root } from './launch';
 import { settle } from './settle';
 
@@ -196,7 +197,7 @@ test('keeps the refusal text in place and says it again through the live region 
   expect(await status.boundingBox()).toEqual(box);
 });
 
-test('keeps focus on the other move button when Move up or Move down reaches the end of the list', async () => {
+test('keeps focus on Move up or Move down when it reaches the end of the list', async () => {
   launched = await launch();
   const { page } = launched;
   await addText(page);
@@ -207,15 +208,18 @@ test('keeps focus on the other move button when Move up or Move down reaches the
   const up = section(page).getByRole('button', { name: 'Move up' });
   const down = section(page).getByRole('button', { name: 'Move down' });
   await up.focus();
-  await page.keyboard.press('Enter');
+  await holdKey(page, 'Enter');
   await expect(up).toBeDisabled();
-  await expect(down).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(down).toBeDisabled();
   await expect(up).toBeFocused();
+  await expect(list(page).getByRole('treeitem')).toHaveText(['First', 'Second']);
+  await down.focus();
+  await holdKey(page, 'Enter');
+  await expect(down).toBeDisabled();
+  await expect(down).toBeFocused();
+  await expect(list(page).getByRole('treeitem')).toHaveText(['Second', 'First']);
 });
 
-test('moves focus to the row of its text when undo or redo disables the focused move button', async () => {
+test('keeps focus on a move button that undo or redo disables, also when it then belongs to another text', async () => {
   launched = await launch();
   const { page } = launched;
   await addText(page);
@@ -226,21 +230,23 @@ test('moves focus to the row of its text when undo or redo disables the focused 
   const up = section(page).getByRole('button', { name: 'Move up' });
   const down = section(page).getByRole('button', { name: 'Move down' });
   await up.click();
-  await expect(down).toBeFocused();
+  await expect(up).toBeFocused();
+  await down.focus();
   await page.keyboard.press(`${mod}+z`);
   await expect(down).toBeDisabled();
-  await expect(row(page, 'First')).toBeFocused();
+  await expect(down).toBeFocused();
   await up.focus();
   await page.keyboard.press(`${mod}+Shift+z`);
   await expect(up).toBeDisabled();
-  await expect(row(page, 'First')).toBeFocused();
+  await expect(up).toBeFocused();
   await page.keyboard.press(`${mod}+z`);
   await page.keyboard.press(`${mod}+z`);
   await expect(list(page).getByRole('treeitem')).toHaveCount(2);
   await up.focus();
   await page.keyboard.press(`${mod}+z`);
   await expect(list(page).getByRole('treeitem')).toHaveCount(1);
-  await expect(row(page, 'First')).toBeFocused();
+  await expect(up).toBeDisabled();
+  await expect(up).toBeFocused();
 });
 
 test('shows the edit hint under the list once the list has a text', async () => {
@@ -447,6 +453,188 @@ test('leaves focus on the row that a key reaches right after a reorder by keys',
   await expect(list(page).locator('[role="treeitem"][tabindex="0"]')).toHaveText(['Beta']);
 });
 
+test('deletes the text of the focused row, not the selected layer, and gives the focus to the next, the previous, then Add text', async () => {
+  launched = await launch();
+  const { page } = launched;
+  for (const name of ['Alpha', 'Beta', 'Gamma']) {
+    await addText(page);
+    await setWording(page, name);
+  }
+  await page.getByRole('tab', { name: 'Elements' }).click();
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+  await openText(page);
+  await expect(list(page).getByRole('treeitem')).toHaveText(['Gamma', 'Beta', 'Alpha']);
+  await row(page, 'Beta').focus();
+  await pauseClock(page);
+  await page.keyboard.press('Delete');
+  await expect(list(page).getByRole('treeitem')).toHaveText(['Gamma', 'Alpha']);
+  await expect(row(page, 'Alpha')).toBeFocused();
+  await expect(list(page).locator('[role="treeitem"][tabindex="0"]')).toHaveText(['Alpha']);
+  await page.keyboard.press('Delete');
+  await expect(row(page, 'Gamma')).toBeFocused();
+  await page.keyboard.press('Delete');
+  const add = section(page).getByRole('button', { name: 'Add text' });
+  await expect(add).toBeFocused();
+  for (const key of ['Delete', 'Backspace', 'ArrowLeft']) await page.keyboard.press(key);
+  expect((await layers(page)).map((layer) => layer.type)).toEqual(['shape']);
+});
+
+test('keeps the focus in the section when an undo in the wording field takes its text away, and when Turn on auto-fit goes', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addText(page);
+  await page.keyboard.press(`${mod}+z`);
+  await expect(section(page).getByRole('button', { name: 'Add text' })).toBeFocused();
+  await addText(page);
+  await patchTexts(page, { autoFit: false });
+  await setWording(page, 'A headline far too long for its box, running on and on across many lines until it spills out');
+  await section(page).getByRole('button', { name: 'Turn on auto-fit' }).focus();
+  await holdKey(page, 'Enter');
+  for (const key of ['Enter', 'Enter', 'Space', 'Delete', 'Backspace']) await page.keyboard.press(key);
+  await expect(section(page)).toBeFocused();
+  expect(await texts(page)).toHaveLength(1);
+  expect(await firstText(page)).toMatchObject({ autoFit: true, content: { en: 'A headline far too long for its box, running on and on across many lines until it spills out' } });
+});
+
+test('gives the focus to the row beside a text that an undo from its wording field takes away, and leaves it on a control that stays', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addText(page);
+  await setWording(page, 'Alpha');
+  const add = async () => {
+    await section(page).getByRole('button', { name: 'Add text' }).click();
+    await expect(list(page).getByRole('treeitem')).toHaveCount(2);
+  };
+  await add();
+  await expect(wording(page)).toBeFocused();
+  await page.keyboard.press(`${mod}+z`);
+  await expect(list(page).getByRole('treeitem')).toHaveText(['Alpha']);
+  await expect(row(page, 'Alpha')).toBeFocused();
+  await add();
+  await fontTrigger(page).focus();
+  await page.keyboard.press(`${mod}+z`);
+  await expect(list(page).getByRole('treeitem')).toHaveText(['Alpha']);
+  await expect(fontTrigger(page)).toBeFocused();
+  // An undo that leaves the text there leaves the focus in the field.
+  await wording(page).focus();
+  await wording(page).pressSequentially('!');
+  await page.keyboard.press(`${mod}+z`);
+  await expect(wording(page)).toHaveValue('Alpha');
+  await expect(wording(page)).toBeFocused();
+});
+
+const moveUp = (page: Page) => section(page).getByRole('button', { name: 'Move up' });
+const weight = (page: Page) => section(page).getByRole('combobox', { name: 'Weight' });
+const canvasPoint = async (page: Page, x: number, y: number) => {
+  const box = await page.locator('[role="option"][aria-current="true"] canvas').boundingBox();
+  if (!box) throw new Error('no slide');
+  await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+};
+
+// Each of these takes away or disables the focused control without removing its text.
+for (const { name, from, act } of [
+  { name: 'Escape on Move up', from: moveUp, act: (page) => page.keyboard.press('Escape') },
+  { name: 'Escape on Move down', from: (page) => section(page).getByRole('button', { name: 'Move down' }), act: (page) => page.keyboard.press('Escape') },
+  { name: 'Select All on Move up', from: moveUp, act: (page) => page.keyboard.press(`${mod}+a`) },
+  { name: 'a pasted shape on Move up', from: moveUp, act: (page) => page.keyboard.press(`${mod}+v`) },
+  { name: 'Escape on a type control', from: weight, act: (page) => page.keyboard.press('Escape') },
+  { name: 'Select All with another font on the weight', from: weight, act: (page) => page.keyboard.press(`${mod}+a`) },
+  { name: 'Deselect in the application menu on Move up', from: moveUp, act: async () => {
+    await launched?.app.evaluate(({ Menu }) => { Menu.getApplicationMenu()?.getMenuItemById('edit.deselect')?.click(); });
+  } },
+] satisfies { name: string; from: (page: Page) => Locator; act: (page: Page) => Promise<void> }[]) {
+  test(`gives the focus to the row of the text after ${name}`, async () => {
+    launched = await launch();
+    const { page } = launched;
+    for (const label of ['Alpha', 'Beta', 'Gamma']) {
+      await addText(page);
+      await setWording(page, label);
+    }
+    await (await editorStore(page)).evaluate((store) => {
+      const first = store.getState().project.slides[0]?.layers[0];
+      if (first) store.dispatch({ type: 'setLayerProps', layerIds: [first.id], patch: { type: 'text', fontId: 'caveat' } });
+    });
+    await page.getByRole('tab', { name: 'Elements' }).click();
+    await page.getByRole('button', { name: 'Rectangle' }).click();
+    await page.keyboard.press(`${mod}+c`);
+    await openText(page);
+    await row(page, 'Beta').click();
+    await from(page).focus();
+    await act(page);
+    await expect(row(page, 'Beta')).toBeFocused();
+  });
+}
+
+test('keeps the focus on Move up when Duplicate selects the copy, and gives it to Add text when another slide is shown', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addText(page);
+  await moveUp(page).focus();
+  await page.keyboard.press(`${mod}+d`);
+  await expect(list(page).getByRole('treeitem')).toHaveCount(2);
+  await expect(moveUp(page)).toBeFocused();
+  await (await editorStore(page)).evaluate((store) => { store.dispatch({ type: 'addSlide', name: 'Slide 2' }); });
+  await expect(list(page)).toBeHidden();
+  await expect(section(page).getByRole('button', { name: 'Add text' })).toBeFocused();
+});
+
+test('gives the focus to what was used when another slide or size takes the focused button away', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await (await editorStore(page)).evaluate((store) => {
+    const phone = store.getState().project.sizeGroups[0];
+    if (!phone) return;
+    store.dispatch({ type: 'addSlide', name: 'Slide 2' });
+    store.dispatch({ type: 'addSizeGroup', group: { label: 'Tablet', designSpace: phone.designSpace, targetSizeIds: phone.targetSizeIds }, slideName: 'Tablet 1' });
+    store.dispatch({ type: 'setSizeGroup', groupId: phone.id });
+    store.dispatch({ type: 'setCurrentSlide', slideId: store.getState().project.slides[0]?.id ?? '' });
+  });
+  await addText(page);
+  await moveUp(page).focus();
+  await page.getByTestId('slide-caption').nth(1).click();
+  await expect(moveUp(page)).toHaveCount(0);
+  await expect(page.getByRole('listbox', { name: 'Slides' }).getByRole('option').nth(1)).toBeFocused();
+
+  await addText(page);
+  await moveUp(page).focus();
+  const size = page.getByRole('button', { name: /^Size group:/ });
+  await size.click();
+  await page.getByRole('menuitemradio', { name: 'Tablet' }).click();
+  await expect(moveUp(page)).toHaveCount(0);
+  await expect(size).toHaveAccessibleName('Size group: Tablet');
+  await expect(size).toBeFocused();
+});
+
+test('gives the focus to the slide after a click there takes the focused button away, so Delete removes the clicked layer', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await page.getByRole('tab', { name: 'Elements' }).click();
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+  await addText(page);
+  await moveUp(page).focus();
+  const slide = page.getByRole('listbox', { name: 'Slides' }).getByRole('option').first();
+  await canvasPoint(page, 0.02, 0.02);
+  await expect(moveUp(page)).toHaveCount(0);
+  await expect(slide).toBeFocused();
+  await canvasPoint(page, 0.5, 0.5);
+  await expect(slide).toBeFocused();
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await layers(page)).length).toBe(1);
+});
+
+test('deletes one text for one held key', async () => {
+  launched = await launch();
+  const { page } = launched;
+  for (const name of ['Alpha', 'Beta', 'Gamma']) {
+    await addText(page);
+    await setWording(page, name);
+  }
+  await row(page, 'Gamma').focus();
+  await holdKey(page, 'Delete');
+  await expect(list(page).getByRole('treeitem')).toHaveText(['Beta', 'Alpha']);
+  await expect(row(page, 'Beta')).toBeFocused();
+});
+
 test('imports a font, lists it under Your fonts, applies it in one step and draws with it; the same file twice is one font', async () => {
   launched = await launch();
   const { page } = launched;
@@ -501,6 +689,21 @@ test('refuses hostile font files with their names and reasons, without a crash o
   await expect(undo(page)).toHaveAccessibleName('Undo Add layer');
   await fontPopover(page).getByRole('button', { name: 'Dismiss the list of fonts not added' }).click();
   await expect(refused).toBeHidden();
+});
+
+test('gives the focus to the font popover when the list of refused fonts is dismissed, and picks no font with the same key', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addText(page);
+  await fontTrigger(page).click();
+  await fontPopover(page).getByTestId('import-font').setInputFiles({ name: 'bad.woff2', mimeType: 'font/woff2', buffer: Buffer.from('no font') });
+  const before = (await firstText(page)).fontId;
+  await fontPopover(page).getByRole('button', { name: 'Dismiss the list of fonts not added' }).focus();
+  await holdKey(page, 'Enter');
+  await page.keyboard.press('Enter');
+  await expect(fontPopover(page)).toBeFocused();
+  expect(await fontPopover(page).evaluate((node) => getComputedStyle(node).outlineStyle)).toBe('solid');
+  expect((await firstText(page)).fontId).toBe(before);
 });
 
 test('draws a text whose font is missing in the default font and names the font in the warnings', async () => {
@@ -851,12 +1054,14 @@ for (const count of [1, 3, 10]) {
       await expect(list).toBeFocused();
       const items = list.getByRole('listitem');
       // Chromium drops a scroll key that comes after the last frame of a key's scroll and before its scrollend, on any page.
-      const end = await list.evaluateHandle((node) => ({
-        rested: node.scrollHeight > node.clientHeight ? new Promise((resolve) => { node.addEventListener('scrollend', resolve, { once: true }); }) : undefined,
-      }));
+      const scroll = await list.evaluateHandle((node) => {
+        const state = { rested: node.scrollHeight <= node.clientHeight };
+        node.addEventListener('scrollend', () => { state.rested = true; }, { once: true });
+        return state;
+      });
       await page.keyboard.press('End');
       await expect(items.last()).toBeInViewport({ ratio: 1 });
-      await end.evaluate(async ({ rested }) => { await rested; });
+      await expect.poll(() => scroll.evaluate(({ rested }) => rested), { message: 'the scroll to the end of the list has ended' }).toBe(true);
       await page.keyboard.press('Home');
       await expect(items.first()).toBeInViewport({ ratio: 1 });
       await page.keyboard.press('Escape');

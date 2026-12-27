@@ -29,10 +29,12 @@ import { canAct, type LayerAction } from './canvas/actions';
 import { ContextMenu, type MenuItem } from './canvas/ContextMenu';
 import { useEditorState, useEditorStore } from './editor';
 import { EmptyState } from './EmptyState';
+import { focusAfterRemoval } from './focus-after-removal';
 import { announcePosition, runLayerAction } from './layer-actions';
 import { dropIndex, groupChoices, keyMove, outOfGroup, treeDrop, treeRows, type KeyMove, type TreeDrop, type TreeRow } from './layer-tree';
 import { followPointer } from './pointer';
 import { parentOf, rootsOf } from './state/tree';
+import { unavailableWhen } from './unavailable';
 
 type DropMark = 'above' | 'below' | 'into';
 type Menu = { at: { x: number; y: number }; kind: 'layer' | 'slides' | 'groups' };
@@ -209,6 +211,7 @@ export const LayersPanel = () => {
   const [dropAt, setDropAt] = useState<{ id: Id; mark: DropMark } | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const tree = useRef<HTMLDivElement>(null);
+  const copyTo = useRef<HTMLButtonElement>(null);
   const anchor = useRef<Id | null>(null);
   const drag = useRef<{ pointerId: number; y: number; started: boolean; moving: Id[]; drop: TreeDrop | null } | null>(null);
   const stopFollowing = useRef<(() => void) | null>(null);
@@ -480,13 +483,9 @@ export const LayersPanel = () => {
         case 'Backspace': {
           if (command || event.shiftKey) return false;
           if (!store.getState().selection.includes(id)) select(row, 'only');
-          const gone = new Set(store.getState().selection);
-          act('delete');
-          const after = treeRows(store.getState().project.slides.find((candidate) => candidate.id === slideId)?.layers ?? [], collapsed);
-          const next = rows.slice(index + 1).find((candidate) => !gone.has(candidate.layer.id) && after.some((left) => left.layer.id === candidate.layer.id))
-            ?? rows.slice(0, index).reverse().find((candidate) => after.some((left) => left.layer.id === candidate.layer.id));
-          if (next) focusRow(next.layer.id);
-          else document.getElementById('panel-layers')?.focus();
+          focusAfterRemoval(() => {
+            act('delete');
+          }, document.getElementById(`layer-row-${id}`));
           return true;
         }
         case 'ContextMenu':
@@ -529,17 +528,28 @@ export const LayersPanel = () => {
   ];
 
   const slideNumber = project.slides.filter((candidate) => candidate.groupId === sizeGroupId).findIndex((candidate) => candidate.id === slideId) + 1;
-  const toolbarAct = (action: LayerAction) => () => {
-    act(action);
+  const toolbarAct = (action: LayerAction) =>
+    unavailableWhen(!canAct(state, action), () => {
+      act(action);
+    });
+  // Delete hands the focus to the list; the row in the place of the deleted one takes it.
+  const toolbarDelete = (): void => {
+    const row = selected.has(tabStop ?? '') ? tabStop : (rows.find((candidate) => selected.has(candidate.layer.id))?.layer.id ?? tabStop);
+    focusAfterRemoval(
+      () => {
+        act('delete');
+      },
+      row === null ? null : document.getElementById(`layer-row-${row}`),
+    );
   };
 
   return (
     <div className="layers-panel">
       <div className="layers-toolbar" role="toolbar" aria-label={t('layers.toolbar')}>
-        <button type="button" className="instrument-button" aria-label={t('contextMenu.group')} title={t('contextMenu.group')} disabled={!canAct(state, 'group')} onClick={toolbarAct('group')}>
+        <button type="button" className="instrument-button" aria-label={t('contextMenu.group')} title={t('contextMenu.group')} {...toolbarAct('group')}>
           <Group size={16} strokeWidth={1.75} aria-hidden="true" />
         </button>
-        <button type="button" className="instrument-button" aria-label={t('contextMenu.ungroup')} title={t('contextMenu.ungroup')} disabled={!canAct(state, 'ungroup')} onClick={toolbarAct('ungroup')}>
+        <button type="button" className="instrument-button" aria-label={t('contextMenu.ungroup')} title={t('contextMenu.ungroup')} {...toolbarAct('ungroup')}>
           <Ungroup size={16} strokeWidth={1.75} aria-hidden="true" />
         </button>
         <button
@@ -548,15 +558,15 @@ export const LayersPanel = () => {
           aria-label={t('layers.copyToSlide')}
           title={t('layers.copyToSlide')}
           aria-haspopup="menu"
-          disabled={selection.length === 0 || otherSlides.length === 0}
-          onClick={(event) => {
-            const box = event.currentTarget.getBoundingClientRect();
-            openSlidesMenu({ x: box.left, y: box.bottom + 4 });
-          }}
+          ref={copyTo}
+          {...unavailableWhen(selection.length === 0 || otherSlides.length === 0, () => {
+            const box = copyTo.current?.getBoundingClientRect();
+            if (box) openSlidesMenu({ x: box.left, y: box.bottom + 4 });
+          })}
         >
           <CopyPlus size={16} strokeWidth={1.75} aria-hidden="true" />
         </button>
-        <button type="button" className="instrument-button" aria-label={t('contextMenu.delete')} title={t('contextMenu.delete')} disabled={!canAct(state, 'delete')} onClick={toolbarAct('delete')}>
+        <button type="button" className="instrument-button" aria-label={t('contextMenu.delete')} title={t('contextMenu.delete')} {...unavailableWhen(!canAct(state, 'delete'), toolbarDelete)}>
           <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </div>
@@ -570,6 +580,10 @@ export const LayersPanel = () => {
           aria-label={t('layers.treeLabel', { number: slideNumber })}
           aria-multiselectable="true"
           onKeyDown={onKeyDown}
+          // Focus also arrives from a removal, and the tab stop goes with it.
+          onFocus={(event) => {
+            if (event.target.role === 'treeitem') setFocusId(event.target.dataset['layerId'] ?? null);
+          }}
         >
           {rows.map((row) => (
             <LayerRow
@@ -611,12 +625,18 @@ export const LayersPanel = () => {
               closeMenu();
               return;
             }
-            setMenu(null);
-            if (id === 'rename' && focused) setRenaming(focused.layer.id);
-            else {
-              act(id as LayerAction);
-              if (tabStop !== null) focusRow(tabStop);
+            if (id === 'rename' && focused) {
+              setMenu(null);
+              setRenaming(focused.layer.id);
+              return;
             }
+            focusAfterRemoval(
+              () => {
+                setMenu(null);
+                act(id as LayerAction);
+              },
+              tabStop === null ? null : document.getElementById(`layer-row-${tabStop}`),
+            );
           }}
           onClose={closeMenu}
         />

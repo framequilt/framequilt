@@ -357,6 +357,7 @@ export const BackgroundPanel = () => {
             return (
               <label key={style} className="background-style">
                 <input
+                  id={`background-style-${style}`}
                   type="radio"
                   name="background-style"
                   checked={shownStyle === style}

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { AlignEdge } from '../state/selection';
+import { unavailableWhen } from '../unavailable';
 
 type Props = { count: number; onAlign: (edge: AlignEdge) => void; onDistribute: (axis: 'horizontal' | 'vertical') => void };
 
@@ -55,10 +56,9 @@ export const AlignToolbar = ({ count, onAlign, onDistribute }: Props) => {
           className="instrument-button"
           aria-label={t(`align.distribute.${axis}`)}
           title={t(`align.distribute.${axis}`)}
-          disabled={count < 3}
-          onClick={() => {
+          {...unavailableWhen(count < 3, () => {
             onDistribute(axis);
-          }}
+          })}
         >
           <Icon size={16} strokeWidth={1.75} />
         </button>

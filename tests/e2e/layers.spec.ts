@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import { pauseClock } from './clock';
+import { holdKey } from './keys';
 import { close, editorStore, launch, type Launched } from './launch';
 import { perfLimit } from './limits';
 import { canvasCorner, strayMove } from './pointer';
@@ -76,6 +78,137 @@ test('lists the layers top first and works by keyboard alone', async () => {
   await expect(row(page, 'Rectangle')).toBeFocused();
   await page.getByRole('button', { name: 'Undo Delete' }).click();
   await expect(tree(page).getByRole('treeitem')).toHaveCount(4);
+});
+
+test('gives the focus to the next row, the previous row, then the section after Delete in the menu or the toolbar', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await threeShapes(page);
+  await row(page, 'Ellipse').click({ button: 'right' });
+  await pauseClock(page);
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await expect(tree(page).getByRole('treeitem')).toHaveText(['Box', 'Rectangle']);
+  await expect(row(page, 'Rectangle')).toBeFocused();
+  await expect(tree(page).locator('[role="treeitem"][tabindex="0"]')).toHaveText(['Rectangle']);
+  await page.keyboard.press('Space');
+  const remove = page.getByRole('toolbar', { name: 'Layer tools' }).getByRole('button', { name: 'Delete' });
+  await remove.focus();
+  await page.keyboard.press('Enter');
+  await expect(row(page, 'Box')).toBeFocused();
+  await page.keyboard.press('Space');
+  await remove.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('tabpanel', { name: 'Layers' })).toBeFocused();
+  await page.keyboard.press('Delete');
+  expect(await names(page)).toEqual([]);
+  await page.clock.runFor(1000);
+  await expect(page.getByRole('tabpanel', { name: 'Layers' })).toBeFocused();
+});
+
+test('keeps the focus in the list when Ungroup, Undo or Delete in the application menu takes the focused row away', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  await threeShapes(page);
+  await row(page, 'Box').click();
+  await row(page, 'Ellipse').click({ modifiers: ['Shift'] });
+  const bar = page.getByRole('toolbar', { name: 'Layer tools' });
+  await bar.getByRole('button', { name: 'Group', exact: true }).click();
+  await row(page, 'Group').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Ungroup' }).press('Enter');
+  await expect(row(page, 'Box')).toBeFocused();
+
+  await page.keyboard.press('Space');
+  await page.keyboard.press(`${mod}+d`);
+  const rows = tree(page).getByRole('treeitem');
+  await expect(rows).toHaveCount(4);
+  await rows.first().focus();
+  await page.keyboard.press(`${mod}+z`);
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toBeFocused();
+
+  await rows.first().press('Space');
+  await app.evaluate(({ Menu }) => {
+    Menu.getApplicationMenu()?.getMenuItemById('edit.delete')?.click();
+  });
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toBeFocused();
+});
+
+test('keeps the focus on a toolbar button that turns itself off, so more presses of Enter delete nothing', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await threeShapes(page);
+  await row(page, 'Box').click();
+  await row(page, 'Rectangle').click({ modifiers: ['Shift'] });
+  const bar = page.getByRole('toolbar', { name: 'Layer tools' });
+  const group = bar.getByRole('button', { name: 'Group', exact: true });
+  const ungroup = bar.getByRole('button', { name: 'Ungroup' });
+  const rows = tree(page).getByRole('treeitem');
+  await group.focus();
+  await holdKey(page, 'Enter');
+  await page.keyboard.press('Enter');
+  await expect(group).toBeFocused();
+  await expect(group).toBeDisabled();
+  await expect(rows).toHaveText(['Group', 'Box', 'Ellipse', 'Rectangle']);
+  await ungroup.click();
+  await expect(ungroup).toBeFocused();
+  await expect(ungroup).toBeDisabled();
+  for (let press = 0; press < 3; press += 1) await page.keyboard.press('Enter');
+  await expect(rows).toHaveText(['Box', 'Ellipse', 'Rectangle']);
+  await page.keyboard.press(`${mod}+z`);
+  await expect(rows).toHaveCount(4);
+  await group.focus();
+  await page.keyboard.press(`${mod}+z`);
+  await expect(rows).toHaveCount(3);
+  await expect(group).toBeFocused();
+});
+
+for (const how of ['Delete on the row', 'Enter on the toolbar button', 'Enter in the menu'] as const) {
+  test(`deletes one layer for one held key: ${how}`, async () => {
+    launched = await launch();
+    const { page } = launched;
+    await threeShapes(page);
+    await row(page, 'Box').click();
+    if (how === 'Enter on the toolbar button') await page.getByRole('toolbar', { name: 'Layer tools' }).getByRole('button', { name: 'Delete' }).focus();
+    if (how === 'Enter in the menu') {
+      await row(page, 'Box').click({ button: 'right' });
+      await page.keyboard.press('End');
+    }
+    await holdKey(page, how === 'Delete on the row' ? 'Delete' : 'Enter');
+    await expect(tree(page).getByRole('treeitem')).toHaveText(['Ellipse', 'Rectangle']);
+    await expect(row(page, 'Ellipse')).toBeFocused();
+    await expect(row(page, 'Ellipse')).toHaveAttribute('aria-selected', 'false');
+    // The next press is a new one and counts.
+    await page.keyboard.press('Delete');
+    await expect(tree(page).getByRole('treeitem')).toHaveText(['Rectangle']);
+  });
+}
+
+test('opens no menu from Copy to slide while nothing is selected', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await page.getByRole('button', { name: 'Add slide', exact: true }).click();
+  await page.getByRole('tab', { name: 'Layers' }).click();
+  const copy = page.getByRole('toolbar', { name: 'Layer tools' }).getByRole('button', { name: 'Copy to slide' });
+  await expect(copy).toBeDisabled();
+  await copy.focus();
+  for (const key of ['Enter', 'Space']) await page.keyboard.press(key);
+  await copy.click({ force: true });
+  await expect(page.getByRole('menu')).toHaveCount(0);
+});
+
+test('steps back through the history for as long as the undo keys are held', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await threeShapes(page);
+  await row(page, 'Box').click();
+  await page.keyboard.down(mod);
+  await holdKey(page, 'z');
+  await page.keyboard.up(mod);
+  // The rename of the top shape and the three shapes.
+  expect(await names(page)).toEqual([]);
+  await expect(page.getByRole('tabpanel', { name: 'Layers' })).toBeFocused();
 });
 
 test('moves a layer into and out of a group by keyboard alone, one undo step each, keeping its place', async () => {

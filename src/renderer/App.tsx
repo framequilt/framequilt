@@ -1,5 +1,6 @@
 import { Keyboard, PanelRightClose, PanelRightOpen, Settings as SettingsIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { IpcErrorCode, Result, Settings, SettingsPatch } from '../shared/ipc';
 import type { Layer } from '../shared/model/types';
@@ -10,6 +11,7 @@ import { Canvas, type CanvasHandle } from './canvas/Canvas';
 import { textDirection } from './direction';
 import { useEditorState, useEditorStore } from './editor';
 import { clipOf, pasteCommand } from './clipboard';
+import { endCanvasHold, followFocus } from './focus-after-removal';
 import { HistoryControls } from './HistoryControls';
 import { InspectorPanel } from './InspectorPanel';
 import { useHistoryNames } from './history-names';
@@ -99,6 +101,23 @@ export const App = () => {
   const state = useEditorState();
   const { selection } = state;
   const canvas = useRef<CanvasHandle>(null);
+  const follow = useRef<(() => void) | null>(null);
+  // Any command can take away or disable the focused control. The store reports a change before it is drawn.
+  useEffect(() => store.subscribe(() => { follow.current = followFocus(); }), [store]);
+  const stepping = useRef(false);
+  // The ids, because every edit writes the array again; undo and redo bring back a selection that nobody chose just now.
+  const selectionKey = selection.join();
+  useEffect(
+    () => () => {
+      if (!stepping.current) endCanvasHold();
+    },
+    [selectionKey],
+  );
+  // An effect, so a popover that closed has given the focus back first. React runs the effects of a store change with its draw, before the next key.
+  useEffect(() => {
+    follow.current?.();
+    follow.current = null;
+  }, [state]);
   const historyNames = useHistoryNames();
   const canUndo = store.canUndo();
   const canRedo = store.canRedo();
@@ -151,6 +170,13 @@ export const App = () => {
       if (copied.length > 0) setClip(copied);
       return copied.length > 0;
     };
+    const stepHistory = (step: () => void): void => {
+      const slide = document.activeElement?.closest('.strip-slide');
+      stepping.current = true;
+      flushSync(step);
+      stepping.current = false;
+      if (slide?.isConnected === false) canvas.current?.focusCurrentSlide();
+    };
     // Every editing action, from a key or the menu, takes this path; `large` is a Shift nudge.
     const run = (id: MenuActionId, large: boolean): void => {
       const textCommand = textCommands[id];
@@ -167,13 +193,15 @@ export const App = () => {
       if (id in nudges) canvas.current?.nudge(nudges[id as keyof typeof nudges], large);
       switch (id) {
         case 'edit.undo':
-          store.undo();
+          stepHistory(store.undo);
           break;
         case 'edit.redo':
-          store.redo();
+          stepHistory(store.redo);
           break;
         case 'edit.selectAll':
           store.dispatch({ type: 'selectAll' });
+          // A choice also when every layer was selected already, which changes no id.
+          endCanvasHold();
           break;
         case 'edit.deselect':
           store.dispatch({ type: 'clearSelection' });

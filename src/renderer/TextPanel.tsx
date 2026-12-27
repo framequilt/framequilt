@@ -1,6 +1,5 @@
 import { ArrowDown, ArrowUp, Plus, TextAlignCenter, TextAlignEnd, TextAlignStart, TriangleAlert, Type, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
-import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { formatAccelerator, pageShortcut } from '../shared/menu';
 import type { Colour, Id, Layer, Shadow, TextLayer } from '../shared/model/types';
@@ -15,6 +14,8 @@ import { EmptyState } from './EmptyState';
 import { safeAreaFor } from './engine/mapping';
 import { fontWeights, nearestWeight } from './font-picker';
 import { FontPicker, fontName, isolateName } from './FontPicker';
+import { focusAfterRemoval } from './focus-after-removal';
+import { runLayerAction } from './layer-actions';
 import type { TreeRow } from './layer-tree';
 import { newTextLayer } from './layers';
 import { LayerRow } from './LayersPanel';
@@ -24,6 +25,7 @@ import { sharedValue, type NumberRange } from './number-field';
 import { followPointer } from './pointer';
 import type { LayerPatch } from './state/commands';
 import { overflowIds, textLabel, textOrderAfterMove, textRows } from './text-list';
+import { unavailableWhen } from './unavailable';
 import { isUserFontId } from './user-fonts';
 
 type TextPatch = Extract<LayerPatch, { type: 'text' }>;
@@ -175,7 +177,7 @@ const TextEditor = ({ layer, code, focusNow, onFocused }: EditorProps) => {
   ];
 
   return (
-    <div className="text-editor">
+    <div className="text-editor" data-focus-item={`layer-row-${layer.id}`}>
       <label className="field-label" htmlFor="text-wording">
         {t('section.text.wording')}
       </label>
@@ -265,7 +267,7 @@ const TypeControls = ({ texts, editable, disabled }: ControlsProps) => {
   };
 
   return (
-    <div className="text-controls">
+    <div className="text-controls" data-focus-item={`layer-row-${ids[0] ?? ''}`}>
       <h3 className="section-subhead">{t('section.text.type')}</h3>
       <div className="style-row">
         <FontPicker
@@ -516,10 +518,6 @@ export const TextPanel = () => {
   const [focusRequest, setFocusRequest] = useState<Id | null>(null);
   const [full, setFull] = useState(false);
   const editHintId = useId();
-  const upButton = useRef<HTMLButtonElement>(null);
-  const downButton = useRef<HTMLButtonElement>(null);
-  // The text whose move button had focus, until focus goes somewhere else on purpose.
-  const moveFocus = useRef<Id | null>(null);
   const focused = useCallback(() => {
     setFocusRequest(null);
   }, []);
@@ -663,6 +661,11 @@ export const TextPanel = () => {
     [],
   );
 
+  // Focus also arrives from a removal, and the tab stop goes with it.
+  const onRowFocus = (event: FocusEvent<HTMLDivElement>): void => {
+    if (event.target.role === 'treeitem') setFocusId(event.target.dataset['layerId'] ?? null);
+  };
+
   const onListKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     const target = event.target;
     if (!(target instanceof HTMLElement && target.getAttribute('role') === 'treeitem')) return;
@@ -704,6 +707,14 @@ export const TextPanel = () => {
         case 'Enter':
           onStartEdit(row);
           return true;
+        case 'Delete':
+        case 'Backspace':
+          if (event.metaKey || event.ctrlKey || event.shiftKey) return false;
+          if (!store.getState().selection.includes(row.layer.id)) select(row, 'only');
+          focusAfterRemoval(() => {
+            runLayerAction(store, 'delete', t);
+          }, target);
+          return true;
         default:
           return false;
       }
@@ -727,33 +738,14 @@ export const TextPanel = () => {
     if (added) setFocusRequest(store.getState().selection[0] ?? null);
   };
 
-  const moveFocused = (): void => {
-    moveFocus.current = single?.id ?? null;
-  };
-  // A disabled or removed button loses focus by no choice of the user; the layout effect handles that.
-  const moveBlurred = (event: FocusEvent<HTMLButtonElement>): void => {
-    if (event.relatedTarget !== null || (event.currentTarget.isConnected && !event.currentTarget.disabled)) moveFocus.current = null;
-  };
-
   const singleIndex = single ? rows.findIndex((row) => row.layer.id === single.id) : -1;
-  // Runs when a move button can change its disabled state or disappear, not on every typed character.
-  useLayoutEffect(() => {
-    const id = moveFocus.current;
-    if (id === null) return;
-    const active = document.activeElement;
-    const lost = active === null || active === document.body || (active instanceof HTMLButtonElement && active.disabled);
-    if (!lost) return;
-    // An undo, redo or delete can disable or remove the focused move button, which drops focus to the page.
-    moveFocus.current = null;
-    (document.getElementById(`layer-row-${id}`) ?? document.querySelector<HTMLElement>('.text-list [role="treeitem"][tabindex="0"]'))?.focus();
-  }, [single?.id, singleIndex, rows.length]);
   const missingFont = single && warnings.some((warning) => warning.kind === 'missing-font' && warning.layerId === single.id);
   const missingFontName = single ? fontName(single.fontId, project.assets, t('font.unnamed')) : null;
 
   return (
     <div className="text-panel">
       <div className="section-actions">
-        <button type="button" className="action-button" onClick={add}>
+        <button type="button" className="action-button" data-focus-home onClick={add}>
           <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
           {t('section.text.add')}
         </button>
@@ -765,7 +757,7 @@ export const TextPanel = () => {
       {rows.length === 0 ? (
         <EmptyState icon={Type} title={t('section.text.emptyTitle')} body={t('section.text.emptyBody')} />
       ) : (
-        <div className="layer-tree text-list" role="tree" aria-label={t('section.text.list', { number: slideNumber })} aria-multiselectable="true" aria-describedby={editHintId} onKeyDown={onListKeyDown}>
+        <div className="layer-tree text-list" role="tree" aria-label={t('section.text.list', { number: slideNumber })} aria-multiselectable="true" aria-describedby={editHintId} onKeyDown={onListKeyDown} onFocus={onRowFocus}>
           {rows.map((row) => (
             <LayerRow
                 key={row.layer.id}
@@ -794,7 +786,7 @@ export const TextPanel = () => {
         </p>
       )}
       {single && (
-        <div className="text-current">
+        <div className="text-current" data-focus-item={`layer-row-${single.id}`}>
           <p className="text-current-label">{labelOf(single)}</p>
           <div className="text-current-actions">
             <button
@@ -802,18 +794,9 @@ export const TextPanel = () => {
               className="instrument-button"
               aria-label={t('section.text.moveUp')}
               title={t('section.text.moveUp')}
-              disabled={singleIndex <= 0}
-              ref={upButton}
-              onFocus={moveFocused}
-              onBlur={moveBlurred}
-              onClick={() => {
-                // The other button may be disabled until the move renders.
-                flushSync(() => {
-                  moveTo(single.id, singleIndex - 1);
-                });
-                // A button that disables itself drops focus to the page, so the other one takes it.
-                if (singleIndex - 1 <= 0) downButton.current?.focus();
-              }}
+              {...unavailableWhen(singleIndex <= 0, () => {
+                moveTo(single.id, singleIndex - 1);
+              })}
             >
               <ArrowUp size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -822,16 +805,9 @@ export const TextPanel = () => {
               className="instrument-button"
               aria-label={t('section.text.moveDown')}
               title={t('section.text.moveDown')}
-              disabled={singleIndex === rows.length - 1}
-              ref={downButton}
-              onFocus={moveFocused}
-              onBlur={moveBlurred}
-              onClick={() => {
-                flushSync(() => {
-                  moveTo(single.id, singleIndex + 1);
-                });
-                if (singleIndex + 1 >= rows.length - 1) upButton.current?.focus();
-              }}
+              {...unavailableWhen(singleIndex === rows.length - 1, () => {
+                moveTo(single.id, singleIndex + 1);
+              })}
             >
               <ArrowDown size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
