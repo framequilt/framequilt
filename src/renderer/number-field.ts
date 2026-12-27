@@ -12,9 +12,9 @@ const round = (value: number, precision: number): number => {
 export const clampTo = (value: number, range: NumberRange): number =>
   round(range.wrap ? range.wrap(value) : Math.min(range.max, Math.max(range.min, value)), range.precision);
 
-/** Moves by whole steps, ten at a time when `large`. */
+/** Moves by whole steps, ten at a time when `large`. A value already outside the range can move toward it but does not jump to its limit. */
 export const stepBy = (value: number, steps: number, large: boolean, range: NumberRange): number =>
-  clampTo(value + steps * range.step * (large ? 10 : 1), range);
+  clampTo(value + steps * range.step * (large ? 10 : 1), { ...range, min: Math.min(range.min, value), max: Math.max(range.max, value) });
 
 /** Reads typed text, ignoring a unit after the number and taking a comma as the decimal mark; null when it is not a number. */
 export const parseNumber = (text: string, range: NumberRange): number | null => {

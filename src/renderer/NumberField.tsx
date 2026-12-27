@@ -15,6 +15,8 @@ type Props = {
   /** Double-click on the label or slider returns to this. */
   defaultValue: number;
   slider?: boolean;
+  /** Limits of the slider when they are narrower than `range`; a value beyond them rests at the slider's end. */
+  sliderRange?: { min: number; max: number };
   /** A CSS background for the slider track that shows what the range changes, such as a gradient. */
   track?: string;
   disabled?: boolean;
@@ -24,10 +26,10 @@ type Props = {
 
 // Wheel turns and arrow presses closer together than this are one undo step.
 const runMs = 500;
-const sliderArrows: Partial<Record<string, number>> = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 };
+const sliderSteps: Partial<Record<string, number>> = { ArrowUp: 1, ArrowRight: 1, PageUp: 1, ArrowDown: -1, ArrowLeft: -1, PageDown: -1 };
 
 /** A number with its unit that changes by typing, dragging the label or the slider, the wheel while focused and under the pointer, and arrow keys. */
-export const NumberField = ({ label, name = label, unit, value, range, defaultValue, slider = false, track, disabled = false, onChange }: Props) => {
+export const NumberField = ({ label, name = label, unit, value, range, defaultValue, slider = false, sliderRange = range, track, disabled = false, onChange }: Props) => {
   const { t } = useTranslation();
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -185,8 +187,8 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
           aria-label={t('field.slider', { name })}
           aria-valuenow={value === 'mixed' ? undefined : Number(shown)}
           aria-valuetext={valueText}
-          min={range.min}
-          max={range.max}
+          min={sliderRange.min}
+          max={sliderRange.max}
           step={range.step}
           disabled={disabled}
           value={value === 'mixed' ? defaultValue : value}
@@ -202,10 +204,14 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
             });
           }}
           onKeyDown={(event) => {
-            const direction = sliderArrows[event.key];
-            if (!event.shiftKey || direction === undefined) return;
+            const direction = sliderSteps[event.key];
+            if (direction === undefined || value === 'mixed') return;
+            const paged = event.key.startsWith('Page');
+            const beyond = value > sliderRange.max || value < sliderRange.min || value === (direction > 0 ? sliderRange.max : sliderRange.min);
+            // The browser steps from the thumb, which rests at the end while the value lies beyond it.
+            if (!beyond && (paged || !event.shiftKey)) return;
             event.preventDefault();
-            step(direction, true);
+            step(direction, paged || event.shiftKey);
           }}
           onChange={(event) => {
             change(clampTo(Number(event.target.value), range), sliderDrag.current ?? runId());

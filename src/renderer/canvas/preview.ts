@@ -1,3 +1,4 @@
+import type { Draft } from '../engine/device';
 import { renderSlide, type BackgroundCache, type Providers, type RenderWarning } from '../engine/render';
 import type { Id, Project } from '../../shared/model/types';
 import { slidesToRender } from './dirty';
@@ -5,7 +6,7 @@ import { slidesToRender } from './dirty';
 export type PreviewScene = { project: Project; locale: string; groupId: Id; sizeId: string | undefined };
 
 // stale: the picture no longer matches the slide or its size, and waits until the slide is in view.
-type Entry = { canvas: HTMLCanvasElement; width: number; height: number; token: number; renders: number; stale: boolean; background: BackgroundCache };
+type Entry = { canvas: HTMLCanvasElement; width: number; height: number; token: number; renders: number; stale: boolean; draft: boolean; background: BackgroundCache };
 
 export type Preview = {
   /** Returns a function that detaches the canvas. */
@@ -15,6 +16,8 @@ export type Preview = {
   update: (scene: PreviewScene) => void;
   /** Only these slides are drawn; the others give up their picture, showing the frame's placeholder colour until they come back into view. */
   setVisible: (slideIds: readonly Id[]) => void;
+  /** While set, slides are drawn as drafts; `undefined` draws each slide last drawn as a draft again in full. */
+  setDraft: (draft: Draft | undefined) => void;
 };
 
 /**
@@ -33,12 +36,14 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
   let scene: PreviewScene | null = null;
   let visible: ReadonlySet<Id> = new Set();
   let frame: number | null = null;
+  let draft: Draft | undefined;
   let drawing = 0;
   let quiet: ReturnType<typeof setTimeout> | undefined;
   let queue: Promise<void> = Promise.resolve();
 
   const draw = async (slideId: Id, entry: Entry, current: PreviewScene): Promise<void> => {
     entry.stale = false;
+    entry.draft = draft !== undefined;
     entry.token += 1;
     const token = entry.token;
     const { width, height } = entry;
@@ -54,6 +59,7 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
       providers,
       context,
       backgroundCache: entry.background,
+      ...(draft && { draft }),
     });
     // A newer request for this slide started while this one waited for fonts.
     if (!latest()) return;
@@ -126,7 +132,7 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
 
   return {
     attach: (slideId, canvas) => {
-      const entry: Entry = { canvas, width: 0, height: 0, token: 0, renders: 0, stale: true, background: { current: null } };
+      const entry: Entry = { canvas, width: 0, height: 0, token: 0, renders: 0, stale: true, draft: false, background: { current: null } };
       entries.set(slideId, entry);
       return () => {
         if (entries.get(slideId) === entry) entries.delete(slideId);
@@ -151,6 +157,10 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
         entry.stale = true;
       }
       request(slideIds.filter((id) => entries.get(id)?.stale === true));
+    },
+    setDraft: (next) => {
+      draft = next;
+      if (!next) request([...entries].filter(([, entry]) => entry.draft).map(([id]) => id));
     },
     update: (next) => {
       const previous = scene;

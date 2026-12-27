@@ -3,7 +3,13 @@ import { createPreview } from '../../../../src/renderer/canvas/preview';
 import type { Providers, RenderWarning } from '../../../../src/renderer/engine/render';
 import { projectWith, shape } from '../state/fixtures';
 
-vi.mock('../../../../src/renderer/engine/render', () => ({ renderSlide: () => Promise.resolve([]) }));
+const drafts = vi.hoisted((): unknown[] => []);
+vi.mock('../../../../src/renderer/engine/render', () => ({
+  renderSlide: ({ draft }: { draft?: unknown }) => {
+    drafts.push(draft);
+    return Promise.resolve([]);
+  },
+}));
 
 const providers: Providers = { image: () => Promise.resolve(null), element: () => Promise.resolve(null), font: () => Promise.resolve(true) };
 
@@ -20,7 +26,7 @@ describe('createPreview', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps drawing after the idle hook throws', async () => {
+  const stubPage = (): void => {
     vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame));
     vi.stubGlobal(
       'OffscreenCanvas',
@@ -34,6 +40,38 @@ describe('createPreview', () => {
     vi.stubGlobal('document', {
       createElement: () => ({ width: 0, height: 0, dataset: {}, getContext: () => ({ globalCompositeOperation: '', drawImage: () => undefined }) }),
     });
+  };
+
+  it('draws the changed slide as a draft during a drag and in full once the drag ends', async () => {
+    stubPage();
+    const preview = createPreview(providers, () => undefined);
+    const project = projectWith([shape('a')], [shape('b')]);
+    const [first, second] = project.slides;
+    if (!first || !second) throw new Error('no slides');
+    for (const { id } of project.slides) {
+      preview.attach(id, document.createElement('canvas'));
+      preview.setSize(id, 10, 10);
+    }
+    preview.setVisible([first.id, second.id]);
+    const scene = { project, locale: 'en', groupId: project.sizeGroups[0]?.id ?? '', sizeId: undefined };
+    preview.update(scene);
+    await runFrames();
+    drafts.length = 0;
+    const draft = { sharpPixels: 0, sheetPixels: 90_000 };
+    preview.setDraft(draft);
+    preview.update({ ...scene, project: { ...project, slides: [{ ...first, layers: [shape('a', { x: 5 })] }, second] } });
+    await runFrames();
+    expect(drafts).toEqual([draft]);
+    preview.setDraft(undefined);
+    await runFrames();
+    expect(drafts).toEqual([draft, undefined]);
+    preview.setDraft(undefined);
+    await runFrames();
+    expect(drafts).toEqual([draft, undefined]);
+  });
+
+  it('keeps drawing after the idle hook throws', async () => {
+    stubPage();
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const rendered: RenderWarning[][] = [];
     let idles = 0;

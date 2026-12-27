@@ -433,44 +433,50 @@ test('drags background controls over a grained panorama across ten slides with a
   }
 });
 
+// Drags the selected layer with the pointer for two seconds and records the time between frames.
+const dragLayer = async (page: Page): Promise<{ frames: number[]; moves: number }> => {
+  const frame = page.getByTestId('selection-frame');
+  await expect(frame).toBeVisible();
+  await settle(page);
+  const box = await frame.boundingBox();
+  if (!box) throw new Error('no selection frame');
+  await page.evaluate(() => {
+    const record = window as unknown as { frameTimes: number[]; recording: boolean };
+    record.frameTimes = [];
+    record.recording = true;
+    const loop = (time: number): void => {
+      record.frameTimes.push(time);
+      if (record.recording) requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  });
+  const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  const started = Date.now();
+  let moves = 0;
+  // One pointer move per display frame, as a real drag sends.
+  while (Date.now() - started < 2000) {
+    moves += 1;
+    await page.mouse.move(from.x + Math.sin(moves / 10) * 80, from.y + Math.cos(moves / 13) * 60);
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => { resolve(); })));
+  }
+  await page.mouse.up();
+  const frames = await page.evaluate(() => {
+    const record = window as unknown as { frameTimes: number[]; recording: boolean };
+    record.recording = false;
+    return record.frameTimes.slice(1).map((time, index) => time - (record.frameTimes[index] ?? time));
+  });
+  return { frames, moves };
+};
+
 for (const grain of [0, 0.08]) {
   test(`drags a layer at frame rate over a mesh panorama across ten slides, ${grain > 0 ? 'with' : 'without'} grain`, async () => {
     launched = await launch();
     const { page } = launched;
     await panoramaStrip(page, grain);
     await addRectangle(page);
-    const frame = page.getByTestId('selection-frame');
-    await expect(frame).toBeVisible();
-    await settle(page);
-    const box = await frame.boundingBox();
-    if (!box) throw new Error('no selection frame');
-    await page.evaluate(() => {
-      const record = window as unknown as { frameTimes: number[]; recording: boolean };
-      record.frameTimes = [];
-      record.recording = true;
-      const loop = (time: number): void => {
-        record.frameTimes.push(time);
-        if (record.recording) requestAnimationFrame(loop);
-      };
-      requestAnimationFrame(loop);
-    });
-    const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-    await page.mouse.move(from.x, from.y);
-    await page.mouse.down();
-    const started = Date.now();
-    let moves = 0;
-    // One pointer move per display frame, as a real drag sends.
-    while (Date.now() - started < 2000) {
-      moves += 1;
-      await page.mouse.move(from.x + Math.sin(moves / 10) * 80, from.y + Math.cos(moves / 13) * 60);
-      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => { resolve(); })));
-    }
-    await page.mouse.up();
-    const frames = await page.evaluate(() => {
-      const record = window as unknown as { frameTimes: number[]; recording: boolean };
-      record.recording = false;
-      return record.frameTimes.slice(1).map((time, index) => time - (record.frameTimes[index] ?? time));
-    });
+    const { frames, moves } = await dragLayer(page);
     console.log(`layer drag over a ten-slide mesh panorama, grain ${String(grain)}: frame ms over ${String(frames.length)} frames: median ${percentile(frames, 0.5).toFixed(1)}, 95th percentile ${percentile(frames, 0.95).toFixed(1)}, worst ${percentile(frames, 1).toFixed(1)}; pointer moves ${String(moves)}; load average ${loadavg().map((value) => value.toFixed(2)).join(' ')}`);
     expect(percentile(frames, 0.95)).toBeLessThan(perfLimit(16.7, 'time'));
   });
@@ -516,6 +522,76 @@ const typingWork = (page: Page): Promise<number[]> =>
     }
     return work;
   });
+
+// A turned device with a screenshot on each of ten slides, two of them on the first one, with the Device section open.
+const deviceStrip = async (page: Page, deviceId: string): Promise<void> => {
+  const { assets } = await addPictures(page, [{ width: 1320, height: 2868, colour: '#3D5AFE', detail: 40 }]);
+  await (await editorStore(page)).evaluate(
+    (store, [asset, model]) => {
+      for (let index = 0; index < 9; index += 1) store.dispatch({ type: 'addSlide', name: `Slide ${String(index + 2)}` });
+      for (const { id } of store.getState().project.slides) {
+        store.dispatch({ type: 'setCurrentSlide', slideId: id });
+        store.dispatch({
+          type: 'addLayer',
+          layer: { id, name: 'Device', type: 'device', x: 170, y: 400, w: 980, h: 2034, rotation: 0, opacity: 1, locked: false, hidden: false, deviceId: model, finishId: '', style: '3d', tilt: { x: 8, y: -22 }, screenshotAsset: asset, screenshotFit: 'cover', screenshotOffset: { x: 0, y: 0 }, screenshotScale: 1, frameShadow: true, glare: true },
+        });
+      }
+      store.dispatch({ type: 'setCurrentSlide', slideId: store.getState().project.slides[0]?.id ?? '' });
+    },
+    [assets[0]?.sha256 ?? '', deviceId] as const,
+  );
+  await expect(page.getByRole('listbox', { name: 'Slides' }).getByRole('option')).toHaveCount(10);
+  await page.getByRole('tab', { name: 'Device' }).click();
+  await settle(page);
+};
+
+const frameLine = (what: string, frames: number[]): string =>
+  `${what}, frame ms over ${String(frames.length)} frames: median ${percentile(frames, 0.5).toFixed(1)}, 95th percentile ${percentile(frames, 0.95).toFixed(1)}, worst ${percentile(frames, 1).toFixed(1)}; load average ${loadavg().map((value) => value.toFixed(2)).join(' ')}`;
+
+// One device, one far larger than the slide, and two that change together.
+const deviceCases: [string, (page: Page) => Promise<void>][] = [
+  ['one device', async () => Promise.resolve()],
+  [
+    'one device at 250 %',
+    async (page) => {
+      const size = page.getByRole('spinbutton', { name: 'Size', exact: true });
+      await size.fill('250');
+      await size.press('Enter');
+    },
+  ],
+  ['two devices', async (page) => page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Angled pair' }).click()],
+];
+for (const deviceId of ['phone-6-9-island', 'watch'])
+  for (const [subject, prepare] of deviceCases) {
+    test(`drags every Device control within two frames on a strip of ten slides with a device each, ${deviceId}, ${subject}`, async () => {
+      launched = await launch();
+      const { page } = launched;
+      await deviceStrip(page, deviceId);
+      await prepare(page);
+      await (await editorStore(page)).evaluate((store) => { store.dispatch({ type: 'clearSelection' }); });
+      const slow: string[] = [];
+      for (const name of ['Size', 'Centre X', 'Centre Y', 'Rotation', 'Tilt X', 'Tilt Y', 'Zoom', 'Pan X', 'Pan Y', 'Glare strength']) {
+        await settle(page);
+        const frames = await dragSlider(page, name);
+        console.log(frameLine(`${deviceId}, ${subject}, ${name} drag`, frames));
+        expect(frames.length).toBeGreaterThan(perfLimit(40, 'frames'));
+        if (percentile(frames, 0.95) >= controlFrameLimit) slow.push(`${name}: ${percentile(frames, 0.95).toFixed(1)}`);
+        // Each drag starts from the same device, not from where the last one left it.
+        await page.getByRole('button', { name: /^Undo/ }).click();
+      }
+      expect(slow).toEqual([]);
+    });
+  }
+
+test('drags a device at frame rate on a strip of ten slides with a device each', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await deviceStrip(page, 'phone-6-9-island');
+  await (await editorStore(page)).evaluate((store) => { store.dispatch({ type: 'select', layerIds: [store.getState().project.slides[0]?.layers[0]?.id ?? ''] }); });
+  const { frames, moves } = await dragLayer(page);
+  console.log(`${frameLine('device layer drag', frames)}; pointer moves ${String(moves)}`);
+  expect(percentile(frames, 0.95)).toBeLessThan(perfLimit(16.7, 'time'));
+});
 
 test('types into a text on a slide with a device and five texts within the frame budget', async () => {
   launched = await launch();

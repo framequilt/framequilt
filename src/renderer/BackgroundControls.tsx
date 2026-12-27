@@ -1,8 +1,8 @@
 import { ImagePlus, Minus, Plus } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import type { Asset, Colour, GradientBackground, ImageBackground, MeshBackground, PanoramaFill, PatternBackground } from '../shared/model/types';
+import type { Asset, AssetHash, Colour, GradientBackground, ImageBackground, MeshBackground, PanoramaFill, PatternBackground } from '../shared/model/types';
 import { ranges, type RangeKey } from '../shared/ranges';
 import { announce, announceWhenDue } from './announce';
 import { ColourControl } from './ColourControl';
@@ -96,7 +96,7 @@ export const backgroundChanged = (): void => {
 };
 
 /** A number field whose new value is announced once it settles, since a change can show away from the focus. */
-const SpokenField = (props: Parameters<typeof NumberField>[0]) => {
+export const SpokenField = (props: Parameters<typeof NumberField>[0]) => {
   const { t } = useTranslation();
   const name = props.name ?? props.label;
   const latest = useRef(props.value);
@@ -135,23 +135,34 @@ const useRunId = (): (() => string) => {
 };
 
 /** A model fraction shown as a percentage with whole steps. */
-const percentRange = (key: RangeKey): NumberRange => ({ min: ranges[key].min * 100, max: ranges[key].max * 100, step: 1, precision: 0 });
-const plainRange = (key: RangeKey, precision: number): NumberRange => ({ min: ranges[key].min, max: ranges[key].max, step: ranges[key].step, precision });
-const toPercent = (value: number): number => Math.round(value * 100);
-const fromPercent = (value: number): number => Number((value / 100).toFixed(4));
+export const percentRange = (key: RangeKey): NumberRange => ({ min: ranges[key].min * 100, max: ranges[key].max * 100, step: 1, precision: 0 });
+export const plainRange = (key: RangeKey, precision: number): NumberRange => ({ min: ranges[key].min, max: ranges[key].max, step: ranges[key].step, precision });
+export const toPercent = (value: number): number => Math.round(value * 100);
+export const fromPercent = (value: number): number => Number((value / 100).toFixed(4));
 
-type PercentProps = { label: string; field: RangeKey; value: number; onChange: (value: number, gestureId: string) => void; slider?: boolean };
+type PercentProps = {
+  label: string;
+  field: RangeKey;
+  value: number | 'mixed';
+  onChange: (value: number, gestureId: string) => void;
+  /** Fractions the number field accepts, when wider than the slider's `field` range. */
+  limits?: { min: number; max: number };
+  slider?: boolean;
+  disabled?: boolean;
+};
 
-const PercentField = ({ label, field, value, onChange, slider = true }: PercentProps) => {
+export const PercentField = ({ label, field, value, onChange, limits, slider = true, disabled = false }: PercentProps) => {
   const { t } = useTranslation();
   return (
     <SpokenField
       label={label}
       unit={t('unit.percent')}
-      value={toPercent(value)}
-      range={percentRange(field)}
+      value={value === 'mixed' ? value : toPercent(value)}
+      range={limits ? { ...percentRange(field), min: limits.min * 100, max: limits.max * 100 } : percentRange(field)}
+      sliderRange={percentRange(field)}
       defaultValue={toPercent(ranges[field].default)}
       slider={slider}
+      disabled={disabled}
       onChange={(next, gestureId) => {
         onChange(fromPercent(next), gestureId);
       }}
@@ -584,25 +595,29 @@ export const MeshControls = ({ fill, commit }: { fill: MeshBackground; commit: C
   );
 };
 
-type ImageProps = {
-  fill: ImageBackground | null;
+type LibraryProps = {
+  /** The image in use, shown pressed. */
+  current: AssetHash | null;
   images: readonly Asset[];
   nameOf: (asset: Asset) => string;
   onPick: (asset: Asset) => void;
   onAdd: () => void;
-  commit: Commit;
+  /** The id of the control that takes the focus when the add button goes too. */
+  focusHome: string;
+  addId?: string;
+  disabled?: boolean;
 };
 
 const columns = 3;
 
-export const ImageControls = ({ fill, images, nameOf, onPick, onAdd, commit }: ImageProps) => {
+/** The project's images to pick one from, with a button to add more; one tab stop and arrow keys for the images. */
+export const ImageLibrary = ({ current: used, images, nameOf, onPick, onAdd, focusHome, addId, disabled = false }: LibraryProps) => {
   const { t } = useTranslation();
+  const label = useId();
   const watch = useNearView();
   const tiles = useRef(new Map<string, HTMLButtonElement>());
   const [active, setActive] = useState<string | null>(null);
-  const latest = useRef(fill);
-  latest.current = fill;
-  const current = images.find((asset) => asset.sha256 === (active ?? fill?.asset)) ?? images[0];
+  const current = images.find((asset) => asset.sha256 === (active ?? used)) ?? images[0];
 
   const onGridKey = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (!current) return;
@@ -616,17 +631,14 @@ export const ImageControls = ({ fill, images, nameOf, onPick, onAdd, commit }: I
     setActive(next.sha256);
     tiles.current.get(next.sha256)?.focus();
   };
-  const set = (patch: Partial<ImageBackground>, gestureId: string): void => {
-    if (latest.current) commit({ ...latest.current, ...patch }, gestureId);
-  };
 
   return (
-    <div className="background-controls">
+    <>
       <div className="background-library-head">
-        <span id="background-library-label" className="field-label">
+        <span id={label} className="field-label">
           {t('section.background.library')}
         </span>
-        <button type="button" className="action-button" data-focus-home="background-style-image" onClick={onAdd}>
+        <button type="button" className="action-button" id={addId} data-focus-home={focusHome} {...unavailableWhen(disabled, onAdd)}>
           <ImagePlus size={16} strokeWidth={1.75} aria-hidden="true" />
           {t('section.background.addImage')}
         </button>
@@ -634,7 +646,7 @@ export const ImageControls = ({ fill, images, nameOf, onPick, onAdd, commit }: I
       {images.length === 0 ? (
         <p className="section-hint">{t('section.background.noImages')}</p>
       ) : (
-        <div className="background-images" role="group" aria-labelledby="background-library-label" onKeyDown={onGridKey}>
+        <div className="background-images" role="group" aria-labelledby={label} onKeyDown={onGridKey}>
           {images.map((asset) => (
             <button
               key={asset.sha256}
@@ -644,13 +656,13 @@ export const ImageControls = ({ fill, images, nameOf, onPick, onAdd, commit }: I
               }}
               type="button"
               className="background-image"
-              aria-pressed={fill?.asset === asset.sha256}
+              aria-pressed={used === asset.sha256}
               tabIndex={asset === current ? 0 : -1}
               title={nameOf(asset)}
-              onClick={() => {
+              {...unavailableWhen(disabled, () => {
                 setActive(asset.sha256);
                 onPick(asset);
-              }}
+              })}
             >
               <Thumbnail hash={asset.sha256} watch={watch} />
               <span className="background-image-name">{nameOf(asset)}</span>
@@ -658,6 +670,23 @@ export const ImageControls = ({ fill, images, nameOf, onPick, onAdd, commit }: I
           ))}
         </div>
       )}
+    </>
+  );
+};
+
+type ImageProps = Omit<LibraryProps, 'current' | 'disabled' | 'focusHome' | 'addId'> & { fill: ImageBackground | null; commit: Commit };
+
+export const ImageControls = ({ fill, images, nameOf, onPick, onAdd, commit }: ImageProps) => {
+  const { t } = useTranslation();
+  const latest = useRef(fill);
+  latest.current = fill;
+  const set = (patch: Partial<ImageBackground>, gestureId: string): void => {
+    if (latest.current) commit({ ...latest.current, ...patch }, gestureId);
+  };
+
+  return (
+    <div className="background-controls">
+      <ImageLibrary current={fill?.asset ?? null} images={images} nameOf={nameOf} onPick={onPick} onAdd={onAdd} focusHome="background-style-image" />
       {!fill && images.length > 0 && <p className="section-hint">{t('section.background.pickImage')}</p>}
       {fill && (
         <>

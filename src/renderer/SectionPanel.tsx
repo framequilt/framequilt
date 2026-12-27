@@ -3,6 +3,7 @@ import { useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Layer } from '../shared/model/types';
 import { BackgroundPanel } from './BackgroundPanel';
+import { DevicePanel } from './DevicePanel';
 import { useEditorState, useEditorStore } from './editor';
 import { EmptyState } from './EmptyState';
 import { LayersPanel } from './LayersPanel';
@@ -122,6 +123,8 @@ export const SectionPanel = () => {
           <UploadsPanel />
         ) : active === 'background' ? (
           <BackgroundPanel />
+        ) : active === 'device' ? (
+          <DevicePanel />
         ) : (
           <EmptyState icon={current.icon} title={t(`section.${active}.emptyTitle`)} body={t(`section.${active}.emptyBody`)} />
         )}

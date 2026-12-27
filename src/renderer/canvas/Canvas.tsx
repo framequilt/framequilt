@@ -34,6 +34,7 @@ import { NotesPopover } from './NotesPopover';
 import { layerFrame, rectFrame, type Frame } from './transform';
 import { scopeOf, useLayerGestures } from './useLayerGestures';
 import { placeholderColour } from './dirty';
+import { listenToDraft } from './draft';
 import { createPreview } from './preview';
 import { previewProviders } from './providers';
 import { publishWarnings } from './slide-warnings';
@@ -161,6 +162,8 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
   useEffect(() => {
     preview.update({ project, locale, groupId: sizeGroupId, sizeId });
   }, [preview, project, locale, sizeGroupId, sizeId]);
+
+  useEffect(() => listenToDraft(preview.setDraft), [preview]);
 
   useLayoutEffect(() => {
     const node = viewport.current;

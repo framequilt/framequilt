@@ -16,7 +16,7 @@ import { useUploads } from './uploads';
 const styleIcons: Record<BackgroundStyle, LucideIcon> = { solid: PaintBucket, gradient: Blend, mesh: Sparkles, image: ImageIcon, pattern: Grid3x3 };
 const presetColumns = 4;
 const presetPicture = { width: 60, height: 80 };
-const accepted = 'image/png,image/jpeg,image/webp,image/avif';
+export const accepted = 'image/png,image/jpeg,image/webp,image/avif';
 type Target = 'slide' | 'all' | 'panorama';
 type Remembered = Partial<Record<BackgroundStyle, PanoramaFill>>;
 

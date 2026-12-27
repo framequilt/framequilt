@@ -96,6 +96,22 @@ const render = async (request: RenderRequest): Promise<{ png: Buffer; warnings: 
   return { png: Buffer.from(result.png, 'base64'), warnings: result.warnings };
 };
 
+/** Starts the page again, so nothing it kept from earlier draws, such as a device's picture, can stand in for a draw. */
+const forgetDraws = async (): Promise<void> => {
+  await page.reload();
+  await page.waitForFunction(() => 'renderFixture' in window);
+  await addImportedFont(page);
+};
+
+type StoreRequest = Omit<RenderRequest, 'path'>;
+// The preview and the export of a slide, each drawn by a page that has not drawn it before.
+const throughStoreAndExport = async (request: StoreRequest) => {
+  await forgetDraws();
+  const preview = await page.evaluate((input) => (window as unknown as Harness).renderThroughStore(input), request);
+  await forgetDraws();
+  return { ...preview, ...(await page.evaluate((input) => (window as unknown as Harness).exportThroughStore(input), request)) };
+};
+
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
@@ -124,12 +140,14 @@ for (const { label, file, project, slideId, locale, warnings } of cases) {
   test(`${label}: gives identical bytes when rendered twice`, async () => {
     const request: RenderRequest = { project, slideId, locale, ...exportSize, path: 'export' };
     const first = await render(request);
+    await forgetDraws();
     const second = await render(request);
     expect(second.png.equals(first.png)).toBe(true);
   });
 
   test(`${label}: gives identical bytes through the preview and export paths at one size`, async () => {
     const preview = await render({ project, slideId, locale, ...previewSize, path: 'preview' });
+    await forgetDraws();
     const exported = await render({ project, slideId, locale, ...previewSize, path: 'export' });
     expect(readHeader(preview.png)).toEqual({ ...previewSize, bitDepth: 8, colourType: 2 });
     expect(exported.png.equals(preview.png)).toBe(true);
@@ -148,7 +166,7 @@ test.describe('images from the asset store', () => {
       const project = await loadFixture(fixture);
       const slideId = project.slides.find((candidate) => candidate.name === slide)?.id ?? '';
       for (const size of [previewSize, exportSize]) {
-        const result = await page.evaluate((input) => (window as unknown as Harness).renderThroughStore(input), { project, slideId, locale: 'en', ...size, sizeId: 'iphone-6.9' });
+        const result = await throughStoreAndExport({ project, slideId, locale: 'en', ...size, sizeId: 'iphone-6.9' });
         const expected = await render({ project, slideId, locale: 'en', ...size, sizeId: 'iphone-6.9', path: 'export' });
         expect(result.warnings).toEqual(expected.warnings);
         expect(Buffer.from(result.preview, 'base64').equals(Buffer.from(result.exported, 'base64'))).toBe(true);
@@ -172,11 +190,84 @@ test('a screenshot imported onto a slide without a device: the preview gives the
   );
   expect(project.slides[0]?.layers).toMatchObject([{ type: 'device', deviceId: 'generic-phone', screenshotAsset: screenshot }]);
   for (const size of [previewSize, exportSize]) {
-    const result = await page.evaluate((input) => (window as unknown as Harness).renderThroughStore(input), { project, slideId: glow.id, locale: 'en', ...size, sizeId: 'iphone-6.9' });
+    const result = await throughStoreAndExport({ project, slideId: glow.id, locale: 'en', ...size, sizeId: 'iphone-6.9' });
     expect(result.warnings).toEqual([]);
     expect(Buffer.from(result.preview, 'base64').equals(Buffer.from(result.exported, 'base64'))).toBe(true);
     expect(Buffer.from(result.previewAgain, 'base64').equals(Buffer.from(result.exported, 'base64'))).toBe(true);
   }
+});
+
+test.describe('a device placed by the panel', () => {
+  const deviceSlide = async (design: { width: number; height: number }): Promise<{ project: Project; slideId: string; layer: DeviceLayer }> => {
+    const golden = await loadFixture('golden');
+    const slide = golden.slides.find((candidate) => candidate.name === 'Glow');
+    const screenshot = golden.assets.find((asset) => asset.sha256.startsWith('a11ce5ce'))?.sha256;
+    const template = projects.devices.slides.flatMap((candidate) => candidate.layers).find((layer) => layer.type === 'device');
+    if (!slide || !screenshot || !template) throw new Error('The fixtures need a Glow slide, a screenshot and a device');
+    const layer: DeviceLayer = { ...template, deviceId: 'phone-6-9-island', finishId: 'dune', screenshotAsset: screenshot, glare: true, frameShadow: true };
+    delete layer.shadow;
+    const project = { ...golden, sizeGroups: golden.sizeGroups.map((group) => ({ ...group, designSpace: design })), slides: [{ ...slide, layers: [layer] }] };
+    return { project, slideId: slide.id, layer };
+  };
+  const throughStore = async (project: Project, slideId: string, size: { width: number; height: number }) => {
+    const { preview, previewAgain, draft, afterDraft, exported } = await throughStoreAndExport({ project, slideId, locale: 'en', ...size });
+    expect(previewAgain === exported && preview === exported, 'preview gives the bytes of the export').toBe(true);
+    expect(draft === exported, 'the draft is a cheaper picture').toBe(false);
+    expect(afterDraft === exported, 'the picture after a drag gives the bytes of the export').toBe(true);
+  };
+
+  for (const presetId of ['centre', 'angled-pair', 'cropped-bottom', 'floating', 'duo']) {
+    test(`the ${presetId} layout gives the same bytes through preview, after a drag, and export, on a portrait and a landscape slide`, async () => {
+      for (const [design, size] of [
+        [{ width: 1320, height: 2868 }, { width: 660, height: 1434 }],
+        [{ width: 2853, height: 2007 }, { width: 951, height: 669 }],
+      ] as const) {
+        const start = await deviceSlide(design);
+        const project = await page.evaluate(([input, id, preset]) => (window as unknown as Harness).applyDeviceLayout(input, id, preset), [start.project, start.slideId, presetId] as const);
+        expect(project.slides[0]?.layers).toHaveLength(['angled-pair', 'duo'].includes(presetId) ? 2 : 1);
+        await throughStore(project, start.slideId, size);
+      }
+    });
+  }
+
+  for (const [name, tilt] of [['lowest', { x: -35, y: -35 }], ['highest', { x: 35, y: 35 }]] as const) {
+    test(`the ${name} tilt on both axes gives the same bytes through preview, after a drag, and export`, async () => {
+      const { project, slideId, layer } = await deviceSlide({ width: 1320, height: 2868 });
+      const [slide] = project.slides;
+      if (!slide) throw new Error('no slide');
+      await throughStore({ ...project, slides: [{ ...slide, layers: [{ ...layer, x: 132, y: 358, w: 1056, h: 2152, style: '3d', tilt }] }] }, slideId, { width: 660, height: 1434 });
+    });
+  }
+
+  test('frees every working canvas when the draw ends, also when it fails part way', async () => {
+    const { layer } = await deviceSlide({ width: 1320, height: 2868 });
+    const draw = (tiltX: number, stop: { failAt?: number; closedScreenshot?: boolean }, extra: Partial<DeviceLayer> = {}) =>
+      page.evaluate(([input, options]) => (window as unknown as Harness).canvasesLeft([input], options), [{ ...layer, deviceId: 'watch', x: 0, y: 0, w: 400, h: 800, style: '3d', tilt: { x: tiltX, y: 11 }, ...extra } satisfies DeviceLayer, stop] as const);
+    await forgetDraws();
+    // Four stay: the frame under the screenshot, the one over it, the turned sides, and the finished device.
+    const whole = await draw(1, {});
+    expect(whole).toMatchObject({ left: 4, threw: false });
+    // Another zoom, so the screenshot is copied again onto the kept frame.
+    expect(await draw(1, { closedScreenshot: true }, { screenshotScale: 2 })).toMatchObject({ left: 0, threw: true });
+    // Another tilt each time, so the frame is painted again and the failure falls in every step of it.
+    for (let failAt = 2; failAt <= whole.made; failAt += 1) {
+      const failed = await draw(failAt + 1, { failAt });
+      expect(failed.threw, `canvas ${String(failAt)}`).toBe(true);
+      // Once the frame is painted the store owns its three canvases.
+      expect([0, 3], `canvas ${String(failAt)}`).toContain(failed.left);
+    }
+    expect((await draw(2 + 1, {})).left).toBe(4);
+  });
+
+  test('keeps at most 48 MB of canvases alive however many devices were drawn', async () => {
+    const { layer } = await deviceSlide({ width: 1320, height: 2868 });
+    await forgetDraws();
+    const layers = Array.from({ length: 40 }, (_, index): DeviceLayer => ({ ...layer, deviceId: 'watch', x: 0, y: 0, w: 400, h: 800, style: '3d', tilt: { x: index - 20, y: 11 } }));
+    const { bytes, threw } = await page.evaluate((input) => (window as unknown as Harness).canvasesLeft(input, {}), layers);
+    expect(threw).toBe(false);
+    // 32 MB of painted frames and 16 MB of finished devices.
+    expect(bytes).toBeLessThanOrEqual(48 * 1024 * 1024);
+  });
 });
 
 test('a text layer too long for its box produces an overflow warning', async () => {
@@ -262,6 +353,7 @@ test('a rotated overflowing text layer gives identical bytes through the preview
   const slideId = project.slides[1]?.id ?? '';
   for (const size of [previewSize, exportSize]) {
     const preview = await render({ project, slideId, locale: 'en', ...size, path: 'preview' });
+    await forgetDraws();
     const exported = await render({ project, slideId, locale: 'en', ...size, path: 'export' });
     expect(exported.png.equals(preview.png)).toBe(true);
   }
@@ -323,17 +415,19 @@ test.describe('a device', () => {
     layer.tilt = { x: 0, y: 0 };
     const tilted = await render({ project, slideId: slide.id, locale: 'en', ...exportSize, path: 'export' });
     layer.style = 'flat';
+    await forgetDraws();
     const flat = await render({ project, slideId: slide.id, locale: 'en', ...exportSize, path: 'export' });
     expect(tilted.png.equals(flat.png)).toBe(true);
   });
 
-  // Images the harness draws: a run tracker screen at the 6.3 inch store size, and a green disc on a white square.
+  // Images the harness draws: a run tracker screen at the 6.3 inch store size, another screen of the same size, and a green disc on a white square.
   const sampleApp = { sha256: 'c0ffee00'.repeat(8), ext: 'png', kind: 'image', width: 1206, height: 2622 } as const;
+  const otherApp = { ...sampleApp, sha256: 'c0ffee11'.repeat(8) } as const;
   const disc = { sha256: 'd15cd15c'.repeat(8), ext: 'png', kind: 'image', width: 1000, height: 1000 } as const;
 
   const withLayers = (layers: (template: DeviceLayer) => DeviceLayer[]): { project: Project; slide: Slide } => {
     const project = structuredClone(projects.devices);
-    project.assets.push(sampleApp, disc);
+    project.assets.push(sampleApp, otherApp, disc);
     const slide = slideNamed(project, 'Flat');
     const template = slide.layers[0];
     if (template?.type !== 'device') throw new Error('The flat slide needs its device');
@@ -354,9 +448,11 @@ test.describe('a device', () => {
         ),
       );
       const preview = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'preview' });
+      await forgetDraws();
       const exported = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' });
       expect(preview.warnings.filter((warning) => (warning as { kind: string }).kind !== 'missing-screenshot')).toEqual([]);
       expect(exported.png.equals(preview.png)).toBe(true);
+      await forgetDraws();
       const again = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' });
       expect(again.png.equals(exported.png)).toBe(true);
     });
@@ -379,6 +475,8 @@ test.describe('a device', () => {
     };
     // Each differs from the first in one setting; a kept frame that ignores that setting would show the first one's.
     const changes: Partial<DeviceLayer>[] = [
+      // Twice, because a finished device is kept from a slide's second draw on.
+      {},
       {},
       { deviceId: 'phone-6-3-island', finishId: 'ink' },
       { finishId: 'mist' },
@@ -394,17 +492,57 @@ test.describe('a device', () => {
       { shadow: { colour: '#FF0000FF', blur: 10, offsetX: 0, offsetY: 40 } },
       { w: 700 },
       { screenshotAsset: disc.sha256 },
+      { screenshotAsset: otherApp.sha256 },
       { screenshotAsset: null },
+      { screenshotFit: 'contain' },
       { screenshotScale: 0.5 },
       { screenshotOffset: { x: 80, y: 0 } },
     ];
     const pictures: Buffer[] = [];
     for (const change of changes) pictures.push(await draw(change));
     for (const [i, change] of changes.entries()) {
-      await page.reload();
-      await page.waitForFunction(() => 'renderFixture' in window);
+      await forgetDraws();
       expect((await draw(change)).equals(pictures[i] ?? Buffer.alloc(0)), JSON.stringify(change)).toBe(true);
     }
+  });
+
+  test('moves the screenshot by its offset in design units, whatever a frame of the same pixels showed before', async () => {
+    const offset = { screenshotAsset: disc.sha256, screenshotOffset: { x: 120, y: 60 } };
+    const draw = async (size: { width: number; height: number }, box: { w: number; h: number }): Promise<Buffer> => {
+      const { project, slide } = withLayers((template) => [{ ...template, ...offset, deviceId: 'phone-6-9-island', x: 0, y: 0, ...box }]);
+      return (await render({ project, slideId: slide.id, locale: 'en', ...size, path: 'preview' })).png;
+    };
+    // Half the output and twice the box: the frame has the same pixels, but a design unit is half as many of them.
+    const half = { width: previewSize.width / 2, height: previewSize.height / 2 };
+    // Twice, because a finished device is kept from a slide's second draw on.
+    await draw(previewSize, { w: 500, h: 1000 });
+    await draw(previewSize, { w: 500, h: 1000 });
+    const after = await draw(half, { w: 1000, h: 2000 });
+    await forgetDraws();
+    expect((await draw(half, { w: 1000, h: 2000 })).equals(after)).toBe(true);
+  });
+
+  test('keeps the finished devices of a slide drawn twice in a row, and of no other slide', async () => {
+    const { project, slide } = withLayers((template) => [{ ...template, screenshotAsset: sampleApp.sha256 }]);
+    const slides = Array.from({ length: 10 }, (_, index) => ({ ...slide, id: `${slide.id.slice(0, -1)}${String(index)}` }));
+    project.slides = slides;
+    const ids = slides.map(({ id }) => id);
+    const order = [...ids, ids[9] ?? '', ids[9] ?? '', ids[0] ?? ''];
+    await forgetDraws();
+    const held = await page.evaluate(([input, visits]) => (window as unknown as Harness).canvasesAfterSlides(input, visits), [project, order] as const);
+    // The slides share one painted frame of two canvases; the slide drawn again adds its finished device.
+    expect(held).toEqual([...ids.map(() => 2), 3, 3, 2]);
+  });
+
+  test('copies the screenshot once for draws that leave the device as it is, wherever it moves', async () => {
+    await forgetDraws();
+    const [layer] = withLayers((template) => [{ ...template, screenshotAsset: sampleApp.sha256, x: 0, y: 0, w: 300, h: 640 }]).slide.layers;
+    if (layer?.type !== 'device') throw new Error('no device');
+    const copies = (layers: DeviceLayer[], low?: boolean) => page.evaluate((input) => (window as unknown as Harness).screenshotCopies(...input), [layers, low] as const);
+    expect(await copies([layer, layer, { ...layer, x: 37, rotation: 12 }])).toBe(1);
+    expect(await copies([{ ...layer, screenshotScale: 2 }])).toBe(1);
+    // The same file read at another resolution is a new picture.
+    expect(await copies([layer], true)).toBe(1);
   });
 
   // Cover at scale 0.4 keeps the whole disc on the screen, so its full width can be measured.
@@ -507,6 +645,7 @@ test.describe('a device', () => {
         for (const look of looks) {
           slide.layers = withLayers((template) => [{ ...template, ...look, deviceId: device.id, finishId: device.finishes[0]?.id ?? '', x: 160, y: 434, w: 1000, h: 2000, frameShadow: false }]).slide.layers;
           const exported = await render({ project, slideId: slide.id, locale: 'en', ...size, path: 'export', devices: [device] });
+          await forgetDraws();
           const preview = await render({ project, slideId: slide.id, locale: 'en', ...size, path: 'preview', devices: [device] });
           expect(exported.warnings).toEqual([]);
           expect(preview.png.equals(exported.png)).toBe(true);
@@ -806,7 +945,7 @@ test.describe('a strip of slides', () => {
       expect(differing).toBeLessThan((size.width * 3 * size.height * 3) / 100_000);
       for (const [index, slide] of project.slides.entries()) {
         if (shotsDir) await writeFile(join(shotsDir, `made-panorama-${sizeId}-${String(index + 1)}.png`), (await render({ project, slideId: slide.id, locale: 'en', ...size, path: 'export' })).png);
-        const result = await page.evaluate((input) => (window as unknown as Harness).renderThroughStore(input), { project, slideId: slide.id, locale: 'en', ...previewSize, sizeId });
+        const result = await throughStoreAndExport({ project, slideId: slide.id, locale: 'en', ...previewSize, sizeId });
         expect(Buffer.from(result.preview, 'base64').equals(Buffer.from(result.exported, 'base64'))).toBe(true);
       }
     });

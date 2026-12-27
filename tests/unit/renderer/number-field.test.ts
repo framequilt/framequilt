@@ -33,6 +33,17 @@ describe('number field logic', () => {
     expect(stepBy(value, steps, large, range)).toBe(expected);
   });
 
+  it.each([
+    [240, 0, false, 240],
+    [240, 1, false, 240],
+    [240, -1, false, 239],
+    [240, -1, true, 230],
+    [-240, 1, false, -239],
+    [-240, -1, false, -240],
+  ])('moves %s, which is outside the range, by %s (large: %s) to %s without a jump to the limit', (value, steps, large, expected) => {
+    expect(stepBy(value, steps, large, range)).toBe(expected);
+  });
+
   it('steps a fractional range by its own step without float noise', () => {
     expect(stepBy(0.1, 2, false, fine)).toBe(0.12);
   });

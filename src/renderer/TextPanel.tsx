@@ -43,8 +43,8 @@ const lineHeightRange = toRange('lineHeight', 2);
 const spacingRange = toRange('letterSpacing', 2);
 const linesRange: NumberRange = { min: 0, max: 100, step: 1, precision: 0 };
 const strokeRange: NumberRange = { min: ranges.strokeWidth.min, max: ranges.strokeWidth.max, step: 1, precision: 0 };
-const blurRange: NumberRange = { min: ranges.shadowBlur.min, max: ranges.shadowBlur.max, step: 1, precision: 0 };
-const offsetRange: NumberRange = { min: ranges.shadowOffset.min, max: ranges.shadowOffset.max, step: 1, precision: 0 };
+export const blurRange: NumberRange = { min: ranges.shadowBlur.min, max: ranges.shadowBlur.max, step: 1, precision: 0 };
+export const offsetRange: NumberRange = { min: ranges.shadowOffset.min, max: ranges.shadowOffset.max, step: 1, precision: 0 };
 const defaultShadow: Shadow = { colour: '#00000059', blur: 40, offsetX: 0, offsetY: 16 };
 const defaultOutlineColour = '#000000';
 
@@ -70,17 +70,17 @@ const isText = (layer: Layer): layer is TextLayer => layer.type === 'text';
 const noop = (): void => undefined;
 
 // Null when the values differ.
-const shared = <T,>(values: readonly T[]): T | null => {
+export const shared = <T,>(values: readonly T[]): T | null => {
   const [first] = values;
   return first !== undefined && values.every((value) => value === first) ? first : null;
 };
 
 // True, false, or 'mixed' when the layers differ.
-const pressed = (values: readonly boolean[]): boolean | 'mixed' => shared(values) ?? 'mixed';
+export const pressed = (values: readonly boolean[]): boolean | 'mixed' => shared(values) ?? 'mixed';
 
 type ToggleProps = { label: string; on: boolean | 'mixed'; disabled: boolean; onPress: () => void };
 
-const Toggle = ({ label, on, disabled, onPress }: ToggleProps) => (
+export const Toggle = ({ label, on, disabled, onPress }: ToggleProps) => (
   <button type="button" className="text-toggle" aria-pressed={on} disabled={disabled} onClick={onPress}>
     {label}
   </button>

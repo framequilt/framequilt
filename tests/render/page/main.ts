@@ -1,30 +1,48 @@
 import { securityViolations } from './violations';
 import { createAssetStore } from '../../../src/renderer/asset-store';
-import { createPreview } from '../../../src/renderer/canvas/preview';
+import { createPreview, type PreviewScene } from '../../../src/renderer/canvas/preview';
 import { provideFont } from '../../../src/renderer/canvas/providers';
 import { decodeImage } from '../../../src/renderer/decode-image';
+import { drawDevice, startSlide } from '../../../src/renderer/engine/device';
 import { encodePng } from '../../../src/renderer/engine/png';
 import { renderSlide, type Context2D, type Providers, type RenderWarning } from '../../../src/renderer/engine/render';
+import { applyPreset } from '../../../src/renderer/device-actions';
+import { devicePresets } from '../../../src/renderer/device-presets';
 import { applyCommand, type EditCommand } from '../../../src/renderer/state/commands';
 import { createEditorState } from '../../../src/renderer/state/editor';
 import { placeScreenshots } from '../../../src/renderer/state/screenshots';
+import { createEditorStore } from '../../../src/renderer/state/store';
 import { userFonts } from '../../../src/renderer/user-fonts';
 import { devicePack, type Device } from '../../../src/shared/devices/devices';
-import type { Project } from '../../../src/shared/model/types';
+import type { DeviceLayer, Project } from '../../../src/shared/model/types';
 
 /** `preview` draws into a page canvas, `export` into an OffscreenCanvas; both call the same renderSlide. `devices` join the bundled pack for this one render. */
 export type RenderRequest = { project: Project; slideId: string; locale: string; width: number; height: number; path: 'preview' | 'export'; sizeId?: string; devices?: Device[] };
 /** `png` is base64 so it crosses the evaluate boundary as a plain string. */
 export type RenderResult = { png: string; warnings: RenderWarning[] };
-/** PNGs, as base64, of one slide drawn by the app's preview (once, then again after a change that keeps the background) and by an export render, with the fixture images added to an asset store as PNG, JPEG and WebP bytes. */
-export type StoreRenderResult = { preview: string; previewAgain: string; exported: string; warnings: RenderWarning[] };
+/** PNGs, as base64, of one slide drawn by the app's preview (once, again after a change that keeps the background, as the draft of a resize, and once that drag ends), with the fixture images added to an asset store as PNG, JPEG and WebP bytes. */
+export type StoreRenderResult = { preview: string; previewAgain: string; draft: string; afterDraft: string };
+/** The same slide by an export render. Drawn in another page, it takes no picture of a device from the preview. */
+export type StoreExportResult = { exported: string; warnings: RenderWarning[] };
 export type Harness = {
   renderFixture: (request: RenderRequest) => Promise<RenderResult>;
   renderThroughStore: (request: Omit<RenderRequest, 'path'>) => Promise<StoreRenderResult>;
+  exportThroughStore: (request: Omit<RenderRequest, 'path'>) => Promise<StoreExportResult>;
   /** The app's bulk screenshot placement, run here because the device pack it reads is JSON only the page bundle can import. */
   placeScreenshots: typeof placeScreenshots;
   /** One editor command applied to the project, as the app applies it; ids it makes up are counted from 1. */
   runCommand: (project: Project, command: EditCommand) => Project;
+  /** The slide with one of the device panel's layouts applied through the editor store, as the panel does it. */
+  applyDeviceLayout: (project: Project, slideId: string, presetId: string) => Project;
+  /**
+   * Draws the devices on canvases that are counted, and resolves with how many still hold pixels after them, and their bytes. The draw is stopped
+   * by an error when it asks for canvas number `failAt`, or when it copies the screenshot with `closedScreenshot`.
+   */
+  canvasesLeft: (layers: DeviceLayer[], stop: { failAt?: number; closedScreenshot?: boolean }) => { left: number; bytes: number; made: number; threw: boolean };
+  /** Draws the slides in turn, all with one screenshot, and resolves with how many canvases hold pixels after each. */
+  canvasesAfterSlides: (project: Project, slideIds: string[]) => Promise<number[]>;
+  /** Draws the devices one after another and counts how often the screenshot was copied, which is what a draw spends most on. `low` stands for a first, low-resolution copy of it. */
+  screenshotCopies: (layers: DeviceLayer[], low?: boolean) => number;
   securityViolations: () => string[];
   /** Imports font bytes, given as base64, as the font picker does; resolves with whether the font loaded. */
   addFont: (base64: string) => Promise<boolean>;
@@ -36,6 +54,7 @@ const fixtureImageHash = '5ca1ab1e'.repeat(8);
 const screenshotHash = 'a11ce5ce'.repeat(8);
 const sampleAppHash = 'c0ffee00'.repeat(8);
 const discHash = 'd15cd15c'.repeat(8);
+const otherAppHash = 'c0ffee11'.repeat(8);
 const elementPackId = 'dev.framequilt.test-elements';
 
 // Bitmaps come from canvases made with willReadFrequently, so they are CPU-backed like decoded images.
@@ -111,6 +130,16 @@ const drawFixtureImage = (): ImageBitmap => {
   ctx.beginPath();
   ctx.ellipse(520, 440, 300, 140, 0, 0, Math.PI * 2);
   ctx.fill();
+  return ctx.canvas.transferToImageBitmap();
+};
+
+// Another screen of the run tracker's size: two plain halves.
+const drawOtherApp = (): ImageBitmap => {
+  const ctx = cpuCanvas(1206, 2622);
+  ctx.fillStyle = '#7A3E9D';
+  ctx.fillRect(0, 0, 1206, 1311);
+  ctx.fillStyle = '#F2C94C';
+  ctx.fillRect(0, 1311, 1206, 1311);
   return ctx.canvas.transferToImageBitmap();
 };
 
@@ -220,6 +249,7 @@ const drawings = new Map([
   [screenshotHash, drawScreenshot],
   [sampleAppHash, drawSampleApp],
   [discHash, drawDisc],
+  [otherAppHash, drawOtherApp],
 ]);
 
 const providers: Providers = {
@@ -264,7 +294,29 @@ const encode = async (bitmap: ImageBitmap, type: string): Promise<Uint8Array<Arr
 
 const pngOf = (ctx: Context2D, width: number, height: number): string => toBase64(encodePng(ctx.getImageData(0, 0, width, height), { r: 0, g: 0, b: 0 }));
 
-const renderThroughStore = async (request: Omit<RenderRequest, 'path'>): Promise<StoreRenderResult> => {
+// The slide drawn by the app's preview as the draft of a drag, then again once the drag ends.
+const renderDrag = async (providers: Providers, scene: PreviewScene, slideId: string, { width, height }: { width: number; height: number }): Promise<{ draft: string; afterDraft: string }> => {
+  const canvas = document.createElement('canvas');
+  let rendered: () => void = () => undefined;
+  const nextDraw = () => new Promise<void>((resolve) => { rendered = resolve; });
+  const preview = createPreview(providers, () => { rendered(); });
+  preview.attach(slideId, canvas);
+  preview.setSize(slideId, width, height);
+  preview.setVisible([slideId]);
+  preview.setDraft({ sharpPixels: 0, sheetPixels: 90_000 });
+  const drafted = nextDraw();
+  preview.update(scene);
+  await drafted;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) throw new Error('No 2D context');
+  const draft = pngOf(context, width, height);
+  const released = nextDraw();
+  preview.setDraft(undefined);
+  await released;
+  return { draft, afterDraft: pngOf(context, width, height) };
+};
+
+const storeScene = async (request: Omit<RenderRequest, 'path'>) => {
   const assets = createAssetStore(decodeImage);
   const photo = await assets.add(await encode(drawFixtureImage(), 'image/png'));
   const screen = await assets.add(await encode(drawScreenshot(), 'image/jpeg'));
@@ -272,15 +324,26 @@ const renderThroughStore = async (request: Omit<RenderRequest, 'path'>): Promise
   if (!photo.ok || !screen.ok || !leaf.ok) throw new Error('A fixture image was refused');
   const json = JSON.stringify(request.project).replaceAll(fixtureImageHash, photo.asset.sha256).replaceAll(screenshotHash, screen.asset.sha256);
   const project = JSON.parse(json) as Project;
-  const { slideId, locale, sizeId, width, height } = request;
-  const slide = project.slides.find((candidate) => candidate.id === slideId);
+  const slide = project.slides.find((candidate) => candidate.id === request.slideId);
   if (!slide) throw new Error('No such slide');
   const storeProviders: Providers = { image: assets.image, element: assets.element, font: provideFont };
+  return { project, slide, assets, storeProviders };
+};
 
-  const exportContext = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
-  if (!exportContext) throw new Error('No 2D context');
-  const size = { width, height };
-  const warnings = await renderSlide({ project, slideId, locale, size, providers: storeProviders, context: exportContext, ...(sizeId === undefined ? {} : { sizeId }) });
+const exportThroughStore: Harness['exportThroughStore'] = async (request) => {
+  const { project, storeProviders } = await storeScene(request);
+  const { slideId, locale, sizeId, width, height } = request;
+  const context = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
+  if (!context) throw new Error('No 2D context');
+  const warnings = await renderSlide({ project, slideId, locale, size: { width, height }, providers: storeProviders, context, ...(sizeId === undefined ? {} : { sizeId }) });
+  return { exported: pngOf(context, width, height), warnings };
+};
+
+const renderThroughStore: Harness['renderThroughStore'] = async (request) => {
+  const { project, slide, assets, storeProviders } = await storeScene(request);
+  const { slideId, locale, sizeId, width, height } = request;
+  // First, while no full picture of these devices was drawn yet: a device painted before would serve the draft too.
+  const drag = await renderDrag(storeProviders, { project, locale, groupId: slide.groupId, sizeId }, slideId, { width, height });
 
   const canvas = document.createElement('canvas');
   let rendered: () => void = () => undefined;
@@ -299,7 +362,7 @@ const renderThroughStore = async (request: Omit<RenderRequest, 'path'>): Promise
   const again = nextDraw();
   preview.update({ project: { ...project, slides: project.slides.map((candidate) => (candidate === slide ? { ...slide, layers: [...slide.layers] } : candidate)) }, locale, groupId: slide.groupId, sizeId });
   await again;
-  return { preview: previewPng, previewAgain: pngOf(context, width, height), exported: pngOf(exportContext, width, height), warnings };
+  return { ...drag, preview: previewPng, previewAgain: pngOf(context, width, height) };
 };
 
 const attemptFetch = async (url: string): Promise<void> => {
@@ -311,6 +374,90 @@ const runCommand = (project: Project, command: EditCommand): Project => {
   return applyCommand(createEditorState(project), command, { newId: () => `made-${String((next += 1))}`, assetBytes: () => 0 }).project;
 };
 
+const applyDeviceLayout = (project: Project, slideId: string, presetId: string): Project => {
+  const preset = devicePresets.find((candidate) => candidate.id === presetId);
+  if (!preset) throw new Error(`No layout ${presetId}`);
+  let next = 0;
+  const store = createEditorStore(project, { newId: () => `made-${String((next += 1))}`, assetBytes: () => 0 });
+  store.dispatch({ type: 'setCurrentSlide', slideId });
+  applyPreset(store, preset);
+  return store.getState().project;
+};
+
+const canvasesAfterSlides: Harness['canvasesAfterSlides'] = async (project, slideIds) => {
+  const context = cpuCanvas(330, 717);
+  const screenshot = drawScreenshot();
+  const Native = globalThis.OffscreenCanvas;
+  const made: OffscreenCanvas[] = [];
+  globalThis.OffscreenCanvas = class extends Native {
+    constructor(width: number, height: number) {
+      super(width, height);
+      made.push(this);
+    }
+  };
+  try {
+    const held: number[] = [];
+    for (const slideId of slideIds) {
+      await renderSlide({ project, slideId, locale: 'en', size: { width: 330, height: 717 }, providers: { ...providers, image: () => Promise.resolve(screenshot) }, context });
+      held.push(made.filter((canvas) => canvas.width > 0).length);
+    }
+    return held;
+  } finally {
+    globalThis.OffscreenCanvas = Native;
+  }
+};
+
+// Two draws in a row of one slide, after which its finished devices are kept.
+const editSlide = (): void => {
+  startSlide('edited');
+  startSlide('edited');
+};
+
+const canvasesLeft: Harness['canvasesLeft'] = (layers, { failAt, closedScreenshot = false }) => {
+  const target = cpuCanvas(400, 800);
+  const screenshot = drawScreenshot();
+  if (closedScreenshot) screenshot.close();
+  const Native = globalThis.OffscreenCanvas;
+  const made: OffscreenCanvas[] = [];
+  globalThis.OffscreenCanvas = class extends Native {
+    constructor(width: number, height: number) {
+      if (made.length + 1 === failAt) throw new Error('no memory for a canvas');
+      super(width, height);
+      made.push(this);
+    }
+  };
+  let threw = false;
+  editSlide();
+  try {
+    for (const layer of layers) drawDevice(target, layer, 1, screenshot);
+  } catch {
+    threw = true;
+  } finally {
+    globalThis.OffscreenCanvas = Native;
+  }
+  const held = made.filter((canvas) => canvas.width > 0);
+  return { left: held.length, bytes: held.reduce((sum, canvas) => sum + canvas.width * canvas.height * 4, 0), made: made.length, threw };
+};
+
+const screenshotCopies: Harness['screenshotCopies'] = (layers, low = false) => {
+  const target = cpuCanvas(400, 800);
+  const screenshot = low ? cpuCanvas(300, 650).canvas.transferToImageBitmap() : drawScreenshot();
+  const { prototype } = OffscreenCanvasRenderingContext2D;
+  const copy = Reflect.get(prototype, 'drawImage');
+  let copies = 0;
+  prototype.drawImage = function (this: OffscreenCanvasRenderingContext2D, ...args: Parameters<typeof copy>) {
+    if (args[0] === screenshot) copies += 1;
+    copy.apply(this, args);
+  } as typeof copy;
+  editSlide();
+  try {
+    for (const layer of layers) drawDevice(target, layer, 1, screenshot);
+  } finally {
+    prototype.drawImage = copy;
+  }
+  return copies;
+};
+
 const addFont = async (base64: string): Promise<boolean> => {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
@@ -318,5 +465,5 @@ const addFont = async (base64: string): Promise<boolean> => {
   return (await userFonts.add(bytes)).ok;
 };
 
-const harness: Harness = { renderFixture, renderThroughStore, placeScreenshots, runCommand, securityViolations: () => [...securityViolations], attemptFetch, addFont };
+const harness: Harness = { renderFixture, renderThroughStore, exportThroughStore, placeScreenshots, runCommand, applyDeviceLayout, canvasesLeft, canvasesAfterSlides, screenshotCopies, securityViolations: () => [...securityViolations], attemptFetch, addFont };
 Object.assign(window, harness);

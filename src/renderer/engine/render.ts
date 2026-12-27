@@ -19,7 +19,7 @@ import type {
 import { badgeFont, badgeWeights, drawBadge, isKnownBadge } from './badge';
 import { paintedBounds, layerShadow } from './bounds';
 import { clamp, css, noShadow, offscreen, tracePolygon, type Context2D } from './canvas';
-import { drawDevice } from './device';
+import { drawDevice, startSlide, type Draft } from './device';
 import type { Rect } from './geometry';
 import { arrowOutline, blobOutline, burstOutline, ringInner, starOutline } from './shapes';
 import { layoutText } from './layout';
@@ -72,6 +72,8 @@ export type RenderInput = {
   context: Context2D;
   /** Keeps the drawn background of one slide between calls, so it is drawn again only when something it depends on changes. */
   backgroundCache?: BackgroundCache;
+  /** Lets devices be drawn at a lower density for the frames of a drag; export never sets it. */
+  draft?: Draft;
 };
 
 /** Pass the same object on each call for a slide; the pixels match a call without it. */
@@ -553,7 +555,7 @@ const drawLayer = (scene: Scene, layer: Layer, layers: readonly Layer[], groups:
       const screenshot = layer.screenshotAsset === null ? undefined : scene.images.get(layer.screenshotAsset);
       if (layer.screenshotAsset === null) scene.warnings.push({ kind: 'missing-screenshot', layerId: layer.id });
       else if (!screenshot) scene.warnings.push({ kind: 'missing-asset', layerId: layer.id });
-      for (const kind of drawDevice(ctx, layer, scene.content.scale, screenshot)) scene.warnings.push({ kind, layerId: layer.id });
+      for (const kind of drawDevice(ctx, layer, scene.content.scale, screenshot, scene.input.draft)) scene.warnings.push({ kind, layerId: layer.id });
       break;
     }
     case 'badge':
@@ -615,6 +617,7 @@ export const renderSlide = async (input: RenderInput): Promise<RenderWarning[]> 
   const fonts = new Map(fontKeys.map(([key], i) => [key, loaded[i] ?? false]));
   const scene: Scene = { ctx, input, slide, images, elements, fonts, content, warnings };
 
+  startSlide(slide.id);
   ctx.reset();
   if (backgroundCache) drawBackgroundCached(scene, design, backgroundCache, key, reuse);
   else drawBackground(scene, design);

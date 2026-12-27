@@ -1,6 +1,7 @@
 import type { Device } from '../shared/devices/devices';
 import type { Asset, AssetHash, DeviceLayer, ImageLayer, Point, Project, ShapeLayer, TextLayer } from '../shared/model/types';
 import { rangeValue } from '../shared/ranges';
+import { deviceBox } from './device-layout';
 
 type Design = { width: number; height: number };
 
@@ -71,7 +72,7 @@ export const newShapeLayer = (design: Design, kind: 'rect' | 'ellipse', name: st
   };
 };
 
-// Share of the slide's width and height a new device or picture may take, so it never meets the edges.
+// Share of the slide's width and height a new picture may take, so it never meets the edges.
 const fillShare = 0.8;
 
 const fitted = (design: Design, width: number, height: number, largest: number): { w: number; h: number } => {
@@ -79,17 +80,17 @@ const fitted = (design: Design, width: number, height: number, largest: number):
   return { w: Math.max(1, Math.round(width * scale)), h: Math.max(1, Math.round(height * scale)) };
 };
 
-/** A device as large as fits in the middle of the slide, with its aspect kept. */
+/** A device in the middle of the slide, its box the shape of the whole frame with straps or base. */
 export const newDeviceLayer = (design: Design, device: Device, screenshotAsset: AssetHash | null): DeviceLayer => {
-  const { w, h } = fitted(design, device.body.w, device.body.h, Infinity);
+  const { x, y, w, h } = deviceBox(design, device);
   const flat = { x: 0, y: 0 };
   return {
     ...base,
     id: placeholderId,
     name: device.label,
     type: 'device',
-    x: Math.round((design.width - w) / 2),
-    y: Math.round((design.height - h) / 2),
+    x,
+    y,
     w,
     h,
     deviceId: device.id,

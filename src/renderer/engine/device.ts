@@ -3,6 +3,7 @@ import { devicePack, getDevice, type Device, type DevicePart, type Material, typ
 import type { DeviceLayer, Point } from '../../shared/model/types';
 import { rangeValue } from '../../shared/ranges';
 import { offscreen, type Context2D } from './canvas';
+import { frameExtent, frameMargins, isKey, protrusionOf, riseOf, spineSide, type Key, type Margins } from './device-frame';
 import { createFrameStore } from './frame-store';
 import { fitRect } from './mapping';
 import { cameraDistance, projectTilt, tiltCells } from './tilt';
@@ -10,7 +11,6 @@ import { cameraDistance, projectTilt, tiltCells } from './tilt';
 export type DeviceProblem = 'unknown-device' | 'unknown-finish';
 
 type Finish = { colour: Rgb; material: Material };
-type Margins = { left: number; top: number; right: number; bottom: number };
 
 const black: Rgb = { r: 0, g: 0, b: 0 };
 const white: Rgb = { r: 255, g: 255, b: 255 };
@@ -70,49 +70,18 @@ const mix = (from: Rgb, to: Rgb, t: number): Rgb => ({ r: from.r + (to.r - from.
 const shade = (colour: Rgb, amount: number): Rgb => (amount >= 0 ? mix(colour, white, amount) : mix(colour, black, -amount));
 const rgba = ({ r, g, b }: Rgb, alpha = 1): string => `rgba(${String(Math.round(r))}, ${String(Math.round(g))}, ${String(Math.round(b))}, ${String(alpha)})`;
 
-type Key = Extract<DevicePart, { kind: 'button' | 'crown' }>;
-
-// How far buttons stand off the body, as a share of the body's shorter side.
-const protrusionOf = (device: Device): number => Math.min(device.body.w, device.body.h) * 0.009;
-
-const riseOf = (device: Device, part: Key): number => protrusionOf(device) * (part.kind === 'crown' ? 3.2 : 1);
-
-const isKey = (part: DevicePart): part is Key => part.kind === 'button' || part.kind === 'crown';
-
 const bezelOf = ({ body, screen }: Device): number => Math.min(screen.x, screen.y, body.w - screen.x - screen.w, body.h - screen.y - screen.h);
 
 // The metal band seen from the front; a frameless device has only its thin lip.
 const bandOf = (device: Device): number => (device.kind === 'frameless' ? 0 : Math.min(bezelOf(device) * 0.42, Math.min(device.body.w, device.body.h) * 0.03));
 
-const spineSide = (device: Device): 'left' | 'right' | undefined => {
-  for (const part of device.parts) {
-    if (part.kind !== 'hinge') continue;
-    if (part.at <= 0) return 'left';
-    if (part.at >= device.body.w) return 'right';
-  }
-  return undefined;
-};
+// Canvases made for the draw under way; drawDevice frees all of them when it ends, however it ends.
+const working: OffscreenCanvas[] = [];
 
-/** Device units the frame reaches past each side of its body: buttons, crown, bands, a laptop base, a folded spine. */
-const frameMargins = (device: Device): Margins => {
-  const { body } = device;
-  const p = protrusionOf(device);
-  const margins: Margins = { left: 0, top: 0, right: 0, bottom: 0 };
-  const reach = (side: Side, by: number): void => {
-    margins[side] = Math.max(margins[side], by);
-  };
-  for (const part of device.parts) {
-    if (isKey(part)) reach(part.side, riseOf(device, part));
-    if (part.kind === 'band') reach(part.side, part.length);
-    if (part.kind === 'base') {
-      reach('left', (part.w - body.w) / 2);
-      reach('right', (part.w - body.w) / 2);
-      reach('bottom', part.h);
-    }
-  }
-  const spine = spineSide(device);
-  if (spine) reach(spine, p * 2.4);
-  return margins;
+const workCanvas = (width: number, height: number): OffscreenCanvasRenderingContext2D => {
+  const made = offscreen(width, height);
+  working.push(made.canvas);
+  return made;
 };
 
 // A linear gradient across the body along the light, turned by the tilt so the highlight moves as the device turns.
@@ -860,7 +829,7 @@ const projectSides = (size: { width: number; height: number }, behind: Offscreen
   const top = Math.floor(Math.min(...corners.map((corner) => corner.y)) - depth) - 1 - pad;
   const right = Math.ceil(Math.max(...corners.map((corner) => corner.x)) + depth) + 1 + pad;
   const bottom = Math.ceil(Math.max(...corners.map((corner) => corner.y)) + depth) + 1 + pad;
-  const out = offscreen(right - left, bottom - top);
+  const out = workCanvas(right - left, bottom - top);
   const place: Place = (point, z) => {
     const placed = placeIn(point, z);
     return { x: placed.x - left, y: placed.y - top };
@@ -882,7 +851,7 @@ const contactReach = (bodyPixels: number): number => Math.ceil(bodyPixels * 0.04
 
 // Paints on `ctx`, under what it holds, the tight shadow `canvas` throws where the frame meets the ground; the wide soft one comes from the layer's shadow when the picture is drawn.
 const paintContactShadow = (ctx: Context2D, canvas: OffscreenCanvas, bodyPixels: number): void => {
-  const small = offscreen(canvas.width * contactScale, canvas.height * contactScale);
+  const small = workCanvas(canvas.width * contactScale, canvas.height * contactScale);
   // The picture itself lands outside the canvas, so only its shadow is kept.
   const aside = small.canvas.width * 2;
   small.shadowColor = 'rgba(0, 0, 0, 0.38)';
@@ -895,26 +864,60 @@ const paintContactShadow = (ctx: Context2D, canvas: OffscreenCanvas, bodyPixels:
   ctx.globalCompositeOperation = 'destination-over';
   ctx.drawImage(small.canvas, 0, 0, small.canvas.width / contactScale, small.canvas.height / contactScale);
   ctx.restore();
+  release(small.canvas);
 };
 
 // A painted frame without its screenshot: the flat sheets under and over the screen, and what a turned frame shows behind them.
 type PaintedFrame = { under: OffscreenCanvasRenderingContext2D; over: OffscreenCanvas; sides?: Projected };
 
-const frameBytes = ({ under, over, sides }: PaintedFrame): number =>
-  [under.canvas, over, sides?.ctx.canvas].reduce((sum, canvas) => sum + (canvas ? canvas.width * canvas.height * 4 : 0), 0);
-
-// Frames stay painted between draws, so dragging a layer does not paint every frame again.
-const keepFrame = createFrameStore(32 * 1024 * 1024, frameBytes);
-
-// Most pixels in one sheet of a frame: a little over three times a 1320 by 2868 slide each way, and far enough inside the browser's 16384 by 16384 for a turned frame.
-const maxFramePixels = 35_000_000;
-// A frame this small beside a pixel shows nothing, and dividing by its size would overflow.
-const minUnitPixels = 1e-9;
-
 // Frees a canvas's pixels now; a large frame holds several at once, and the browser collects them too late.
 const release = (canvas: OffscreenCanvas): void => {
   canvas.width = 0;
 };
+
+const canvasesOf = ({ under, over, sides }: PaintedFrame): OffscreenCanvas[] => [under.canvas, over, ...(sides ? [sides.ctx.canvas] : [])];
+
+const bytesOf = ({ width, height }: { width: number; height: number }): number => width * height * 4;
+
+// Frames stay painted between draws, so dragging a layer does not paint every frame again.
+const keepFrame = createFrameStore(
+  32 * 1024 * 1024,
+  (frame: PaintedFrame) => canvasesOf(frame).reduce((sum, canvas) => sum + bytesOf(canvas), 0),
+  (frame) => {
+    canvasesOf(frame).forEach(release);
+  },
+);
+
+// A device with its screenshot, and where its top left lies in the frame of the flat sheet, in target pixels.
+type FinishedDevice = { canvas: OffscreenCanvas; x: number; y: number };
+// Finished devices stay too, because scaling the screenshot costs more than the rest of a draw beside a device that does not change.
+const keepDevice = createFrameStore(
+  16 * 1024 * 1024,
+  ({ canvas }: FinishedDevice) => bytesOf(canvas),
+  ({ canvas }) => {
+    release(canvas);
+  },
+);
+let lastSlide: string | undefined;
+let repeated = false;
+
+/** Call before the devices of a slide are drawn. Finished devices are kept from the second draw in a row of one slide until another slide is drawn, so a visit to every slide holds none of them. */
+export const startSlide = (slideId: string): void => {
+  repeated = slideId === lastSlide;
+  lastSlide = slideId;
+  if (!repeated) keepDevice.clear();
+};
+
+// Most pixels in one sheet of a frame: a little over three times a 1320 by 2868 slide each way, and far enough inside the browser's 16384 by 16384 for a turned frame.
+const maxFramePixels = 35_000_000;
+/**
+ * Softens devices for the frames of a drag: one that has to be painted and has more than `sharpPixels` in a sheet gets at most
+ * `sheetPixels` in it. Its box and shadow stay in place.
+ */
+export type Draft = { sharpPixels: number; sheetPixels: number };
+
+// A frame this small beside a pixel shows nothing, and dividing by its size would overflow.
+const minUnitPixels = 1e-9;
 
 const drawSheet = (ctx: Context2D, canvas: OffscreenCanvas): void => {
   ctx.save();
@@ -928,11 +931,7 @@ const finishOf = (colour: string | undefined, material: Material | undefined): F
   material: material ?? 'matte',
 });
 
-/**
- * Draws the device fitted (contain) into the layer box on `ctx`, whose transform maps design units; `scale` is target pixels per design unit.
- * The frame is drawn flat in target pixels first, then projected when tilted, so every clip happens on an axis-aligned offscreen canvas.
- */
-export const drawDevice = (ctx: Context2D, layer: DeviceLayer, scale: number, screenshot: ImageBitmap | undefined): DeviceProblem[] => {
+const drawFrame = (ctx: Context2D, layer: DeviceLayer, scale: number, screenshot: ImageBitmap | undefined, draft: Draft | undefined): DeviceProblem[] => {
   const problems: DeviceProblem[] = [];
   const known = getDevice(layer.deviceId);
   if (!known) problems.push('unknown-device');
@@ -944,7 +943,7 @@ export const drawDevice = (ctx: Context2D, layer: DeviceLayer, scale: number, sc
   const finish = finishOf(chosen?.colour, chosen?.material);
   const { body } = device;
   const margins = frameMargins(device);
-  const extent = { w: body.w + margins.left + margins.right, h: body.h + margins.top + margins.bottom };
+  const extent = frameExtent(device);
   const tilt = { x: rangeValue(layer.tilt.x, 'tilt'), y: rangeValue(layer.tilt.y, 'tilt') };
   // No tilt is the identity projection, so it shares the flat path and its pixels.
   const tilted = layer.style === '3d' && (tilt.x !== 0 || tilt.y !== 0);
@@ -952,18 +951,27 @@ export const drawDevice = (ctx: Context2D, layer: DeviceLayer, scale: number, sc
   const shown = base ? turnedBounds(device, base, extent, margins, tilt) : { x: 0, y: 0, ...extent };
   const fit = Math.min(layer.w / Math.max(extent.w, shown.w), layer.h / Math.max(extent.h, shown.h));
   // Past the largest canvas the browser gives one that ignores every draw without an error, so a huge layer is drawn at a lower density.
-  const density = Math.min(scale, Math.sqrt(maxFramePixels / (Math.max(extent.w, shown.w) * Math.max(extent.h, shown.h))) / fit);
+  const densityFor = (sheetPixels: number): number => Math.sqrt(sheetPixels / (Math.max(extent.w, shown.w) * Math.max(extent.h, shown.h))) / fit;
+  const contact = layer.frameShadow && !layer.shadow;
+  const frameKeyAt = (unitPixels: number): string => JSON.stringify([device.id, finish, unitPixels, tilted && tilt, contact, layer.glare && layer.glareStrength]);
+  // The hash names the screenshot's content for good; one that is missing is drawn as such until it arrives.
+  const shot = screenshot && [layer.screenshotAsset, screenshot.width, screenshot.height, layer.screenshotFit, layer.screenshotOffset, layer.screenshotScale];
+  const deviceKeyAt = (unitPixels: number): string => JSON.stringify([frameKeyAt(unitPixels), fit, shot]);
+  const full = Math.min(scale, densityFor(maxFramePixels));
+  const fullPixels = fit * full;
+  // One that is painted already costs a drag nothing, so it stays sharp.
+  const softens = draft && extent.w * extent.h * fullPixels ** 2 > draft.sharpPixels && !keepDevice.has(deviceKeyAt(fullPixels)) && !keepFrame.has(frameKeyAt(fullPixels));
+  const density = softens ? Math.min(full, densityFor(draft.sheetPixels)) : full;
   const pixels = fit * density;
   if (!(pixels > minUnitPixels)) return problems;
   const lightTilt = tilted ? tilt : { x: 0, y: 0 };
   // A picture that touches its canvas edge gets stepped edges when it is tilted, so a tilted sheet keeps clear of it.
   const bodyPixels = Math.min(body.w, body.h) * pixels;
-  const contact = layer.frameShadow && !layer.shadow;
   const reach = contact ? contactReach(bodyPixels) : 0;
   const clear = tilted ? 2 : reach;
   const origin = { x: margins.left + clear / pixels, y: margins.top + clear / pixels };
   const sheet = (): OffscreenCanvasRenderingContext2D => {
-    const flat = offscreen(extent.w * pixels + clear * 2, extent.h * pixels + clear * 2);
+    const flat = workCanvas(extent.w * pixels + clear * 2, extent.h * pixels + clear * 2);
     flat.scale(pixels, pixels);
     flat.translate(origin.x, origin.y);
     return flat;
@@ -976,7 +984,7 @@ export const drawDevice = (ctx: Context2D, layer: DeviceLayer, scale: number, sc
     const sides = tilted ? projectSides(under.canvas, behind?.canvas, device, finish, tilt, pixels, origin, reach) : undefined;
     if (behind) release(behind.canvas);
     if (contact) {
-      const whole = sides ? offscreen(sides.ctx.canvas.width, sides.ctx.canvas.height) : under;
+      const whole = sides ? workCanvas(sides.ctx.canvas.width, sides.ctx.canvas.height) : under;
       if (sides) {
         drawSheet(whole, sides.ctx.canvas);
         drawCells(whole, under.canvas, tilt, 0, sides.x, sides.y);
@@ -988,27 +996,47 @@ export const drawDevice = (ctx: Context2D, layer: DeviceLayer, scale: number, sc
     paintOverScreen(over, device, finish, layer, lightTilt);
     return { under, over: over.canvas, ...(sides && { sides }) };
   };
-  const key = JSON.stringify([device.id, finish, pixels, tilted && tilt, contact, layer.glare && layer.glareStrength]);
-  let kept = true as boolean;
-  const { under, over, sides } = keepFrame(key, paintFrame, () => {
-    kept = false;
-  });
-  // A frame that is not kept is drawn on itself, without copies.
-  const front = kept ? sheet() : under;
-  if (kept) drawSheet(front, under.canvas);
-  paintScreen(front, device, layer, 1 / fit, screenshot);
-  drawSheet(front, over);
-  if (!kept) release(over);
-  const image = !sides ? front : kept ? offscreen(sides.ctx.canvas.width, sides.ctx.canvas.height) : sides.ctx;
-  if (sides) {
+  const paintDevice = (): FinishedDevice => {
+    let kept = true as boolean;
+    const { under, over, sides } = keepFrame(frameKeyAt(pixels), paintFrame, () => {
+      kept = false;
+    });
+    // The store owns the canvases of a frame it keeps.
+    if (kept) working.length = 0;
+    // A frame that is not kept is drawn on itself, without copies.
+    const front = kept ? sheet() : under;
+    if (kept) drawSheet(front, under.canvas);
+    paintScreen(front, device, layer, 1 / fit, screenshot);
+    drawSheet(front, over);
+    if (!kept) release(over);
+    if (!sides) return { canvas: front.canvas, x: 0, y: 0 };
+    const image = kept ? workCanvas(sides.ctx.canvas.width, sides.ctx.canvas.height) : sides.ctx;
     if (kept) drawSheet(image, sides.ctx.canvas);
     drawCells(image, front.canvas, tilt, 0, sides.x, sides.y);
     release(front.canvas);
-  }
-  const { canvas } = image;
+    return { canvas: image.canvas, x: sides.x, y: sides.y };
+  };
+  let kept = repeated;
+  const { canvas, ...at } = repeated
+    ? keepDevice(deviceKeyAt(pixels), paintDevice, () => {
+        kept = false;
+      })
+    : paintDevice();
+  if (kept) working.length = 0;
   const x = layer.x + (layer.w - shown.w * fit) / 2 - shown.x * fit;
   const y = layer.y + (layer.h - shown.h * fit) / 2 - shown.y * fit;
-  ctx.drawImage(canvas, x + ((sides?.x ?? 0) - clear) / density, y + ((sides?.y ?? 0) - clear) / density, canvas.width / density, canvas.height / density);
-  release(canvas);
+  ctx.drawImage(canvas, x + (at.x - clear) / density, y + (at.y - clear) / density, canvas.width / density, canvas.height / density);
   return problems;
+};
+
+/**
+ * Draws the device fitted (contain) into the layer box on `ctx`, whose transform maps design units; `scale` is target pixels per design unit.
+ * The frame is drawn flat in target pixels first, then projected when tilted, so every clip happens on an axis-aligned offscreen canvas.
+ */
+export const drawDevice = (ctx: Context2D, layer: DeviceLayer, scale: number, screenshot: ImageBitmap | undefined, draft?: Draft): DeviceProblem[] => {
+  try {
+    return drawFrame(ctx, layer, scale, screenshot, draft);
+  } finally {
+    for (const canvas of working.splice(0)) release(canvas);
+  }
 };

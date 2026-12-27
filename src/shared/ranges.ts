@@ -12,6 +12,15 @@ export const ranges = {
   // The device panel's rotation; the canvas can still turn a device any way, so files are not limited to it.
   deviceRotation: { min: -45, max: 45, step: 1, default: 0 },
   tilt: { min: -35, max: 35, step: 1, default: 0 },
+  /** The width and height of a layer's box, in design units. */
+  layerSize: { min: 0, max: 100_000, step: 1, default: 1 },
+  /** The device panel's size slider: 1 is the largest frame that fits on the slide. The box may be any layer size. */
+  deviceSize: { min: 0.1, max: 2.5, step: 0.01, default: 0.8 },
+  /** The device panel's place for a frame's centre, as a fraction of the slide along one axis. */
+  devicePosition: { min: -0.5, max: 1.5, step: 0.01, default: 0.5 },
+  /** The device panel's zoom and pan of a screenshot; the pan is a fraction of the screen along one axis. Files may hold more, up to the fit ranges. */
+  screenshotZoom: { min: 0.25, max: 4, step: 0.01, default: 1 },
+  screenshotPan: { min: -1, max: 1, step: 0.01, default: 0 },
   opacity: { min: 0, max: 1, step: 0.01, default: 1 },
   shadowBlur: { min: 0, max: 1000, step: 1, default: 40 },
   shadowOffset: { min: -10_000, max: 10_000, step: 1, default: 0 },
