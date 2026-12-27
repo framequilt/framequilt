@@ -190,7 +190,8 @@ test('leaves a layer where the pointer is released outside the window after a mo
   if (!caption || !box) throw new Error('no last slide');
   const scale = caption.width / design.width;
   const from = { x: box.x + 660 * scale, y: box.y + 1434 * scale };
-  const outside = (await page.evaluate(() => window.innerWidth)) + 40;
+  // A slide's width past the window, so that at any window size the layer lands clear of the slide's edges, where it would snap.
+  const outside = (await page.evaluate(() => window.innerWidth)) + caption.width;
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(from.x - 10, from.y, { steps: 2 });
