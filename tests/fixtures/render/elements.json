@@ -1015,6 +1015,94 @@
           "flipX": true
         }
       ]
+    },
+    {
+      "id": "5d2f0c1e-7c0f-4f3b-8a55-0f6d2b9c4e10",
+      "groupId": "cf992316-5c5d-4dea-9f3a-da3175a45a56",
+      "name": "Objects",
+      "background": {
+        "type": "solid",
+        "colour": "#F7F4EC"
+      },
+      "layers": [
+        {
+          "id": "3a1b7a86-6a0e-4f0c-9d5b-51f0c3a7e101",
+          "name": "Trophy",
+          "x": 110,
+          "y": 300,
+          "w": 500,
+          "h": 500,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "element",
+          "packId": "dev.framequilt.objects",
+          "elementId": "trophy"
+        },
+        {
+          "id": "3a1b7a86-6a0e-4f0c-9d5b-51f0c3a7e102",
+          "name": "Tinted heart",
+          "x": 700,
+          "y": 300,
+          "w": 500,
+          "h": 500,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "element",
+          "packId": "dev.framequilt.objects",
+          "elementId": "heart",
+          "tint": "#3A7BD580"
+        },
+        {
+          "id": "3a1b7a86-6a0e-4f0c-9d5b-51f0c3a7e103",
+          "name": "Turned rocket",
+          "x": 360,
+          "y": 960,
+          "w": 620,
+          "h": 620,
+          "rotation": 24,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "element",
+          "packId": "dev.framequilt.objects",
+          "elementId": "rocket"
+        },
+        {
+          "id": "3a1b7a86-6a0e-4f0c-9d5b-51f0c3a7e104",
+          "name": "Card",
+          "x": 200,
+          "y": 1900,
+          "w": 920,
+          "h": 520,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "shape",
+          "kind": "rect",
+          "fill": "#2EC4B6",
+          "cornerRadius": 60
+        },
+        {
+          "id": "3a1b7a86-6a0e-4f0c-9d5b-51f0c3a7e105",
+          "name": "Clear magnifier",
+          "x": 500,
+          "y": 1840,
+          "w": 640,
+          "h": 640,
+          "rotation": -12,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "element",
+          "packId": "dev.framequilt.objects",
+          "elementId": "magnifier"
+        }
+      ]
     }
   ],
   "panoramas": [],

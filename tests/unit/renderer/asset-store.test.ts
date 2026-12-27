@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { assetErrors, assetLimits, createAssetStore, thumbnailCacheBytes, thumbnailSide, type Bitmap } from '../../../src/renderer/asset-store';
-import { imageSize, sniffFormat, type ImageFormat, type PixelSize } from '../../../src/renderer/image-bytes';
+import { imageSize, sniffFormat, type ImageFormat, type PixelSize } from '../../../src/shared/image-bytes';
 import type { Result, SvgRaster } from '../../../src/shared/ipc';
 import catalog from '../../../src/shared/locales/en.json';
 
@@ -377,6 +377,66 @@ describe('asset store', () => {
     expect(await store.element('dev.example.pack', 'leaf')).toMatchObject({ width: 64, height: 32 });
     expect(await store.element('dev.example.pack', 'other')).toBeNull();
     expect(await store.element('dev.example', 'pack\nleaf')).toBeNull();
+  });
+
+  describe('a recoloured element', () => {
+    const setUp = async (cacheBytes?: number) => {
+      const { decode, decoded } = fakeDecoder();
+      const store = createAssetStore(decode, cacheBytes);
+      await store.addElement('dev.example.pack', 'leaf', png(100, 100));
+      const made: FakeBitmap[] = [];
+      const recolour = (key: string) => ({
+        key,
+        apply: ({ width, height }: FakeBitmap): FakeBitmap => {
+          const picture: FakeBitmap = { width, height, closed: false, close: () => { picture.closed = true; } };
+          made.push(picture);
+          return picture;
+        },
+      });
+      const leaf = (key: string) => store.element('dev.example.pack', 'leaf', recolour(key));
+      return { store, decoded, made, leaf };
+    };
+
+    it('is made once for each colour, also when asked for at the same time', async () => {
+      const { store, made, leaf } = await setUp();
+      const [red, again, blue] = await Promise.all([leaf('red'), leaf('red'), leaf('blue')]);
+      expect(again).toBe(red);
+      expect(blue).not.toBe(red);
+      expect(await leaf('red')).toBe(red);
+      expect(made).toHaveLength(2);
+      expect(await store.element('dev.example.pack', 'leaf')).not.toBe(red);
+    });
+
+    it('counts towards the cache size with the other bitmaps, and is made again after it was closed', async () => {
+      // Room for one 100 x 100 bitmap.
+      const { store, decoded, made, leaf } = await setUp(100 * 100 * 4);
+      await leaf('red');
+      store.trim();
+      expect(made[0]?.closed).toBe(false);
+      await leaf('blue');
+      store.trim();
+      store.trim();
+      expect([decoded[0]?.bitmap.closed, made[0]?.closed, made[1]?.closed]).toEqual([true, true, false]);
+      expect(await leaf('red')).toMatchObject({ width: 100, closed: false });
+      expect(made).toHaveLength(3);
+    });
+
+    it('is drawn again without the bitmap it was made from', async () => {
+      const { store, decoded, leaf } = await setUp(0);
+      const red = await leaf('red');
+      store.trim();
+      expect(await leaf('red')).toBe(red);
+      store.trim();
+      expect(await leaf('red')).toMatchObject({ closed: false });
+      expect(decoded[0]?.bitmap.closed).toBe(true);
+      expect(decoded).toHaveLength(1);
+    });
+
+    it('is tried again after a failure', async () => {
+      const { store, leaf } = await setUp();
+      await expect(store.element('dev.example.pack', 'leaf', { key: 'red', apply: () => { throw new Error('no memory'); } })).rejects.toThrow('no memory');
+      expect(await leaf('red')).toMatchObject({ width: 100 });
+    });
   });
 
   it('has a message for every way adding can fail', () => {

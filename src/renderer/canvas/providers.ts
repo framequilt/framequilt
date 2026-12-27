@@ -1,5 +1,6 @@
 import { bundledFonts, type BundledFont } from '../assets/fonts/fonts';
 import type { AssetStore } from '../asset-store';
+import { elementImages } from '../element-images';
 import type { Providers } from '../engine/render';
 import { isUserFontId, userFonts } from '../user-fonts';
 
@@ -24,4 +25,4 @@ export const provideFont = (fontId: string): Promise<boolean> => {
   return ready;
 };
 
-export const previewProviders = (assets: AssetStore<ImageBitmap>): Providers => ({ image: assets.image, element: assets.element, font: provideFont });
+export const previewProviders = (assets: AssetStore<ImageBitmap>): Providers => ({ image: assets.image, element: elementImages(assets), font: provideFont });

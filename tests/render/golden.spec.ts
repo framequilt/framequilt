@@ -70,7 +70,7 @@ test.describe('golden images', () => {
       // Slides that take part in spanning render on a canvas up to three slides wide.
       test.setTimeout(240_000);
       const request = await caseRequest(golden);
-      for (const sizeId of goldenSizeIds) {
+      for (const sizeId of golden.sizeIds ?? goldenSizeIds) {
         const size = sizes.find((candidate) => candidate.id === sizeId);
         if (!size) throw new Error(`Unknown size ${sizeId}`);
         const { width, height } = size;

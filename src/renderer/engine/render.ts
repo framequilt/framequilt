@@ -1,3 +1,4 @@
+import { formatCss, parseColour, type Rgba } from '../../shared/colour';
 import { getSize } from '../../shared/model/sizes';
 import { rangeValue } from '../../shared/ranges';
 import type {
@@ -21,6 +22,7 @@ import { paintedBounds, layerShadow } from './bounds';
 import { clamp, css, noShadow, offscreen, tracePolygon, type Context2D } from './canvas';
 import { drawDevice, startSlide, type Draft } from './device';
 import type { Rect } from './geometry';
+import type { Recolour } from './recolour';
 import { arrowOutline, blobOutline, burstOutline, ringInner, starOutline } from './shapes';
 import { layoutText } from './layout';
 import { backgroundTransform, contentTransform, cropToBox, fitRect, safeAreaFor, type Size, type Transform } from './mapping';
@@ -37,8 +39,11 @@ export type { Context2D } from './canvas';
 export type ImageProvider = (hash: AssetHash) => Promise<ImageBitmap | null>;
 /** Makes the font usable by canvas under the CSS family name equal to `fontId`; resolves false when it cannot. */
 export type FontProvider = (fontId: string, weight: number) => Promise<boolean>;
-/** Resolves to the decoded element image of a pack, or null when the pack or element is not available. CPU-backed, as for `ImageProvider`. */
-export type ElementProvider = (packId: string, elementId: string) => Promise<ImageBitmap | null>;
+/**
+ * Resolves to the decoded element image of a pack, or null when the pack or element is not available. CPU-backed, as for `ImageProvider`.
+ * With `recolour` it resolves to what `apply` makes of that image, so a provider can keep the result between draws.
+ */
+export type ElementProvider = (packId: string, elementId: string, recolour?: Recolour<ImageBitmap>) => Promise<ImageBitmap | null>;
 export type Providers = { image: ImageProvider; font: FontProvider; element: ElementProvider };
 
 export type RenderWarningKind =
@@ -99,7 +104,7 @@ const fontKey = (fontId: string, weight: number): string => `${fontId}:${String(
 
 const fontCss = (layer: TextLayer, size: number): string => `${String(layer.weight)} ${String(size)}px ${fontStack(layer.fontId)}`;
 
-const elementKey = (layer: ElementLayer): string => `${layer.packId}\n${layer.elementId}`;
+const elementKey = (layer: ElementLayer): string => `${layer.packId}\n${layer.elementId}\n${layer.tint ?? ''}`;
 
 // The layer and every layer it holds, once each.
 const withChildren = (layer: Layer, layers: readonly Layer[]): Layer[] => {
@@ -488,27 +493,40 @@ const drawBadgeLayer = (scene: Scene, layer: BadgeLayer): void => {
   drawBadge(scene.ctx, layer, { value, label });
 };
 
+const tintPicture = (picture: ImageBitmap, { a: strength, ...colour }: Rgba): ImageBitmap => {
+  const tinted = offscreen(picture.width, picture.height);
+  tinted.drawImage(picture, 0, 0);
+  // The blend shows the bare tint where the backdrop is see-through, so edges and glass are first made all but solid.
+  for (let i = 0; i < 4; i += 1) tinted.drawImage(tinted.canvas, 0, 0);
+  tinted.globalCompositeOperation = 'color';
+  tinted.fillStyle = formatCss({ ...colour, a: 1 });
+  tinted.fillRect(0, 0, picture.width, picture.height);
+  // Both parts carry the object's own alpha, and their shares add up to one.
+  tinted.globalCompositeOperation = 'destination-in';
+  tinted.globalAlpha = strength;
+  tinted.drawImage(picture, 0, 0);
+  tinted.globalCompositeOperation = 'lighter';
+  tinted.globalAlpha = 1 - strength;
+  tinted.drawImage(picture, 0, 0);
+  return tinted.canvas.transferToImageBitmap();
+};
+
+const recolourOf = ({ tint }: ElementLayer): Recolour<ImageBitmap> | undefined => {
+  const colour = tint ? parseColour(tint) : null;
+  return tint && colour?.ok ? { key: tint, apply: (picture) => tintPicture(picture, colour.value) } : undefined;
+};
+
 const drawElement = (scene: Scene, layer: ElementLayer): void => {
   const bitmap = scene.elements.get(elementKey(layer));
   if (!bitmap) {
     scene.warnings.push({ kind: 'missing-element', layerId: layer.id });
     return;
   }
-  let image: ImageBitmap | OffscreenCanvas = bitmap;
-  if (layer.tint) {
-    // source-atop paints only where the element is, so its alpha stays as it was; the tint's own alpha sets its strength.
-    const tinted = offscreen(bitmap.width, bitmap.height);
-    tinted.drawImage(bitmap, 0, 0);
-    tinted.globalCompositeOperation = 'source-atop';
-    tinted.fillStyle = css(layer.tint);
-    tinted.fillRect(0, 0, bitmap.width, bitmap.height);
-    image = tinted.canvas;
-  }
   const scale = Math.min(layer.w / bitmap.width, layer.h / bitmap.height);
   const width = bitmap.width * scale;
   const height = bitmap.height * scale;
   scene.ctx.imageSmoothingQuality = 'high';
-  scene.ctx.drawImage(image, layer.x + (layer.w - width) / 2, layer.y + (layer.h - height) / 2, width, height);
+  scene.ctx.drawImage(bitmap, layer.x + (layer.w - width) / 2, layer.y + (layer.h - height) / 2, width, height);
 };
 
 // Children draw into a target-sized canvas under the group's rotation, then composite once with the group's opacity, blend and shadow.
@@ -609,7 +627,7 @@ export const renderSlide = async (input: RenderInput): Promise<RenderWarning[]> 
   // Everything loads before the first draw so no await interleaves with drawing.
   const [bitmaps, elementBitmaps, loaded] = await Promise.all([
     Promise.all(hashes.map((hash) => load(() => providers.image(hash), null))),
-    Promise.all(elementLayers.map((layer) => load(() => providers.element(layer.packId, layer.elementId), null))),
+    Promise.all(elementLayers.map((layer) => load(() => providers.element(layer.packId, layer.elementId, recolourOf(layer)), null))),
     Promise.all(fontKeys.map(([, font]) => load(() => providers.font(font.fontId, font.weight), false))),
   ]);
   const images = new Map(hashes.flatMap((hash, i) => (bitmaps[i] ? [[hash, bitmaps[i]] as const] : [])));

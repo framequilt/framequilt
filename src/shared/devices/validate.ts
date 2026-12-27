@@ -1,6 +1,7 @@
 import { Ajv2020 } from 'ajv/dist/2020';
 import type { Device, DevicePack, DevicePart } from './devices';
 import schema from './device-pack.schema.json';
+import { holdsAddress, isLicence, packRules } from '../pack-rules';
 
 export type DevicePackResult = { ok: true; value: DevicePack } | { ok: false; errors: string[] };
 
@@ -14,7 +15,7 @@ type GivenDevice = Pick<Device, 'id' | 'label'> &
 type GivenPack = Omit<DevicePack, 'devices'> & { devices: GivenDevice[] };
 
 // allErrors stays off, so a hostile pack is not walked to the end after it breaks a cap.
-const validate = new Ajv2020({ discriminator: true, strict: true }).compile<GivenPack>(schema);
+const validate = new Ajv2020({ discriminator: true, strict: true, schemas: [packRules] }).compile<GivenPack>(schema);
 
 const defaultFinish: Finish = { id: 'graphite', label: 'Graphite', colour: '#2B2D31', material: 'matte' };
 // The thickness of a usual phone, as a share of the body's shorter side.
@@ -28,45 +29,6 @@ const withDefaults = (device: GivenDevice): Device => ({
   parts: device.parts ?? [],
   finishes: device.finishes?.length ? device.finishes.map((finish) => ({ ...finish, label: finish.label ?? finish.id, material: finish.material ?? 'matte' })) : [defaultFinish],
 });
-
-const addresses: readonly RegExp[] = [
-  // A scheme, with or without its colon.
-  /[\p{L}\p{N}]:\/\/|\p{L}\/\/\p{L}/u,
-  /(?<![\p{L}\p{N}])www\./iu,
-  /\S@\S/u,
-  /\p{N}\.\p{N}+\.\p{N}+\.\p{N}/u,
-  // Two characters or more on each side of the dot, letters after it: "U.S." and "Ph.D" are not names of hosts.
-  /[\p{L}\p{N}-][\p{L}\p{N}]\.\p{L}{2,}(?![\p{L}\p{N}])/u,
-  // A host address in hexadecimal groups.
-  /[\da-f]::|::[\da-f]|(?:[\da-f]{1,4}:){3}/iu,
-];
-
-// NFKC turns full-width letters, digits and signs and the one-dot leader into plain ones; the ideographic full stop separates host names too.
-// Marks and characters that draw nothing are taken out first: with them an address still reads as one on screen.
-const holdsAddress = (text: string): boolean => {
-  const plain = text.normalize('NFKD').replace(/[\p{M}\p{Default_Ignorable_Code_Point}\uFFFC]/gu, '').normalize('NFKC').replaceAll('\u3002', '.');
-  return addresses.some((address) => address.test(plain));
-};
-
-/** SPDX licence ids joined by AND, OR or WITH, with balanced brackets. */
-const isLicence = (text: string): boolean => {
-  let open = 0;
-  let idNext = true;
-  for (const token of text.match(/[()]|[^ ()]+/g) ?? []) {
-    if (token === ')' || ['AND', 'OR', 'WITH'].includes(token)) {
-      if (idNext) return false;
-      if (token === ')') open -= 1;
-      else idNext = true;
-      if (open < 0) return false;
-    } else {
-      if (!idNext) return false;
-      if (token === '(') open += 1;
-      else if (/^[A-Za-z0-9.-]+\+?$/.test(token)) idNext = false;
-      else return false;
-    }
-  }
-  return !idNext && open === 0;
-};
 
 /** How far a store size's shape may differ from its screen's, as a fraction; cover then crops under 1 percent on each side. */
 export const storeShapeTolerance = 0.02;

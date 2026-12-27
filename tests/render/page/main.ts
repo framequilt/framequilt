@@ -1,8 +1,10 @@
 import { securityViolations } from './violations';
 import { createAssetStore } from '../../../src/renderer/asset-store';
 import { createPreview, type PreviewScene } from '../../../src/renderer/canvas/preview';
-import { provideFont } from '../../../src/renderer/canvas/providers';
+import { previewProviders, provideFont } from '../../../src/renderer/canvas/providers';
 import { decodeImage } from '../../../src/renderer/decode-image';
+import { elementPack } from '../../../src/renderer/assets/elements/elements';
+import { elementImages } from '../../../src/renderer/element-images';
 import { drawDevice, startSlide } from '../../../src/renderer/engine/device';
 import { encodePng } from '../../../src/renderer/engine/png';
 import { renderSlide, type Context2D, type Providers, type RenderWarning } from '../../../src/renderer/engine/render';
@@ -48,6 +50,8 @@ export type Harness = {
   addFont: (base64: string) => Promise<boolean>;
   /** Test-only: tries one fetch so the offline spec can show that a blocked attempt is recorded. */
   attemptFetch: (url: string) => Promise<void>;
+  /** Decodes every bundled object as the app does; gives each file's size as `1024x1024`, or why it failed. */
+  bundledSizes: () => Promise<Record<string, string>>;
 };
 
 const fixtureImageHash = '5ca1ab1e'.repeat(8);
@@ -252,9 +256,15 @@ const drawings = new Map([
   [otherAppHash, drawOtherApp],
 ]);
 
+const bundledElement = elementImages(createAssetStore(decodeImage));
+
 const providers: Providers = {
   image: (hash) => Promise.resolve(drawings.get(hash)?.() ?? null),
-  element: (packId, elementId) => Promise.resolve(packId === elementPackId && elementId === 'leaf' ? drawLeaf() : null),
+  element: (packId, elementId, recolour) => {
+    if (packId !== elementPackId) return bundledElement(packId, elementId, recolour);
+    const leaf = elementId === 'leaf' ? drawLeaf() : null;
+    return Promise.resolve(leaf && recolour ? recolour.apply(leaf) : leaf);
+  },
   font: provideFont,
 };
 
@@ -326,7 +336,7 @@ const storeScene = async (request: Omit<RenderRequest, 'path'>) => {
   const project = JSON.parse(json) as Project;
   const slide = project.slides.find((candidate) => candidate.id === request.slideId);
   if (!slide) throw new Error('No such slide');
-  const storeProviders: Providers = { image: assets.image, element: assets.element, font: provideFont };
+  const storeProviders = previewProviders(assets);
   return { project, slide, assets, storeProviders };
 };
 
@@ -465,5 +475,20 @@ const addFont = async (base64: string): Promise<boolean> => {
   return (await userFonts.add(bytes)).ok;
 };
 
-const harness: Harness = { renderFixture, renderThroughStore, exportThroughStore, placeScreenshots, runCommand, applyDeviceLayout, canvasesLeft, canvasesAfterSlides, screenshotCopies, securityViolations: () => [...securityViolations], attemptFetch, addFont };
+const bundledSizes = async (): Promise<Record<string, string>> => {
+  const sizes: Record<string, string> = {};
+  for (const { id, file } of elementPack.elements) {
+    try {
+      // A store of its own, so the page never holds more than one decoded picture.
+      const bitmap = await elementImages(createAssetStore(decodeImage))(elementPack.id, id);
+      sizes[file] = bitmap ? `${String(bitmap.width)}x${String(bitmap.height)}` : 'no picture';
+      bitmap?.close();
+    } catch (error) {
+      sizes[file] = String(error);
+    }
+  }
+  return sizes;
+};
+
+const harness: Harness = { renderFixture, renderThroughStore, exportThroughStore, placeScreenshots, runCommand, applyDeviceLayout, canvasesLeft, canvasesAfterSlides, screenshotCopies, securityViolations: () => [...securityViolations], attemptFetch, addFont, bundledSizes };
 Object.assign(window, harness);

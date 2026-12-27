@@ -1,4 +1,4 @@
-import { svgRootTag } from '../shared/svg-root';
+import { svgRootTag } from './svg-root';
 
 export type ImageFormat = 'png' | 'jpg' | 'webp' | 'avif';
 export type PixelSize = { width: number; height: number };

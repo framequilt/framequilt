@@ -160,6 +160,7 @@ test.describe('images from the asset store', () => {
     { fixture: 'golden', slide: 'Tilted' },
     { fixture: 'golden', slide: 'Shore one' },
     { fixture: 'elements', slide: 'Elements' },
+    { fixture: 'elements', slide: 'Objects' },
   ];
   for (const { fixture, slide } of storeCases) {
     test(`${fixture} / ${slide}: the app's preview gives the bytes of an export render, also when it reuses the background`, async () => {
@@ -696,7 +697,7 @@ test('a badge falls back to the default locale and warns', async () => {
   expect(warnings).toEqual([{ kind: 'locale-fallback', layerId: layer.id }]);
 });
 
-test('a tinted element takes the tint colour and keeps its transparent ground', async () => {
+test('a tinted element takes the hue of the tint, keeps its own lightness and its transparent ground', async () => {
   const project = structuredClone(projects.elements);
   const slide = slideNamed(project, 'Elements');
   const tinted = slide.layers.find((layer) => layer.name === 'Tinted leaf');
@@ -705,8 +706,50 @@ test('a tinted element takes the tint colour and keeps its transparent ground', 
   const { png } = await render({ project, slideId: slide.id, locale: 'en', ...designSize, path: 'export' });
   const centreX = tinted.x + tinted.w / 2;
   const centreY = tinted.y + tinted.h / 2;
-  expect(pixelAt(png, centreX, centreY)).toEqual([0x3a, 0x7b, 0xd5]);
+  // The leaf's middle is a light yellow, #F2C94C, and its blade a dark green, #1E8E5A.
+  expect(pixelAt(png, centreX, centreY)).toEqual([169, 205, 255]);
+  expect(pixelAt(png, centreX, centreY - 100)).toEqual([47, 112, 202]);
   expect(pixelAt(png, tinted.x + 5, tinted.y + 5)).toEqual([0xf7, 0xf4, 0xec]);
+});
+
+test('a tint keeps the alpha of every pixel, glass and edges too, and a half tint lies halfway to a full one', async () => {
+  const project = structuredClone(projects.elements);
+  const slide = slideNamed(project, 'Objects');
+  const glass = slide.layers.find((layer) => layer.name === 'Clear magnifier');
+  if (glass?.type !== 'element') throw new Error('The objects slide needs its magnifier');
+  const shown = async (tint: string | undefined, colour: string): Promise<Uint8Array> => {
+    slide.background = { type: 'solid', colour };
+    slide.layers = [{ ...glass, ...(tint === undefined ? {} : { tint }) }];
+    return readPixels((await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' })).png);
+  };
+  // What a white ground adds to a pixel over a black one is the part its alpha lets through.
+  const [plain, plainOnWhite, full, fullOnWhite, half] = [await shown(undefined, '#000000'), await shown(undefined, '#FFFFFF'), await shown('#000000', '#000000'), await shown('#000000', '#FFFFFF'), await shown('#00000080', '#000000')];
+  const at = (pixels: Uint8Array, i: number): number => pixels[i] ?? 0;
+  const worst = (difference: (i: number) => number): number => plain.reduce((most, _value, i) => Math.max(most, Math.abs(difference(i))), 0);
+  expect(worst((i) => at(plain, i) - at(full, i))).toBeGreaterThan(50);
+  expect(worst((i) => at(plainOnWhite, i) - at(plain, i) - (at(fullOnWhite, i) - at(full, i)))).toBeLessThanOrEqual(2);
+  expect(worst((i) => at(half, i) - (at(plain, i) + at(full, i)) / 2)).toBeLessThanOrEqual(2);
+});
+
+test('every bundled object decodes whole at its size', async () => {
+  const sizes = await page.evaluate(() => (window as unknown as Harness).bundledSizes());
+  expect(Object.keys(sizes)).toHaveLength(96);
+  expect(Object.entries(sizes).filter(([, size]) => size !== '1024x1024')).toEqual([]);
+});
+
+test('an element of an unknown pack, or unknown in the bundled pack, draws nothing and warns', async () => {
+  const project = structuredClone(projects.elements);
+  const slide = slideNamed(project, 'Objects');
+  const trophy = slide.layers.find((layer) => layer.name === 'Trophy');
+  if (trophy?.type !== 'element') throw new Error('The objects slide needs its trophy');
+  slide.layers = [];
+  const empty = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' });
+  for (const change of [{ packId: 'com.example.not-installed' }, { elementId: 'no-such-object' }]) {
+    slide.layers = [{ ...trophy, ...change }];
+    const { png, warnings } = await render({ project, slideId: slide.id, locale: 'en', ...previewSize, path: 'export' });
+    expect(warnings).toEqual([{ kind: 'missing-element', layerId: trophy.id }]);
+    expect(png.equals(empty.png)).toBe(true);
+  }
 });
 
 test('an unknown pattern fills the ground colour and warns', async () => {

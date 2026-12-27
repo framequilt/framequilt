@@ -1,5 +1,5 @@
 import type { PanoramaFill } from '../shared/model/types';
-import { fold } from './font-picker';
+import { fold } from '../shared/fold';
 
 type PresetFill = Exclude<PanoramaFill, { type: 'image' }>;
 

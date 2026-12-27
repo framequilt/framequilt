@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { imageSize, sniffFormat } from '../../../src/renderer/image-bytes';
+import { imageSize, sniffFormat } from '../../../src/shared/image-bytes';
 
 const ascii = (text: string): number[] => Array.from({ length: text.length }, (_, i) => text.charCodeAt(i));
 const u32be = (value: number): number[] => [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];

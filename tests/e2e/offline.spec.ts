@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { assetStore, close, launch, type Launched } from './launch';
+import { assetStore, close, editorStore, launch, type Launched } from './launch';
 
 type OfflineRecord = { requests: string[]; connections: string[] };
 type Violations = { securityViolations: string[] };
@@ -46,6 +46,12 @@ test('works with every host name failing to resolve and makes no network request
   await page.getByRole('button', { name: 'Add text' }).click();
   await expect.poll(() => page.evaluate(() => [...document.fonts].some((face) => face.family === 'inter' && face.status === 'loaded'))).toBe(true);
   await expect.poll(() => page.locator('canvas.slide-canvas').first().getAttribute('data-renders')).toBe('2');
+  // Drawing a bundled object reads its picture from the app's own files.
+  await (await editorStore(page)).evaluate((store) => {
+    const placed = { id: crypto.randomUUID(), name: 'Trophy', x: 200, y: 200, w: 600, h: 600, rotation: 0, opacity: 1, locked: false, hidden: false };
+    store.dispatch({ type: 'addLayer', layer: { ...placed, type: 'element', packId: 'dev.framequilt.objects', elementId: 'trophy' } });
+  });
+  await expect.poll(async () => (await assetStore(page)).evaluate(async (store) => (await store.element('dev.framequilt.objects', 'trophy'))?.width)).toBe(1024);
   expect(await page.evaluate(() => (window as unknown as Violations).securityViolations)).toEqual([]);
   expect(await offlineRecord(app)).toEqual({ requests: [], connections: [] });
   // An SVG is drawn in a session of its own, which the record covers too.

@@ -14,20 +14,16 @@
   ],
   "properties": {
     "id": {
-      "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9.-]{0,95}$"
+      "$ref": "pack-rules.schema.json#/$defs/packId"
     },
     "name": {
-      "$ref": "#/$defs/text"
+      "$ref": "pack-rules.schema.json#/$defs/text"
     },
     "version": {
-      "type": "string",
-      "maxLength": 100,
-      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+      "$ref": "pack-rules.schema.json#/$defs/version"
     },
     "license": {
-      "type": "string",
-      "pattern": "^[A-Za-z0-9.+() -]{1,200}$"
+      "$ref": "pack-rules.schema.json#/$defs/license"
     },
     "devices": {
       "type": "array",
@@ -39,14 +35,6 @@
     }
   },
   "$defs": {
-    "text": {
-      "type": "string",
-      "pattern": "^((?![<>])[\\p{L}\\p{M}\\p{N}\\p{P}\\p{S}\\p{Zs}]){1,60}$"
-    },
-    "id": {
-      "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
-    },
     "length": {
       "type": "number",
       "minimum": 0,
@@ -63,10 +51,10 @@
       ],
       "properties": {
         "id": {
-          "$ref": "#/$defs/id"
+          "$ref": "pack-rules.schema.json#/$defs/id"
         },
         "label": {
-          "$ref": "#/$defs/text"
+          "$ref": "pack-rules.schema.json#/$defs/text"
         },
         "kind": {
           "enum": [
@@ -185,10 +173,10 @@
             ],
             "properties": {
               "id": {
-                "$ref": "#/$defs/id"
+                "$ref": "pack-rules.schema.json#/$defs/id"
               },
               "label": {
-                "$ref": "#/$defs/text"
+                "$ref": "pack-rules.schema.json#/$defs/text"
               },
               "colour": {
                 "type": "string",

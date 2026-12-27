@@ -1,6 +1,7 @@
 import type { Result, SvgRaster, SvgRefusal } from '../shared/ipc';
 import type { Asset, AssetHash } from '../shared/model/types';
-import { imageSize, sniffFormat, type ImageFormat, type PixelSize } from './image-bytes';
+import { imageSize, sniffFormat, type ImageFormat, type PixelSize } from '../shared/image-bytes';
+import type { Recolour } from './engine/recolour';
 
 export const assetErrors = ['file-too-large', 'too-many-pixels', 'unsupported-format', 'svg-not-drawn', 'svg-busy', 'unreadable'] as const;
 /** Each has a catalog message under `asset-error.<error>`. */
@@ -40,16 +41,20 @@ const thumbnailFit = ({ width = 1, height = 1 }: Asset): PixelSize => {
 const toHex = (digest: ArrayBuffer): string => [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
 // `bytes` is the decoded size: four bytes a pixel. `asked` is set when the bitmap is asked for and cleared on trim; while set, a draw
-// may hold the bitmap, so it is never closed. `claimed` is set once the project or its history has listed the image.
-type Entry<B> = {
-  asset: Asset;
-  blob: Blob;
-  // The thumbnail as a small file, taken from the decode that adding the image needs anyway; null without a shrinker.
-  proxy: Blob | null;
+// may hold the bitmap, so it is never closed.
+type Picture<B> = {
   bytes: number;
   decoded: B | null;
   decoding: Promise<B | null> | null;
   asked: boolean;
+};
+
+// `claimed` is set once the project or its history has listed the image.
+type Entry<B> = Picture<B> & {
+  asset: Asset;
+  blob: Blob;
+  // The thumbnail as a small file, taken from the decode that adding the image needs anyway; null without a shrinker.
+  proxy: Blob | null;
   claimed: boolean;
 };
 
@@ -59,7 +64,7 @@ export type AssetStore<B extends Bitmap> = {
    * here: the rasteriser draws it and the PNG it returns is added in its place.
    */
   add: (bytes: Uint8Array<ArrayBuffer>) => Promise<Added>;
-  /** Registers the image of an element that ships with the app or an installed pack. */
+  /** Registers the image of an element that ships with the app or an installed pack. It counts as asked for: add it when a draw needs it. */
   addElement: (packId: string, elementId: string, bytes: Uint8Array<ArrayBuffer>) => Promise<Added>;
   image: (hash: AssetHash) => Promise<B | null>;
   /**
@@ -67,7 +72,8 @@ export type AssetStore<B extends Bitmap> = {
    * closed first, so a caller draws it at once and asks again later.
    */
   thumbnail: (hash: AssetHash) => Promise<B | null>;
-  element: (packId: string, elementId: string) => Promise<B | null>;
+  /** With `recolour`, the picture that makes of the element, kept in the same cache as the decoded bitmaps. */
+  element: (packId: string, elementId: string, recolour?: Recolour<B>) => Promise<B | null>;
   /** Closes bitmaps not asked for since the last trim, least recently used first, while the decoded total is past the cache size. */
   trim: () => void;
   /**
@@ -89,21 +95,32 @@ export const createAssetStore = <B extends Bitmap>(
   shrink?: Shrinker<B>,
   rasterise?: Rasteriser,
 ): AssetStore<B> => {
-  // Map order is use order: an entry moves to the end each time its bitmap is asked for.
   const entries = new Map<AssetHash, Entry<B>>();
+  // Keyed by the element's hash and the recolouring; one whose bitmap was closed is dropped.
+  const recoloured = new Map<string, Picture<B>>();
+  // Every picture of the two maps, in use order: one moves to the end each time its bitmap is asked for.
+  const pictures = new Set<Picture<B>>();
   // Keyed by the hash of the bytes added, which for an SVG is not the hash of the PNG it became.
   const adding = new Map<string, Promise<Added>>();
   // The PNG each SVG became, so adding the same SVG again draws nothing while the project still holds that PNG.
   const drawnSvgs = new Map<string, AssetHash>();
   const elements = new Map<string, AssetHash>();
-  // Map order is use order, as for `entries`.
+  // Map order is use order, as for `pictures`.
   const thumbnails = new Map<AssetHash, { bitmap: Promise<B | null>; bytes: number }>();
   // Without a small copy a thumbnail decodes the whole picture first; one at a time keeps a screen of tiles from holding many such decodes.
   let making: Promise<unknown> = Promise.resolve();
 
-  const touch = (hash: AssetHash, entry: Entry<B>): void => {
-    entries.delete(hash);
-    entries.set(hash, entry);
+  const ask = (picture: Picture<B>, make: () => Promise<B | null>): Promise<B | null> => {
+    pictures.delete(picture);
+    pictures.add(picture);
+    picture.asked = true;
+    if (picture.decoded) return Promise.resolve(picture.decoded);
+    picture.decoding ??= make()
+      .then((made) => (picture.decoded = made))
+      .finally(() => {
+        picture.decoding = null;
+      });
+    return picture.decoding;
   };
 
   const decodeChecked = async (blob: Blob): Promise<B | AssetError> => {
@@ -117,31 +134,38 @@ export const createAssetStore = <B extends Bitmap>(
     }
   };
 
-  const close = (entry: Entry<B>): void => {
-    entry.decoded?.close();
-    entry.decoded = null;
+  const close = (picture: Picture<B>): void => {
+    picture.decoded?.close();
+    picture.decoded = null;
   };
 
   // Bitmaps a draw asked for since the last trim stay: the draw may still hold them.
   const evict = (): void => {
-    const held = [...entries.values()].filter((entry) => entry.decoded !== null);
-    let total = held.reduce((sum, entry) => sum + entry.bytes, 0);
-    for (const entry of held) {
+    const held = [...pictures].filter((picture) => picture.decoded !== null);
+    let total = held.reduce((sum, picture) => sum + picture.bytes, 0);
+    for (const picture of held) {
       if (total <= cacheBytes) break;
-      if (entry.asked) continue;
-      close(entry);
-      total -= entry.bytes;
+      if (picture.asked) continue;
+      close(picture);
+      total -= picture.bytes;
+    }
+    for (const [key, picture] of recoloured) {
+      if (picture.decoded || picture.decoding) continue;
+      recoloured.delete(key);
+      pictures.delete(picture);
     }
   };
 
-  const store = async (hash: AssetHash, bytes: Uint8Array<ArrayBuffer>, format: ImageFormat): Promise<Added> => {
+  const store = async (hash: AssetHash, bytes: Uint8Array<ArrayBuffer>, format: ImageFormat, asked: boolean): Promise<Added> => {
     const blob = new Blob([bytes], { type: mimeTypes[format] });
     const decoded = await decodeChecked(blob);
     if (typeof decoded === 'string') return { ok: false, error: decoded };
     if (decoded.width === 0 || decoded.height === 0) return { ok: false, error: 'unreadable' };
     const asset: Asset = { sha256: hash, ext: format, kind: 'image', width: decoded.width, height: decoded.height };
     const proxy = shrink ? await shrink(decoded, thumbnailFit(asset)).catch(() => null) : null;
-    entries.set(hash, { asset, blob, proxy, bytes: decoded.width * decoded.height * 4, decoded, decoding: null, asked: false, claimed: false });
+    const entry: Entry<B> = { asset, blob, proxy, bytes: decoded.width * decoded.height * 4, decoded, decoding: null, asked, claimed: false };
+    entries.set(hash, entry);
+    pictures.add(entry);
     evict();
     return { ok: true, asset };
   };
@@ -157,13 +181,13 @@ export const createAssetStore = <B extends Bitmap>(
     return fitsPixelCap(size) ? { format } : 'too-many-pixels';
   };
 
-  const addChecked = async (bytes: Uint8Array<ArrayBuffer>): Promise<Added> => {
+  const addChecked = async (bytes: Uint8Array<ArrayBuffer>, asked: boolean): Promise<Added> => {
     const checked = check(bytes);
     if (typeof checked === 'string') return { ok: false, error: checked };
     const hash = toHex(await crypto.subtle.digest('SHA-256', bytes));
     const known = entries.get(drawnSvgs.get(hash) ?? hash);
     if (known) return { ok: true, asset: known.asset };
-    const pending = adding.get(hash) ?? (checked.format === 'svg' ? addSvg(hash, bytes) : store(hash, bytes, checked.format));
+    const pending = adding.get(hash) ?? (checked.format === 'svg' ? addSvg(hash, bytes) : store(hash, bytes, checked.format, asked));
     adding.set(hash, pending);
     try {
       return await pending;
@@ -181,15 +205,15 @@ export const createAssetStore = <B extends Bitmap>(
     if (sniffFormat(drawn.value.png) !== 'png') return { ok: false, error: 'unreadable' };
     // Main keeps every drawing under the file cap; a larger answer is not taken as one.
     if (drawn.value.png.length > assetLimits.fileBytes) return { ok: false, error: 'svg-not-drawn' };
-    const added = await addChecked(drawn.value.png);
+    const added = await addChecked(drawn.value.png, false);
     if (added.ok) drawnSvgs.set(hash, added.asset.sha256);
     return added;
   };
 
   // A batch of files must not stop at a bad one, so nothing a file contains can make add throw.
-  const add = async (bytes: Uint8Array<ArrayBuffer>): Promise<Added> => {
+  const add = async (bytes: Uint8Array<ArrayBuffer>, asked = false): Promise<Added> => {
     try {
-      return await addChecked(bytes);
+      return await addChecked(bytes, asked);
     } catch {
       return { ok: false, error: 'unreadable' };
     }
@@ -198,15 +222,26 @@ export const createAssetStore = <B extends Bitmap>(
   const image = (hash: AssetHash): Promise<B | null> => {
     const entry = entries.get(hash);
     if (!entry) return Promise.resolve(null);
-    touch(hash, entry);
-    entry.asked = true;
-    if (entry.decoded) return Promise.resolve(entry.decoded);
-    entry.decoding ??= decodeChecked(entry.blob).then((decoded) => {
-      entry.decoding = null;
-      entry.decoded = typeof decoded === 'string' ? null : decoded;
-      return entry.decoded;
+    return ask(entry, async () => {
+      const decoded = await decodeChecked(entry.blob);
+      return typeof decoded === 'string' ? null : decoded;
     });
-    return entry.decoding;
+  };
+
+  const recolouredImage = (hash: AssetHash, { key, apply }: Recolour<B>): Promise<B | null> => {
+    const name = `${hash}\n${key}`;
+    const picture = recoloured.get(name) ?? { bytes: 0, decoded: null, decoding: null, asked: true };
+    recoloured.set(name, picture);
+    return ask(picture, async () => {
+      const source = await image(hash);
+      if (!source) return null;
+      // Used after its source, so the source, which no later draw needs, is closed first.
+      pictures.delete(picture);
+      pictures.add(picture);
+      const made = apply(source);
+      picture.bytes = made.width * made.height * 4;
+      return made;
+    });
   };
 
   const thumbnail = (hash: AssetHash): Promise<B | null> => {
@@ -234,29 +269,31 @@ export const createAssetStore = <B extends Bitmap>(
     thumbnails.delete(hash);
   };
 
-  const forget = (hash: AssetHash): void => {
+  const forget = (hash: AssetHash, entry: Entry<B>): void => {
     entries.delete(hash);
+    pictures.delete(entry);
     dropThumbnail(hash);
   };
 
   const elementKey = (packId: string, elementId: string): string => JSON.stringify([packId, elementId]);
 
   return {
-    add,
+    add: (bytes) => add(bytes),
     addElement: async (packId, elementId, bytes) => {
-      const added = await add(bytes);
+      const added = await add(bytes, true);
       if (added.ok) elements.set(elementKey(packId, elementId), added.asset.sha256);
       return added;
     },
     image,
     thumbnail,
-    element: (packId, elementId) => {
+    element: (packId, elementId, recolour) => {
       const hash = elements.get(elementKey(packId, elementId));
-      return hash === undefined ? Promise.resolve(null) : image(hash);
+      if (hash === undefined) return Promise.resolve(null);
+      return recolour ? recolouredImage(hash, recolour) : image(hash);
     },
     trim: () => {
       evict();
-      for (const entry of entries.values()) entry.asked = false;
+      for (const picture of pictures) picture.asked = false;
     },
     retain: (present, kept) => {
       const elementHashes = new Set(elements.values());
@@ -264,7 +301,7 @@ export const createAssetStore = <B extends Bitmap>(
         if (present.has(hash) || kept.has(hash)) entry.claimed = true;
         if (present.has(hash) || elementHashes.has(hash)) continue;
         if (!entry.asked) close(entry);
-        if (entry.claimed && !kept.has(hash)) forget(hash);
+        if (entry.claimed && !kept.has(hash)) forget(hash, entry);
       }
     },
     fileBytes: (hash) => entries.get(hash)?.blob.size ?? 0,

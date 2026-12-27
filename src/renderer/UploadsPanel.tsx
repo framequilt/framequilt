@@ -10,7 +10,7 @@ import { fittingDevice } from './device-fit';
 import { useAssetStore, useEditorState, useEditorStore } from './editor';
 import { EmptyState } from './EmptyState';
 import { focusAfterRemoval, spendHeldKey } from './focus-after-removal';
-import { fold } from './font-picker';
+import { fold } from '../shared/fold';
 import { assetDragType, byName, carriesImages, transferredFiles } from './import-files';
 import { assetUsage, assetUses } from './state/assets';
 import { addToLibrary, importScreenshots, placeImages, setScreenshot } from './upload-actions';

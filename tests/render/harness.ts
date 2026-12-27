@@ -4,9 +4,9 @@ import { _electron as electron, type ElectronApplication, type Page } from '@pla
 import type { Project } from '../../src/shared/model/types';
 import type { Harness, RenderRequest } from './page/main';
 
-export type GoldenCase = { name: string; fixture: string; slide: string; locale: string };
+export type GoldenCase = { name: string; fixture: string; slide: string; locale: string; /** Only these of `goldenSizeIds`; all of them when left out. */ sizeIds?: string[] };
 
-// One slide each; together they cover every background type, devices, spanning, right-to-left and styled text, auto-fit, every badge and shape kind, flips, every bundled font and an imported one.
+// One slide each; together they cover every background type, devices, spanning, right-to-left and styled text, auto-fit, every badge and shape kind, flips, bundled objects, every bundled font and an imported one.
 export const goldenCases: GoldenCase[] = [
   { name: 'headline-rtl', fixture: 'text', slide: 'Headline', locale: 'ar' },
   { name: 'device-flat', fixture: 'devices', slide: 'Flat', locale: 'en' },
@@ -14,6 +14,7 @@ export const goldenCases: GoldenCase[] = [
   { name: 'pattern', fixture: 'elements', slide: 'Dots', locale: 'en' },
   { name: 'shapes', fixture: 'elements', slide: 'Shapes', locale: 'en' },
   { name: 'flip', fixture: 'elements', slide: 'Flip', locale: 'en' },
+  { name: 'objects', fixture: 'elements', slide: 'Objects', locale: 'en', sizeIds: ['android-phone'] },
   { name: 'mesh', fixture: 'golden', slide: 'Glow', locale: 'en' },
   { name: 'device-tilted', fixture: 'golden', slide: 'Tilted', locale: 'en' },
   { name: 'panorama-span', fixture: 'golden', slide: 'Shore one', locale: 'en' },
