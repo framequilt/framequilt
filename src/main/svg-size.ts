@@ -59,3 +59,17 @@ export const rasterSize = ({ width, height }: PixelSize): PixelSize | null => {
   const raster = { width: Math.round(width * scale), height: Math.round(height * scale) };
   return raster.width > 0 && raster.height > 0 ? raster : null;
 };
+
+// Sides of the drawing window. A system may shrink a window to the screen, and some have a smallest window; both ends stay clear of that.
+// Steps of 20 are whole pixels at display scales in steps of 5%, so no rounding changes the size.
+const windowSide = { min: 160, max: 320, step: 20 } as const;
+
+export type DrawingWindow = PixelSize & { factor: number };
+
+/** The window to draw a picture in, the same on every screen, and the pixels per CSS pixel that make its frame cover the picture and the mark past it. */
+export const drawingWindow = ({ width, height }: PixelSize): DrawingWindow => {
+  // The mark is one CSS pixel, so `factor` pixels each way; the frame has room for the whole of it past the picture on both sides.
+  const factor = Math.ceil(Math.max(width, height) / (windowSide.max - 1));
+  const side = (pixels: number): number => Math.max(windowSide.min, Math.ceil((pixels + factor) / factor / windowSide.step) * windowSide.step);
+  return { width: side(width), height: side(height), factor };
+};

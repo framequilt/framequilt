@@ -5,8 +5,9 @@ import { expect, test, type Page } from '@playwright/test';
 import { bundledFonts } from '../../src/renderer/assets/fonts/fonts';
 import { addPictures, chooseDrawnFiles, drawFiles } from './images';
 import { lowestSample, perfLimit } from './limits';
-import { close, editorStore, launch, type Launched, root } from './launch';
+import { assetStore, close, editorStore, launch, type Launched, root } from './launch';
 import { settle } from './settle';
+import { files, type FileWindow, keepFile, opensWindow, type Outcome } from './svg-files';
 
 // The configuration runs this file on its own, after every other test, so no other app shares the CPU while it measures.
 let launched: Launched | undefined;
@@ -183,6 +184,100 @@ test('imports ten 4K screenshots within the time limit and keeps answering click
   expect(clicks.length).toBeGreaterThan(0);
   for (const time of imports) expect(time).toBeLessThan(perfLimit(5000, 'time'));
   for (const time of clicks) expect(time).toBeLessThan(perfLimit(100, 'time'));
+});
+
+type Measured = { blockMs: number; risenMb: number };
+type Totals = { app: number; editor: number };
+type SvgMemory = { base: Totals; peak: Totals; totals: () => Totals };
+
+test('keeps the editor answering and its memory low while any file is added, whatever it holds', async () => {
+  test.setTimeout(240_000);
+  launched = await launch(['--host-resolver-rules=MAP * ~NOTFOUND', '--js-flags=--expose-gc'], undefined, { preload: join(import.meta.dirname, 'offline-recorder.js') });
+  const { app, page } = launched;
+  const assets = await assetStore(page);
+  // Memory of the whole app, and of the editor window's own process alone. An SVG is drawn in a process of its own with the help of the
+  // main and GPU processes, which the whole app counts; what the editor itself takes on is the second number.
+  await app.evaluate(({ app: electronApp, BrowserWindow }) => {
+    const editor = BrowserWindow.getAllWindows()[0]?.webContents.getOSProcessId();
+    const totals = () => {
+      const metrics = electronApp.getAppMetrics();
+      const sum = (list: typeof metrics): number => list.reduce((total, metric) => total + metric.memory.workingSetSize, 0) / 1024;
+      return { app: sum(metrics), editor: sum(metrics.filter((metric) => metric.pid === editor)) };
+    };
+    const memory = { base: totals(), peak: totals(), totals };
+    Object.assign(globalThis, { svgMemory: memory });
+    setInterval(() => {
+      const now = totals();
+      memory.peak = { app: Math.max(memory.peak.app, now.app), editor: Math.max(memory.peak.editor, now.editor) };
+    }, 10);
+  });
+  // A refused file stores nothing that makes a repeat cheaper; a repeat of a drawn file gets a trailing comment, so it is drawn again.
+  // Garbage is collected first, so a repeat cannot reuse memory an earlier add left behind and read lower than the first.
+  const measure = async (name: string, sample: number, expected: Outcome): Promise<Measured> => {
+    const drawn = opensWindow(expected);
+    if (drawn && sample > 1) {
+      await page.evaluate((count) => {
+        const holder = window as unknown as FileWindow;
+        const tail = new TextEncoder().encode(`<!-- ${String(count)} -->`);
+        const next = new Uint8Array(holder.file.length + tail.length);
+        next.set(holder.file);
+        next.set(tail, holder.file.length);
+        holder.file = next;
+      }, sample);
+    }
+    await page.evaluate(() => {
+      (globalThis as unknown as { gc: () => void }).gc();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await app.evaluate(() => {
+      const memory = (globalThis as unknown as { svgMemory: SvgMemory }).svgMemory;
+      memory.base = memory.totals();
+      memory.peak = memory.base;
+    });
+    const added = await assets.evaluate(async (store) => {
+      // The longest gap between ticks of a 2 ms timer is the longest time the page could not answer.
+      let last = performance.now();
+      let blockMs = 0;
+      const timer = setInterval(() => {
+        const now = performance.now();
+        blockMs = Math.max(blockMs, now - last);
+        last = now;
+      }, 2);
+      const started = performance.now();
+      const result = await store.add((window as unknown as FileWindow).file);
+      const addMs = performance.now() - started;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      clearInterval(timer);
+      const pictureMb = result.ok ? ((result.asset.width ?? 0) * (result.asset.height ?? 0) * 4) / 1024 / 1024 : 0;
+      return { outcome: result.ok ? 'ok' : result.error, addMs, blockMs, pictureMb };
+    });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const risen = await app.evaluate(() => {
+      const { base, peak } = (globalThis as unknown as { svgMemory: SvgMemory }).svgMemory;
+      return { app: peak.app - base.app, editor: peak.editor - base.editor };
+    });
+    // A file that goes to be drawn is held to what the editor takes on beyond decoding the picture it gets back, which costs the same as
+    // adding a PNG of that size and is bounded by the raster size; any other file is held to the whole app's rise.
+    const risenMb = drawn ? risen.editor - added.pictureMb : risen.app;
+    const load = loadavg().map((value) => value.toFixed(2)).join(' ');
+    console.log(`file ${name} sample ${String(sample)}: ${added.outcome} in ${added.addMs.toFixed(0)} ms, block ${added.blockMs.toFixed(1)} ms, memory rise ${risen.app.toFixed(0)} MB in the app, ${risen.editor.toFixed(0)} MB in the editor with a picture of ${added.pictureMb.toFixed(0)} MB; load average ${load}`);
+    // A drawing refused by mistake would cost less than the same drawing drawn.
+    expect([expected].flat(), name).toContain(added.outcome);
+    return { blockMs: added.blockMs, risenMb };
+  };
+  const results: Measured[] = [];
+  for (const [name, file, expected] of files) {
+    await keepFile(page, file);
+    const first = await measure(name, 1, expected);
+    let sample = 1;
+    const blockMs = await lowestSample(first.blockMs, perfLimit(20, 'time'), async () => (await measure(name, (sample += 1), expected)).blockMs);
+    const risenMb = await lowestSample(first.risenMb, perfLimit(20, 'memory'), async () => (await measure(name, (sample += 1), expected)).risenMb);
+    results.push({ blockMs, risenMb });
+  }
+  for (const [index, { blockMs, risenMb }] of results.entries()) {
+    expect(blockMs, files[index]?.[0]).toBeLessThan(perfLimit(20, 'time'));
+    expect(risenMb, files[index]?.[0]).toBeLessThan(perfLimit(20, 'memory'));
+  }
 });
 
 test('scrolls a library of 1000 images within the frame budget', async () => {

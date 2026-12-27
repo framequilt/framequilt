@@ -23,10 +23,12 @@ export type SvgRefusal = 'too-large' | 'too-slow' | 'busy' | 'not-drawable';
 export type SvgRaster = { png: Uint8Array<ArrayBuffer>; width: number; height: number } | { refused: SvgRefusal };
 
 // withGraphicsBytes caps the drawing process plus what the shared graphics process has grown by since the drawing began.
+// emptyPageMs is about twice the longest wait seen behind work that a refused drawing left in the graphics process; drawMs starts after it.
 export const svgLimits = {
   bytes: 10 * 1024 * 1024,
   processBytes: 512 * 1024 * 1024,
   withGraphicsBytes: 552 * 1024 * 1024,
+  emptyPageMs: 15_000,
   drawMs: 5000,
   waiting: 16,
 } as const;

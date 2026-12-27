@@ -1,12 +1,12 @@
 import { rm, writeFile } from 'node:fs/promises';
-import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { expect, test, type JSHandle } from '@playwright/test';
+import { expect, test, type JSHandle, type Page } from '@playwright/test';
 import type { AssetStore } from '../../src/renderer/asset-store';
 import { svgLimits } from '../../src/shared/ipc';
 import { assetStore, close, launch, type Bridge, type Launched } from './launch';
-import { lowestSample, perfLimit } from './limits';
+import { perfLimit } from './limits';
+import { big, type FileWindow, files, keepFile, ns, opensWindow, outside, type Repeated, svg, useChain } from './svg-files';
 
 let launched: Launched | undefined;
 
@@ -17,80 +17,14 @@ test.afterEach(async () => {
   await close(closing);
 });
 
-const ns = 'xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"';
-const svg = (body: string, attributes = 'width="40" height="40"'): string => `<svg ${ns} ${attributes}>${body}</svg>`;
-// Every outside address is one that cannot resolve; the app also runs with every host name mapped to nothing.
-const outside = 'https://outside.invalid';
-// A script that ran would set this flag on the page, ask for an address and add an element to the page.
-const run = (key: string): string => `top.svgRan='${key}';parent.svgRan='${key}';fetch('${outside}/${key}');document.body.append(document.createElement('svg'));`;
-const big = 'width="2000" height="2000"';
-const useChain = (levels: number, fan: number): string => {
-  let defs = '<rect id="g0" width="4" height="4" fill="#E8590C"/>';
-  for (let level = 1; level <= levels; level += 1) defs += `<g id="g${String(level)}">${Array.from({ length: fan }, (_, k) => `<use href="#g${String(level - 1)}" x="${String(k)}"/>`).join('')}</g>`;
-  return svg(`<defs>${defs}</defs><use href="#g${String(levels)}"/>`, big);
-};
-const text = (value: string): number[] => [...new TextEncoder().encode(value)];
-// Large files are built in the page from a head and a repeated pattern, so they never pass through the test runner.
-type Repeated = { head?: number[]; pattern: string; length: number };
-const u32be = (value: number): number[] => [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];
+// The wait for the empty page and the drawing each have their time limit; two seconds more cover the start and the close of the window.
+const longestDrawMs = svgLimits.emptyPageMs + svgLimits.drawMs + 2000;
 
-// A heavy drawing may finish in time on one machine and not on another; either way it ends within the time limit.
-const drawnOrRefused = ['ok', 'svg-not-drawn'] as const;
-// A drawing with no visible pixel is refused, so each drawing below shows at least this.
-const mark = '<rect width="4" height="4" fill="#E8590C"/>';
-
-// Name, file and the outcome adding it must give. SVG files are drawn outside the page, where no script runs and nothing loads; the
-// others test that recognising a file stays fast whatever it holds.
-const files: [string, number[] | Repeated, string | typeof drawnOrRefused][] = [
-  ['a plain drawing', text(svg('<rect width="40" height="40" fill="#E8590C"/>')), 'ok'],
-  ['an inline script', text(svg(`${mark}<script>${run('script')}</script>`)), 'ok'],
-  ['an onload handler on the root', text(svg(mark, `width="40" height="40" onload="${run('onload')}"`)), 'ok'],
-  ['an outside image and style sheet', text(svg(`${mark}<style>@import url(${outside}/a.css);</style><image href="${outside}/b.png" width="40" height="40"/>`)), 'ok'],
-  ['a foreign object with HTML', text(svg(`${mark}<foreignObject width="40" height="40"><div xmlns="http://www.w3.org/1999/xhtml"><img src="${outside}/fo"/></div></foreignObject>`)), 'ok'],
-  ['a large square with a dash of a hundredth of a unit', text(svg('<rect x="10" y="10" width="1980" height="1980" fill="none" stroke="#000" stroke-width="4" stroke-dasharray="0.01"/>', big)), drawnOrRefused],
-  ['a chain of 24 drop shadows', text(svg(`<filter id="f">${'<feDropShadow dx="2" dy="2" stdDeviation="30"/>'.repeat(24)}</filter><rect width="2000" height="2000" filter="url(#f)"/>`, big)), drawnOrRefused],
-  ['a filter applied through a custom property', text(svg(`<style>:root{--f:url(#f)} rect{filter:var(--f)}</style><filter id="f"><feGaussianBlur stdDeviation="40"/></filter>${'<rect width="2000" height="2000"/>'.repeat(600)}`, big)), drawnOrRefused],
-  ['groups with opacity nested 800 deep', text(svg(`${mark}${'<g opacity="0.99">'.repeat(800)}<rect width="2000" height="2000"/>${'</g>'.repeat(800)}`, big)), drawnOrRefused],
-  ['nested uses ten wide and five deep', text(useChain(5, 10)), drawnOrRefused],
-  ['a root with a namespace prefix', text('<svg:svg xmlns:svg="http://www.w3.org/2000/svg" width="40" height="40"><svg:rect width="4" height="4" fill="#E8590C"/></svg:svg>'), 'ok'],
-  ['a byte order mark before the root', [0xef, 0xbb, 0xbf, ...text(svg(mark))], 'ok'],
-  ['a root after a long DOCTYPE', text(`<!DOCTYPE svg [${'<!ENTITY e "x">'.repeat(2000)}]>${svg(mark)}`), 'ok'],
-  ['30 comments before an HTML root', text(`${'<!-- -->'.repeat(30)}<html>`), 'unsupported-format'],
-  ['200 comments before an HTML root', text(`${'<!-- -->'.repeat(200)}<html>`), 'unsupported-format'],
-  ['5,000 comments before an SVG root', text(`${'<!-- a comment -->'.repeat(5000)}${svg('')}`), 'unsupported-format'],
-  ['a megabyte of <!', { pattern: '<!', length: 1024 * 1024 }, 'unsupported-format'],
-  ['50 MB of <', { pattern: '<', length: 50_000_000 }, 'unsupported-format'],
-  ['a JPEG of 50 MB of fill bytes', { head: [0xff, 0xd8], pattern: '\xff', length: 50_000_000 }, 'unreadable'],
-  ['an AVIF of millions of empty boxes', { head: [...u32be(16), ...text('ftypavif'), 0, 0, 0, 0], pattern: '\x00\x00\x00\x08free', length: 50_000_000 }, 'unreadable'],
-  ['a 50 MB list of file brands', { head: [...u32be(50_000_000), ...text('ftyp')], pattern: 'mif1', length: 50_000_000 }, 'unsupported-format'],
-  ['SVG text in UTF-16', [0xff, 0xfe, ...text(svg('')).flatMap((code) => [code, 0])], 'unsupported-format'],
-];
-
-type Measured = { outcome: string; addMs: number; blockMs: number; risenMb: number };
-type Totals = { app: number; editor: number };
-type SvgMemory = { base: Totals; peak: Totals; totals: () => Totals };
-
-test('draws every SVG outside the page or refuses it in time, and recognises any file quickly, running no script, loading nothing and making no element', async () => {
+test('draws every SVG outside the page or refuses it in time, and recognises any file, running no script, loading nothing and making no element', async () => {
   test.setTimeout(240_000);
-  launched = await launch(['--host-resolver-rules=MAP * ~NOTFOUND', '--js-flags=--expose-gc'], undefined, { preload: join(import.meta.dirname, 'offline-recorder.js') });
+  launched = await launch(['--host-resolver-rules=MAP * ~NOTFOUND'], undefined, { preload: join(import.meta.dirname, 'offline-recorder.js') });
   const { app, page } = launched;
   const assets = await assetStore(page);
-  // Memory of the whole app, and of the editor window's own process alone. An SVG is drawn in a process of its own with the help of the
-  // main and GPU processes, which the whole app counts; what the editor itself takes on is the second number.
-  await app.evaluate(({ app: electronApp, BrowserWindow }) => {
-    const editor = BrowserWindow.getAllWindows()[0]?.webContents.getOSProcessId();
-    const totals = () => {
-      const metrics = electronApp.getAppMetrics();
-      const sum = (list: typeof metrics): number => list.reduce((total, metric) => total + metric.memory.workingSetSize, 0) / 1024;
-      return { app: sum(metrics), editor: sum(metrics.filter((metric) => metric.pid === editor)) };
-    };
-    const memory = { base: totals(), peak: totals(), totals };
-    Object.assign(globalThis, { svgMemory: memory });
-    setInterval(() => {
-      const now = totals();
-      memory.peak = { app: Math.max(memory.peak.app, now.app), editor: Math.max(memory.peak.editor, now.editor) };
-    }, 10);
-  });
   // Counts every element, image, object address and parse the page makes while files are added.
   await page.evaluate(() => {
     const made: string[] = [];
@@ -116,87 +50,25 @@ test('draws every SVG outside the page or refuses it in time, and recognises any
       return new OriginalImage(width, height);
     } as unknown as typeof Image;
   });
-  // A refused file stores nothing that makes a repeat cheaper; a repeat of a drawn file gets a trailing comment, so it is drawn again.
-  // Garbage is collected first, so a repeat cannot reuse memory an earlier add left behind and read lower than the first.
-  const measure = async (name: string, sample: number, drawn: boolean): Promise<Measured> => {
-    if (drawn && sample > 1) {
-      await page.evaluate((count) => {
-        const holder = window as unknown as { file: Uint8Array<ArrayBuffer> };
-        const tail = new TextEncoder().encode(`<!-- ${String(count)} -->`);
-        const next = new Uint8Array(holder.file.length + tail.length);
-        next.set(holder.file);
-        next.set(tail, holder.file.length);
-        holder.file = next;
-      }, sample);
-    }
-    await page.evaluate(() => {
-      (globalThis as unknown as { gc: () => void }).gc();
-    });
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    await app.evaluate(() => {
-      const memory = (globalThis as unknown as { svgMemory: SvgMemory }).svgMemory;
-      memory.base = memory.totals();
-      memory.peak = memory.base;
-    });
-    const added = await assets.evaluate(async (store) => {
-      // The longest gap between ticks of a 2 ms timer is the longest time the page could not answer.
-      let last = performance.now();
-      let blockMs = 0;
-      const timer = setInterval(() => {
-        const now = performance.now();
-        blockMs = Math.max(blockMs, now - last);
-        last = now;
-      }, 2);
+  const results: { outcome: string; addMs: number }[] = [];
+  for (const [name, file] of files) {
+    await keepFile(page, file);
+    const result = await assets.evaluate(async (store) => {
       const started = performance.now();
-      const result = await store.add((window as unknown as { file: Uint8Array<ArrayBuffer> }).file);
-      const addMs = performance.now() - started;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      clearInterval(timer);
-      const pictureMb = result.ok ? ((result.asset.width ?? 0) * (result.asset.height ?? 0) * 4) / 1024 / 1024 : 0;
-      return { outcome: result.ok ? 'ok' : result.error, addMs, blockMs, pictureMb };
+      const added = await store.add((window as unknown as FileWindow).file);
+      return { outcome: added.ok ? 'ok' : added.error, addMs: performance.now() - started };
     });
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    const risen = await app.evaluate(() => {
-      const { base, peak } = (globalThis as unknown as { svgMemory: SvgMemory }).svgMemory;
-      return { app: peak.app - base.app, editor: peak.editor - base.editor };
-    });
-    // A file that goes to be drawn is held to what the editor takes on beyond decoding the picture it gets back, which costs the same as
-    // adding a PNG of that size and is bounded by the raster size; any other file is held to the whole app's rise.
-    const risenMb = drawn ? risen.editor - added.pictureMb : risen.app;
-    const load = loadavg().map((value) => value.toFixed(2)).join(' ');
-    console.log(`file ${name} sample ${String(sample)}: ${added.outcome} in ${added.addMs.toFixed(0)} ms, block ${added.blockMs.toFixed(1)} ms, memory rise ${risen.app.toFixed(0)} MB in the app, ${risen.editor.toFixed(0)} MB in the editor with a picture of ${added.pictureMb.toFixed(0)} MB; load average ${load}`);
-    return { outcome: added.outcome, addMs: added.addMs, blockMs: added.blockMs, risenMb };
-  };
-  const results: Measured[] = [];
-  for (const [name, file, expected] of files) {
-    const drawn = expected === 'ok' || Array.isArray(expected);
-    // The file goes into the page first, so the measurement covers only add.
-    await page.evaluate((bytes) => {
-      if (Array.isArray(bytes)) {
-        Object.assign(window, { file: new Uint8Array(bytes) });
-        return;
-      }
-      const repeated = new Uint8Array(bytes.length);
-      for (let i = 0; i < repeated.length; i += 1) repeated[i] = bytes.pattern.charCodeAt(i % bytes.pattern.length);
-      repeated.set(bytes.head ?? []);
-      Object.assign(window, { file: repeated });
-    }, file);
-    const first = await measure(name, 1, drawn);
-    let sample = 1;
-    const blockMs = await lowestSample(first.blockMs, perfLimit(20, 'time'), async () => (await measure(name, (sample += 1), drawn)).blockMs);
-    const risenMb = await lowestSample(first.risenMb, perfLimit(20, 'memory'), async () => (await measure(name, (sample += 1), drawn)).risenMb);
-    results.push({ outcome: first.outcome, addMs: first.addMs, blockMs, risenMb });
+    console.log(`file ${name}: ${result.outcome} in ${result.addMs.toFixed(0)} ms`);
+    results.push(result);
   }
   const outcomes = results.map(({ outcome }, index) => {
     const expected = files[index]?.[2];
     return Array.isArray(expected) && expected.includes(outcome) ? expected : outcome;
   });
   expect(outcomes).toEqual(files.map(([, , expected]) => expected));
-  for (const [index, { addMs, blockMs, risenMb }] of results.entries()) {
-    // A drawing is ended at the time limit; the second allowed past it covers starting and closing its window.
-    expect(addMs, files[index]?.[0]).toBeLessThan(svgLimits.drawMs + 2000);
-    expect(blockMs, files[index]?.[0]).toBeLessThan(perfLimit(20, 'time'));
-    expect(risenMb, files[index]?.[0]).toBeLessThan(perfLimit(20, 'memory'));
+  for (const [index, [name, , expected]] of files.entries()) {
+    // Only a file that goes to be drawn waits for a page.
+    expect(results[index]?.addMs, name).toBeLessThan(opensWindow(expected) ? longestDrawMs : svgLimits.drawMs + 2000);
   }
   expect(await page.evaluate(() => (window as unknown as { made: string[] }).made)).toEqual([]);
   expect(await page.evaluate(() => (window as unknown as { svgRan?: string }).svgRan ?? null)).toBeNull();
@@ -317,6 +189,139 @@ test('draws an SVG into a PNG asset that keeps its aspect and transparency, its 
   for (const [name, text, points, expected] of cases) expect(await addSvg(assets, text, points), name).toBe(expected);
 });
 
+test('draws a picture of any size whole and sharp in a window that fits any screen', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  const assets = await assetStore(page);
+  await app.evaluate(({ app: electronApp }) => {
+    const sides: number[] = [];
+    electronApp.on('browser-window-created', (_event, window) => {
+      window.webContents.on('paint', () => sides.push(...window.getSize()));
+    });
+    Object.assign(globalThis, { drawWindowSides: sides });
+  });
+  // One size for each number of pixels per CSS pixel the drawing window can have, up to the largest picture.
+  for (const size of [1320, 1900, 2200, 2500, 2868]) {
+    // A frame one pixel wide along all four edges: a picture cut, blurred or moved by a single pixel loses part of it.
+    const frame = svg(`<path d="M0 0H${String(size)}V${String(size)}H0ZM1 1V${String(size - 1)}H${String(size - 1)}V1Z" fill="${orange}"/>`, `width="${String(size)}" height="${String(size)}"`);
+    const square = (from: number): [number, number][] => {
+      const to = size - 1 - from;
+      const middle = size / 2;
+      return [[from, from], [to, from], [from, to], [to, to], [middle, from], [to, middle], [middle, to], [from, middle]];
+    };
+    expect(await addSvg(assets, frame, [...square(0), ...square(1)])).toBe(`png ${String(size)}x${String(size)}${' orange'.repeat(8)}${' clear'.repeat(8)}`);
+  }
+  const sides = await app.evaluate(() => (globalThis as unknown as { drawWindowSides: number[] }).drawWindowSides);
+  expect(sides.length).toBeGreaterThan(0);
+  // Under half of the editor window's own smallest size, so any screen that shows the editor holds it, also at twice the display scale.
+  expect(Math.max(...sides)).toBeLessThanOrEqual(320);
+});
+
+test('stores nothing but the drawing at sizes that nearly fill the frame', async () => {
+  launched = await launch();
+  const assets = await assetStore(launched.page);
+  // How many pixels of the stored picture are the drawing's orange, and how many are neither that nor clear.
+  const stored = (text: string): Promise<string> =>
+    assets.evaluate(async (store, bytes) => {
+      const added = await store.add(new TextEncoder().encode(bytes));
+      if (!added.ok) return added.error;
+      const bitmap = await store.image(added.asset.sha256);
+      const context = bitmap && new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d', { willReadFrequently: true });
+      if (!context) return 'no picture';
+      context.drawImage(bitmap, 0, 0);
+      const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+      let orangePixels = 0;
+      let others = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const [r = 0, g = 0, b = 0, a = 0] = data.subarray(i, i + 4);
+        if (a === 255 && Math.abs(r - 232) <= 3 && Math.abs(g - 89) <= 3 && Math.abs(b - 12) <= 3) orangePixels += 1;
+        else if (a > 0) others += 1;
+      }
+      return `${String(bitmap.width)}x${String(bitmap.height)}: ${String(orangePixels)} orange, ${String(others)} other`;
+    }, text);
+  const results: string[] = [];
+  const expected: string[] = [];
+  for (const [width, height] of [
+    // The size with the least room past it for each number of pixels per CSS pixel: exactly one CSS pixel each way.
+    [1595, 1595],
+    [1914, 1914],
+    [2233, 2233],
+    [2552, 2552],
+    [2691, 2691],
+    // One pixel off a whole number of window steps.
+    [1599, 1599],
+    [1919, 1079],
+    [2559, 1439],
+    [2699, 1439],
+  ] as const) {
+    const size = `width="${String(width)}" height="${String(height)}"`;
+    const name = `${String(width)}x${String(height)}`;
+    results.push(await stored(svg(`<rect width="10" height="10" fill="${orange}"/>`, size)), await stored(svg(`<rect width="${String(width)}" height="${String(height)}" fill="${orange}"/>`, size)));
+    expected.push(`${name}: 100 orange, 0 other`, `${name}: ${String(width * height)} orange, 0 other`);
+  }
+  expect(results).toEqual(expected);
+});
+
+test('refuses an empty drawing at sizes that nearly fill the frame', async () => {
+  launched = await launch();
+  const assets = await assetStore(launched.page);
+  for (const size of ['width="1595" height="1595"', 'width="1599" height="1599"', 'width="1919" height="1079"']) expect.soft(await addSvg(assets, svg('<g/>', size), []), size).toBe('unreadable');
+});
+
+// The size check of a painted frame counts on this unit; with sizes in CSS pixels it would refuse every drawing.
+test('gives the size of a painted frame in pixels, not in CSS pixels', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  const assets = await assetStore(page);
+  await app.evaluate(({ app: electronApp }) => {
+    electronApp.once('browser-window-created', (_event, window) => {
+      window.webContents.once('paint', (_paint, _dirty, image) => {
+        Object.assign(globalThis, { frameSize: { window: window.getContentSize(), frame: image.getSize() } });
+      });
+    });
+  });
+  await addSvg(assets, svg(`<rect width="40" height="40" fill="${orange}"/>`), []);
+  const sizes = await app.evaluate(() => (globalThis as unknown as { frameSize: unknown }).frameSize);
+  expect(sizes, 'NativeImage.getSize() changed its unit: the size check and the crop of a painted frame must change with it').toEqual({ window: [280, 280], frame: { width: 1400, height: 1400 } });
+});
+
+test('refuses a drawing whose window the system made smaller, rather than storing a cut picture', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  const assets = await assetStore(page);
+  await app.evaluate(({ app: electronApp }) => {
+    electronApp.once('browser-window-created', (_event, window) => {
+      window.webContents.once('did-start-loading', () => {
+        const [width = 0, height = 0] = window.getContentSize();
+        window.setContentSize(width - 20, height);
+      });
+    });
+  });
+  const plain = svg(`<rect width="40" height="40" fill="${orange}"/>`);
+  expect(await addSvg(assets, plain, [])).toBe('unreadable');
+  expect(await addSvg(assets, plain, [[1319, 1319]])).toBe('png 1320x1320 orange');
+});
+
+test('waits for the drawing when its page is painted once more while still empty, and refuses a drawing with nothing to see at once', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  const assets = await assetStore(page);
+  await app.evaluate(({ app: electronApp }) => {
+    electronApp.on('browser-window-created', (_event, window) => {
+      window.webContents.once('did-finish-load', () => {
+        // The repaint comes at once, so it is asked for after the app has seen the load.
+        setImmediate(() => {
+          window.webContents.invalidate();
+        });
+      });
+    });
+  });
+  expect(await addSvg(assets, svg(`<rect width="40" height="40" fill="${orange}"/>`), [[5, 5]])).toBe('png 1320x1320 orange');
+  const started = performance.now();
+  expect(await addSvg(assets, svg('<g/>'), [])).toBe('unreadable');
+  expect(performance.now() - started).toBeLessThan(svgLimits.drawMs);
+});
+
 // Two hundred chained page-sized shadows: far more drawing than the time limit allows, from a file of ten kilobytes.
 const neverEnds = svg(`<filter id="f">${'<feDropShadow dx="2" dy="2" stdDeviation="30"/>'.repeat(200)}</filter><rect width="2000" height="2000" filter="url(#f)"/>`, big);
 
@@ -328,10 +333,10 @@ const blursAndShapes = svg(
 
 // Name, file, and the shortest and longest time the refusal may take: past the time limit, or before it when memory runs out first.
 const endless: [string, string, number, number][] = [
-  ['does not finish within the time limit', neverEnds, svgLimits.drawMs, svgLimits.drawMs + 2000],
+  ['does not finish within the time limit', neverEnds, svgLimits.drawMs, longestDrawMs],
   ['outgrows the memory cap of its process', useChain(5, 10), 0, svgLimits.drawMs],
   // Without a graphics card the blurs are slower, and the time limit may end the drawing first.
-  ['outgrows the memory cap it shares with the graphics process', blursAndShapes, 0, svgLimits.drawMs + 2000],
+  ['outgrows the memory cap it shares with the graphics process', blursAndShapes, 0, longestDrawMs],
 ];
 for (const [name, text, shortest, longest] of endless) {
   test(`refuses a drawing that ${name} and ends its process`, async () => {
@@ -353,6 +358,118 @@ for (const [name, text, shortest, longest] of endless) {
   });
 }
 
+// Puts the main process's timers of the two drawing limits on a clock the test moves by hand, and moves it by `opened` ms when a drawing window
+// has opened and by `painted` ms at its first frame, the empty page.
+type LimitClock = { opened: number; painted: number; advance: (ms: number) => void };
+const holdLimitClock = (app: Launched['app'], opened: number, painted: number): Promise<void> =>
+  app.evaluate(
+    ({ app: electronApp }, { limits, steps }) => {
+      const waiting = new Map<unknown, { due: number; fire: () => void }>();
+      let now = 0;
+      const clock: LimitClock = {
+        ...steps,
+        advance: (ms) => {
+          now += ms;
+          for (const [handle, { due, fire }] of waiting) {
+            if (due > now) continue;
+            waiting.delete(handle);
+            fire();
+          }
+        },
+      };
+      const { setTimeout: start, clearTimeout: stop } = globalThis;
+      Object.assign(globalThis, {
+        limitClock: clock,
+        setTimeout: (fire: () => void, ms?: number, ...rest: unknown[]) => {
+          if (ms === undefined || !limits.includes(ms)) return start(fire, ms, ...rest);
+          const handle = {};
+          waiting.set(handle, { due: now + ms, fire });
+          return handle;
+        },
+        clearTimeout: (handle: NodeJS.Timeout) => {
+          if (!waiting.delete(handle)) stop(handle);
+        },
+      });
+      electronApp.on('browser-window-created', (_event, window) => {
+        // The window is reported before the drawing's limit is set.
+        setImmediate(() => {
+          clock.advance(clock.opened);
+        });
+        window.webContents.once('paint', () => {
+          setImmediate(() => {
+            clock.advance(clock.painted);
+          });
+        });
+      });
+    },
+    { limits: [svgLimits.emptyPageMs, svgLimits.drawMs] as number[], steps: { opened, painted } },
+  );
+
+test('draws a plain drawing right after one that was ended at the time limit, although its page is late to paint', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  const assets = await assetStore(page);
+  // The graphics process may still be busy with the first drawing, so the page of the second paints late; that wait is not its own time.
+  await holdLimitClock(app, svgLimits.emptyPageMs - 1, svgLimits.drawMs);
+  expect(await addSvg(assets, neverEnds, [])).toBe('svg-not-drawn');
+  await app.evaluate((_electron, ms) => {
+    (globalThis as unknown as { limitClock: LimitClock }).limitClock.painted = ms;
+  }, svgLimits.drawMs - 1);
+  expect(await addSvg(assets, svg(`<rect width="40" height="40" fill="${orange}"/>`), [[5, 5]])).toBe('png 1320x1320 orange');
+});
+
+test('refuses a drawing whose page never paints once it has waited the limit for that, and ends its process', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  const assets = await assetStore(page);
+  await watchDrawWindows(app);
+  await holdLimitClock(app, svgLimits.emptyPageMs - 1, 0);
+  await app.evaluate(({ app: electronApp }) => {
+    electronApp.once('browser-window-created', (_event, window) => {
+      window.webContents.stopPainting();
+    });
+  });
+  const answer = addSvg(assets, svg(`<rect width="40" height="40" fill="${orange}"/>`), []);
+  // The page is loaded and its process runs, but no frame comes; the wait is one millisecond short of the limit.
+  await expect.poll(() => drawWindowsLeft(app)).toEqual({ windows: 1, processes: 1, seen: 1 });
+  await app.evaluate(() => {
+    (globalThis as unknown as { limitClock: LimitClock }).limitClock.advance(1);
+  });
+  expect(await answer).toBe('svg-not-drawn');
+  await expect.poll(() => drawWindowsLeft(app), { timeout: 3000 }).toEqual({ windows: 0, processes: 0, seen: 1 });
+});
+
+for (const [name, overCap] of [
+  ['its own process', 'drawing'],
+  ['the graphics process', 'graphics'],
+] as const) {
+  test(`refuses a drawing for the memory of ${name} while its page has not painted yet`, async () => {
+    launched = await launch();
+    const { app, page } = launched;
+    // An empty page takes little memory, so the reading of a page that never paints is raised by the whole cap.
+    await app.evaluate(
+      ({ app: electronApp }, { raised, kilobytes }) => {
+        const read = electronApp.getAppMetrics.bind(electronApp);
+        electronApp.once('browser-window-created', (_event, window) => {
+          window.webContents.stopPainting();
+          electronApp.getAppMetrics = () => {
+            const pid = window.isDestroyed() ? undefined : window.webContents.getOSProcessId();
+            return read().map((metric) =>
+              (raised === 'drawing' ? metric.pid === pid : metric.type === 'GPU') ? { ...metric, memory: { ...metric.memory, workingSetSize: metric.memory.workingSetSize + kilobytes } } : metric,
+            );
+          };
+        });
+      },
+      { raised: overCap, kilobytes: svgLimits.withGraphicsBytes / 1024 },
+    );
+    const answer = await page.evaluate(async (text) => {
+      const result = await (window as unknown as Bridge).framequilt.rasteriseSvg(new TextEncoder().encode(text));
+      return !result.ok ? result.error.code : 'refused' in result.value ? result.value.refused : 'drawn';
+    }, svg(`<rect width="40" height="40" fill="${orange}"/>`));
+    expect(answer).toBe('too-large');
+  });
+}
+
 test('opens the editor again on activate when it was closed while a drawing runs', async () => {
   launched = await launch();
   const { app, page } = launched;
@@ -366,11 +483,13 @@ test('opens the editor again on activate when it was closed while a drawing runs
       ?.close();
   });
   await expect.poll(() => page.isClosed()).toBe(true);
-  const reopened = app.waitForEvent('window');
   await app.evaluate(({ app: electronApp }) => {
     electronApp.emit('activate');
   });
-  await expect((await reopened).getByRole('tablist')).toBeVisible();
+  // Not the next window event: the drawing's own window can be announced late, after the editor was closed.
+  const editor = (): Page | undefined => app.windows().find((window) => window.url().startsWith('file:'));
+  await expect.poll(() => editor() !== undefined).toBe(true);
+  await expect((editor() ?? page).getByRole('tablist')).toBeVisible();
 });
 
 test('quits while a drawing runs and leaves no drawing process behind', async () => {

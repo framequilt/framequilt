@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rasterSize, svgSize } from '../../../src/main/svg-size';
+import { drawingWindow, rasterSide, rasterSize, svgSize } from '../../../src/main/svg-size';
 
 describe('svgSize', () => {
   it.each([
@@ -57,5 +57,32 @@ describe('rasterSize', () => {
 
   it('finds no drawable size when the thin side would be under half a pixel', () => {
     expect(rasterSize({ width: 10_000, height: 1 })).toBeNull();
+  });
+});
+
+describe('drawingWindow', () => {
+  it.each([
+    ['the largest square', { width: 2868, height: 2868 }, { width: 320, height: 320, factor: 9 }],
+    ['the smallest square', { width: 1320, height: 1320 }, { width: 280, height: 280, factor: 5 }],
+    ['a phone screen', { width: 1320, height: 2868 }, { width: 160, height: 320, factor: 9 }],
+    ['a picture one pixel high', { width: 2868, height: 1 }, { width: 320, height: 160, factor: 9 }],
+  ])('gives %s a small window and a whole factor', (_name, raster, expected) => {
+    expect(drawingWindow(raster)).toEqual(expected);
+  });
+
+  it('leaves room for the one CSS pixel of the mark past a picture of any size, in a window between 160 and 320 on a side', () => {
+    // Every size the picture can have, both ways up; millions of pairs, so faults are counted rather than each one asserted.
+    const faults: string[] = [];
+    for (let longest: number = rasterSide.min; longest <= rasterSide.max; longest += 1) {
+      for (let shortest = 1; shortest <= longest; shortest += 1) {
+        for (const picture of [{ width: longest, height: shortest }, { width: shortest, height: longest }]) {
+          const { width, height, factor } = drawingWindow(picture);
+          const inBounds = Math.min(width, height) >= 160 && Math.max(width, height) <= 320 && width % 20 === 0 && height % 20 === 0;
+          const roomForMark = width * factor >= picture.width + factor && height * factor >= picture.height + factor;
+          if (!inBounds || !roomForMark || !Number.isInteger(factor)) faults.push(`${String(picture.width)}x${String(picture.height)}`);
+        }
+      }
+    }
+    expect(faults.length, `the first of them: ${faults.slice(0, 5).join(', ')}`).toBe(0);
   });
 });

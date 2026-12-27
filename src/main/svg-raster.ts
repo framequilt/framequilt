@@ -3,15 +3,15 @@ import { app, BrowserWindow, session, type NativeImage, type ProcessMetric, type
 import { svgLimits, type SvgRaster, type SvgRefusal } from '../shared/ipc';
 import { svgRootIsWhole, svgRootTag } from '../shared/svg-root';
 import { encodePng } from './png';
-import { rasterSize, svgSize, type PixelSize } from './svg-size';
+import { drawingWindow, rasterSize, svgSize, type DrawingWindow, type PixelSize } from './svg-size';
 
 const scheme = 'framequilt-svg';
 const pageUrl = `${scheme}:page`;
 const imageUrl = `${scheme}:image`;
-// An SVG shown as an image runs no script and loads nothing, whatever it holds; as a background, one that fails shows nothing rather
-// than a broken-image icon. It is laid out at its own size, then zoomed: zoom draws vectors at the new scale.
+// An SVG shown as an image runs no script and loads nothing; as a background, a broken one shows no icon. Zoom redraws its vectors sharp.
+// The mark, the last CSS pixel of the frame, gets its height from the same image, blown up so a tiny one counts: no image yet, no mark.
 const page = ({ width, height }: PixelSize, scale: number): string =>
-  `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden;background:transparent}div{width:${String(width)}px;height:${String(height)}px;zoom:${String(scale)};background:url("${imageUrl}") 0 0/100% 100% no-repeat}</style><div></div>`;
+  `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden;background:transparent}div{width:${String(width)}px;height:${String(height)}px;zoom:${String(scale)};background:url("${imageUrl}") 0 0/100% 100% no-repeat}p{position:fixed;right:0;bottom:0;margin:0;width:1px;max-height:1px;overflow:hidden;background:#000}b{display:block;width:10000px}img{display:block;visibility:hidden;zoom:100}</style><div></div><p><b><img src="${imageUrl}"></b></p>`;
 const pagePolicy = `default-src 'none'; img-src ${scheme}:; style-src 'unsafe-inline'`;
 
 let drawSession: Session | undefined;
@@ -42,20 +42,23 @@ const memoryCheckMs = 10;
 const graphicsKilobytes = (metrics: ProcessMetric[]): number =>
   metrics.reduce((sum, metric) => sum + (metric.type === 'GPU' ? metric.memory.workingSetSize : 0), 0);
 
+const isMarked = (frame: NativeImage): boolean => {
+  const { width, height } = frame.getSize();
+  return frame.crop({ x: width - 1, y: height - 1, width: 1, height: 1 }).toBitmap()[3] === 255;
+};
+
+// A frame of the still empty page can arrive at any time, also after the load event; a complex drawing is painted well after it.
 const paintedFrame = async (window: BrowserWindow): Promise<NativeImage> => {
-  let loaded = false;
-  // A complex drawing is painted a frame or more after the load event, so a frame taken at load can still be empty.
   const frame = new Promise<NativeImage>((resolve) => {
     window.webContents.on('paint', (_event, _dirty, image) => {
-      if (loaded) resolve(image);
+      if (isMarked(image)) resolve(image);
     });
   });
   await window.loadURL(pageUrl);
-  loaded = true;
   return frame;
 };
 
-const lockedWindow = (drawing: Session, { width, height }: PixelSize): BrowserWindow =>
+const lockedWindow = (drawing: Session, { width, height, factor }: DrawingWindow): BrowserWindow =>
   new BrowserWindow({
     show: false,
     width,
@@ -65,8 +68,8 @@ const lockedWindow = (drawing: Session, { width, height }: PixelSize): BrowserWi
     transparent: true,
     backgroundColor: '#00000000',
     webPreferences: {
-      // Offscreen windows draw at one pixel per CSS pixel whatever the screen, and are not held to the screen's size.
-      offscreen: { deviceScaleFactor: 1 },
+      // Windows and Linux hold even a hidden offscreen window to the screen's size, so the pixels come from the factor, not the window.
+      offscreen: { deviceScaleFactor: factor },
       session: drawing,
       sandbox: true,
       contextIsolation: true,
@@ -78,16 +81,15 @@ const lockedWindow = (drawing: Session, { width, height }: PixelSize): BrowserWi
   });
 
 // The drawing's process ends as soon as its frame is in hand, before the frame is encoded.
-const drawFrame = async (bytes: Uint8Array<ArrayBuffer>, size: PixelSize, raster: PixelSize): Promise<NativeImage | SvgRefusal> => {
+const drawFrame = async (bytes: Uint8Array<ArrayBuffer>, html: string, view: DrawingWindow): Promise<NativeImage | SvgRefusal> => {
   const drawing = lockedSession();
-  const html = page(size, raster.width / size.width);
   let window: BrowserWindow | undefined;
   let timer: NodeJS.Timeout | undefined;
   let watch: NodeJS.Timeout | undefined;
   // The graphics process is shared with the editor, so only what it grows by during the drawing counts.
   const graphicsAtStart = graphicsKilobytes(app.getAppMetrics());
   try {
-    const drawWindow = lockedWindow(drawing, raster);
+    const drawWindow = lockedWindow(drawing, view);
     window = drawWindow;
     // The picture is served once the empty page has painted, so no frame painted without it can arrive after the load event.
     const emptyPage = new Promise((resolve) => {
@@ -99,10 +101,19 @@ const drawFrame = async (bytes: Uint8Array<ArrayBuffer>, size: PixelSize, raster
       await emptyPage;
       return new Response(bytes, { headers: { 'content-type': 'image/svg+xml' } });
     });
+    // The graphics process may still be busy with the drawing before this one, so the wait for the empty page has a limit of its own.
+    // A drawing therefore takes at most emptyPageMs and drawMs together, plus the start and the close of its window.
     const late = new Promise<SvgRefusal>((resolve) => {
-      timer = setTimeout(() => {
-        resolve('too-slow');
-      }, svgLimits.drawMs);
+      const startLimit = (ms: number): void => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          resolve('too-slow');
+        }, ms);
+      };
+      startLimit(svgLimits.emptyPageMs);
+      drawWindow.webContents.once('paint', () => {
+        startLimit(svgLimits.drawMs);
+      });
     });
     const large = new Promise<SvgRefusal>((resolve) => {
       watch = setInterval(() => {
@@ -145,13 +156,15 @@ const draw = async (bytes: Uint8Array<ArrayBuffer>): Promise<SvgRaster> => {
   const size = rootTag === null || !svgRootIsWhole(bytes, rootTag) ? null : svgSize(rootTag);
   const raster = size && rasterSize(size);
   if (!size || !raster) return { refused: 'not-drawable' };
-  const frame = await drawFrame(bytes, size, raster);
+  const view = drawingWindow(raster);
+  const frame = await drawFrame(bytes, page(size, raster.width / size.width / view.factor), view);
   if (typeof frame === 'string') return { refused: frame };
-  if (frame.isEmpty()) return { refused: 'not-drawable' };
-  // The offscreen window draws at one pixel per CSS pixel, so the size in CSS pixels is the size in pixels.
-  const { width, height } = frame.getSize();
-  const png = await encodePng(frame.toBitmap(), width, height);
-  return png ? { png, width, height } : { refused: 'not-drawable' };
+  // In pixels, as Electron marks a painted frame as one pixel per CSS pixel whatever the factor. A frame of any other size than asked
+  // for would give a cut picture.
+  const source = frame.getSize();
+  if (source.width !== view.width * view.factor || source.height !== view.height * view.factor) return { refused: 'not-drawable' };
+  const png = await encodePng(frame.crop({ x: 0, y: 0, ...raster }).toBitmap(), raster.width, raster.height);
+  return png ? { png, ...raster } : { refused: 'not-drawable' };
 };
 
 // Files refused before a window opens would else be checked back to back, with main answering nothing in between.
