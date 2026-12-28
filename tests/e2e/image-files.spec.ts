@@ -438,9 +438,10 @@ test('waits for the drawing when its page is painted once more while still empty
   await app.evaluate(({ app: electronApp }) => {
     electronApp.on('browser-window-created', (_event, window) => {
       window.webContents.once('did-finish-load', () => {
-        // The repaint comes at once, so it is asked for after the app has seen the load.
+        // The repaint comes at once, so it is asked for after the app has seen the load. When the drawing was painted before the load, the
+        // window is gone by then; an error thrown here would open a modal error box, which stops the main process without a word in the log.
         setImmediate(() => {
-          window.webContents.invalidate();
+          if (!window.isDestroyed()) window.webContents.invalidate();
         });
       });
     });
