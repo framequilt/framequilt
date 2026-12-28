@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { newDeviceLayer, newTextLayer } from '../../../src/renderer/layers';
+import { badgeChoices, newBadgeLayer, newDeviceLayer, newElementLayer, newShapeLayer, newTextLayer, shapeChoices } from '../../../src/renderer/layers';
 import { devicePack } from '../../../src/shared/devices/devices';
 import { createBlankProject } from '../../../src/shared/model/blank';
 import { frameExtent } from '../../../src/renderer/engine/device-frame';
@@ -65,5 +65,33 @@ describe('newDeviceLayer', () => {
       const layer = newDeviceLayer(design, device, null);
       expect(Math.abs(layer.w / layer.h - device.body.w / device.body.h)).toBeGreaterThan(0.02);
     }
+  });
+});
+
+describe('the layers of the elements panel', () => {
+  const design = { width: 1320, height: 2868 };
+  const texts = { name: 'Badge', value: '1', label: 'Best' };
+  const added = [
+    ...shapeChoices.map((choice) => ({ choice: choice, make: (size: typeof design) => newShapeLayer(size, choice, 'Shape') })),
+    ...badgeChoices.map((type) => ({ choice: type, make: (size: typeof design) => newBadgeLayer(size, type, 'de', texts) })),
+    { choice: 'object', make: (size: typeof design) => newElementLayer(size, 'pack', { id: 'trophy', name: 'Trophy' }) },
+  ];
+
+  it.each(added)('puts a $choice in the middle, inside the slide and the ranges, on a portrait and a landscape slide', ({ make }) => {
+    for (const size of [design, { width: 2853, height: 2007 }]) {
+      const layer = make(size);
+      expect(Math.abs(layer.x + layer.w / 2 - size.width / 2)).toBeLessThanOrEqual(1);
+      expect(Math.abs(layer.y + layer.h / 2 - size.height / 2)).toBeLessThanOrEqual(1);
+      expect(layer.x).toBeGreaterThan(0);
+      expect(layer.y).toBeGreaterThan(0);
+      expect(layerInRange(layer)).toBe(true);
+    }
+  });
+
+  it('makes a line from a stroke only, and writes the texts of a badge in the given locale', () => {
+    const line = newShapeLayer(design, 'line', 'Line');
+    expect(line.fill).toBeUndefined();
+    expect(line.stroke?.width).toBeGreaterThan(0);
+    expect(newBadgeLayer(design, 'rank', 'de', texts)).toMatchObject({ badgeType: 'rank', value: { de: '1' }, label: { de: 'Best' }, variant: 'filled' });
   });
 });

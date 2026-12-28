@@ -1,4 +1,7 @@
 import type { Layer, PanoramaFill, Project } from '../shared/model/types';
+import { elementPack } from './assets/elements/elements';
+import { provideFont } from './canvas/providers';
+import { elementThumbnail } from './element-thumbnails';
 import { offscreen } from './engine/canvas';
 import type { Size } from './engine/mapping';
 import { renderSlide, type Providers } from './engine/render';
@@ -30,8 +33,12 @@ let sample: ImageBitmap | undefined;
 
 const providers: Providers = {
   image: (hash) => Promise.resolve(hash === sampleScreenshot ? (sample ??= drawSample()) : null),
-  font: () => Promise.resolve(false),
-  element: () => Promise.resolve(null),
+  font: provideFont,
+  element: async (packId, elementId, recolour) => {
+    const file = packId === elementPack.id ? elementPack.elements.find(({ id }) => id === elementId)?.file : undefined;
+    const picture = file === undefined ? null : await elementThumbnail(file);
+    return picture && recolour ? recolour.apply(picture) : picture;
+  },
 };
 // A portrait design like the phone slides, so a picture shows how the fill sits on one.
 const portrait = { width: 600, height: 800 };

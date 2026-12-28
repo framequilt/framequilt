@@ -1,13 +1,11 @@
-import { Circle, FolderOpen, Image, Layers, Palette, Shapes, Smartphone, Square, Type, Upload, type LucideIcon } from 'lucide-react';
+import { FolderOpen, Image, Layers, Palette, Shapes, Smartphone, Type, Upload, type LucideIcon } from 'lucide-react';
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { Layer } from '../shared/model/types';
 import { BackgroundPanel } from './BackgroundPanel';
 import { DevicePanel } from './DevicePanel';
-import { useEditorState, useEditorStore } from './editor';
+import { ElementsPanel } from './ElementsPanel';
 import { EmptyState } from './EmptyState';
 import { LayersPanel } from './LayersPanel';
-import { newShapeLayer } from './layers';
 import { TextPanel } from './TextPanel';
 import { UploadsPanel } from './UploadsPanel';
 
@@ -29,44 +27,6 @@ const keyStep: Partial<Record<string, (index: number) => number>> = {
   ArrowUp: (index) => (index - 1 + sections.length) % sections.length,
   Home: () => 0,
   End: () => sections.length - 1,
-};
-
-const AddContent = () => {
-  const { t } = useTranslation();
-  const store = useEditorStore();
-  const { project, sizeGroupId } = useEditorState();
-  const design = project.sizeGroups.find((group) => group.id === sizeGroupId)?.designSpace ?? { width: 1320, height: 2868 };
-  const add = (layer: Exclude<Layer, { type: 'group' }>): void => {
-    store.dispatch({ type: 'addLayer', layer });
-  };
-  return (
-    <div className="section-actions">
-      <h3 className="section-subhead">{t('section.elements.shapes')}</h3>
-      <div className="shape-buttons">
-        <button
-          type="button"
-          className="action-button"
-          onClick={() => {
-            add(newShapeLayer(design, 'rect', t('layer.rectangleName')));
-          }}
-        >
-          <Square size={16} strokeWidth={1.75} aria-hidden="true" />
-          {t('section.elements.rectangle')}
-        </button>
-        <button
-          type="button"
-          className="action-button"
-          onClick={() => {
-            add(newShapeLayer(design, 'ellipse', t('layer.ellipseName')));
-          }}
-        >
-          <Circle size={16} strokeWidth={1.75} aria-hidden="true" />
-          {t('section.elements.ellipse')}
-        </button>
-      </div>
-      <p className="section-hint">{t('section.elements.addHint')}</p>
-    </div>
-  );
 };
 
 export const SectionPanel = () => {
@@ -116,7 +76,7 @@ export const SectionPanel = () => {
         {active === 'text' ? (
           <TextPanel />
         ) : active === 'elements' ? (
-          <AddContent />
+          <ElementsPanel />
         ) : active === 'layers' ? (
           <LayersPanel />
         ) : active === 'uploads' ? (

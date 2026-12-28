@@ -1,6 +1,6 @@
 import type { Device } from '../shared/devices/devices';
-import type { Asset, AssetHash, DeviceLayer, ImageLayer, Point, Project, ShapeLayer, TextLayer } from '../shared/model/types';
-import { rangeValue } from '../shared/ranges';
+import type { Asset, AssetHash, BadgeLayer, Colour, DeviceLayer, ElementLayer, ImageLayer, Point, Project, ShapeLayer, TextLayer } from '../shared/model/types';
+import { ranges, rangeValue } from '../shared/ranges';
 import { deviceBox } from './device-layout';
 
 type Design = { width: number; height: number };
@@ -56,21 +56,82 @@ export const newTextLayer = (
   };
 };
 
-export const newShapeLayer = (design: Design, kind: 'rect' | 'ellipse', name: string): ShapeLayer => {
-  const side = Math.round(Math.min(design.width, design.height) * 0.4);
+const shorterSide = (design: Design): number => Math.min(design.width, design.height);
+
+const centred = (size: Design, side: number, w: number, h: number): { x: number; y: number; w: number; h: number } => {
+  const box = { w: Math.round(side * w), h: Math.round(side * h) };
+  return { x: Math.round((size.width - box.w) / 2), y: Math.round((size.height - box.h) / 2), ...box };
+};
+
+const [blue, orange] = ['#3D5AFE', '#E8590C'];
+
+type ShapeStart = { w: number; h: number; look: (side: number) => Pick<ShapeLayer, 'kind' | 'fill' | 'stroke' | 'cornerRadius'> };
+
+// Width and height count in the side of a square shape.
+const shapeStarts = {
+  rect: { w: 1, h: 1, look: () => ({ kind: 'rect', fill: blue }) },
+  rounded: { w: 1, h: 1, look: (side) => ({ kind: 'rect', fill: blue, cornerRadius: Math.round(side * 0.2) }) },
+  ellipse: { w: 1, h: 1, look: () => ({ kind: 'ellipse', fill: orange }) },
+  // The largest radius keeps the ends round at any size; a radius past half the height draws as half of it.
+  pill: { w: 1.4, h: 0.56, look: () => ({ kind: 'rect', fill: blue, cornerRadius: ranges.cornerRadius.max }) },
+  star: { w: 1, h: 0.95, look: () => ({ kind: 'star', fill: orange }) },
+  arrow: { w: 1.3, h: 0.8, look: () => ({ kind: 'arrow', fill: blue }) },
+  blob: { w: 1.1, h: 1, look: () => ({ kind: 'blob', fill: orange }) },
+  ring: { w: 1, h: 1, look: () => ({ kind: 'ring', fill: orange }) },
+  line: { w: 1.5, h: 0.1, look: (side) => ({ kind: 'line', stroke: { colour: blue, width: Math.max(1, Math.round(side * 0.045)) } }) },
+  burst: { w: 1, h: 1, look: () => ({ kind: 'burst', fill: orange }) },
+} as const satisfies Record<string, ShapeStart>;
+export type ShapeChoice = keyof typeof shapeStarts;
+export const shapeChoices = Object.keys(shapeStarts) as ShapeChoice[];
+
+export const newShapeLayer = (design: Design, choice: ShapeChoice, name: string): ShapeLayer => {
+  const side = shorterSide(design) * 0.4;
+  const { w, h, look }: ShapeStart = shapeStarts[choice];
+  return { ...base, id: placeholderId, name, type: 'shape', ...look(side), ...centred(design, side, w, h) };
+};
+
+type BadgeStart = { w: number; h: number; background: Colour; foreground: Colour };
+
+// Width and height count in the slide's shorter side; each pair of colours has a contrast of at least 4.5 to 1.
+const badgeStarts = {
+  rating: { w: 0.62, h: 0.26, background: '#16181D', foreground: '#FFFFFF' },
+  rank: { w: 0.62, h: 0.25, background: '#3D5AFE', foreground: '#FFFFFF' },
+  award: { w: 0.62, h: 0.27, background: '#F6E3AE', foreground: '#4A3208' },
+  downloads: { w: 0.62, h: 0.25, background: '#0F766E', foreground: '#FFFFFF' },
+  review: { w: 0.72, h: 0.38, background: '#FFFFFF', foreground: '#16181D' },
+  'editors-choice': { w: 0.66, h: 0.25, background: '#4C1D95', foreground: '#FFFFFF' },
+  new: { w: 0.44, h: 0.13, background: '#C2410C', foreground: '#FFFFFF' },
+  price: { w: 0.52, h: 0.23, background: '#FDE68A', foreground: '#422006' },
+} as const satisfies Record<string, BadgeStart>;
+export type BadgeChoice = keyof typeof badgeStarts;
+export const badgeChoices = Object.keys(badgeStarts) as BadgeChoice[];
+
+/** A badge whose texts are in `locale`, the project's default one. */
+export const newBadgeLayer = (design: Design, badgeType: BadgeChoice, locale: string, texts: { name: string; value: string; label: string }): BadgeLayer => {
+  const { w, h, background, foreground } = badgeStarts[badgeType];
   return {
     ...base,
     id: placeholderId,
-    name,
-    type: 'shape',
-    kind,
-    x: Math.round((design.width - side) / 2),
-    y: Math.round((design.height - side) / 2),
-    w: side,
-    h: side,
-    fill: kind === 'rect' ? '#3D5AFE' : '#E8590C',
+    name: texts.name,
+    type: 'badge',
+    badgeType,
+    value: { [locale]: texts.value },
+    label: { [locale]: texts.label },
+    colours: { background, foreground },
+    variant: 'filled',
+    ...centred(design, shorterSide(design), w, h),
   };
 };
+
+export const newElementLayer = (design: Design, packId: string, { id, name }: { id: string; name: string }): ElementLayer => ({
+  ...base,
+  id: placeholderId,
+  name,
+  type: 'element',
+  packId,
+  elementId: id,
+  ...centred(design, shorterSide(design) * 0.4, 1, 1),
+});
 
 // Share of the slide's width and height a new picture may take, so it never meets the edges.
 const fillShare = 0.8;

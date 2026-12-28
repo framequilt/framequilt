@@ -23,6 +23,9 @@ export const holdsAddress = (text: string): boolean => {
   return addresses.some((address) => address.test(plain));
 };
 
+/** Whether Windows opens a device, not a file, for this name, whatever extension follows. */
+export const isReservedFileName = (name: string): boolean => /^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³]|conin\$|conout\$) *(?:\.|$)/iu.test(name);
+
 /** SPDX licence ids joined by AND, OR or WITH, with balanced brackets. */
 export const isLicence = (text: string): boolean => {
   let open = 0;

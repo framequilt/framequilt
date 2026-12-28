@@ -432,6 +432,25 @@ describe('asset store', () => {
       expect(decoded).toHaveLength(1);
     });
 
+    it('outlives the bitmaps it and the others were made from when space runs out', async () => {
+      const { decode, decoded } = fakeDecoder();
+      // Room for three of the five bitmaps.
+      const store = createAssetStore(decode, 3 * 100 * 102 * 4);
+      const made: FakeBitmap[] = [];
+      const apply = ({ width, height }: FakeBitmap): FakeBitmap => {
+        const picture: FakeBitmap = { width, height, closed: false, close: () => { picture.closed = true; } };
+        made.push(picture);
+        return picture;
+      };
+      for (const [index, id] of ['leaf', 'star', 'plain'].entries()) await store.addElement('dev.example.pack', id, png(100, 100 + index));
+      await store.element('dev.example.pack', 'plain');
+      for (const id of ['leaf', 'star']) await store.element('dev.example.pack', id, { key: 'red', apply });
+      store.trim();
+      store.trim();
+      expect(decoded.map(({ bitmap }) => bitmap.closed)).toEqual([true, true, false]);
+      expect(made.map(({ closed }) => closed)).toEqual([false, false]);
+    });
+
     it('is tried again after a failure', async () => {
       const { store, leaf } = await setUp();
       await expect(store.element('dev.example.pack', 'leaf', { key: 'red', apply: () => { throw new Error('no memory'); } })).rejects.toThrow('no memory');

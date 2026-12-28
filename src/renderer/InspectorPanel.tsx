@@ -7,12 +7,15 @@ import { bundledFonts } from './assets/fonts/fonts';
 import { useEditorState, useEditorStore } from './editor';
 import { ColourControl } from './ColourControl';
 import { EmptyState } from './EmptyState';
+import { groupedIds } from './engine/strip';
 import { nearestWeight } from './font-picker';
 import { FontPicker } from './FontPicker';
 import { NumberField } from './NumberField';
 import { sharedValue, type NumberRange } from './number-field';
 import { normaliseRotation } from './state/tree';
 import type { Command } from './state/commands';
+import { pressed } from './TextPanel';
+import { unavailableWhen } from './unavailable';
 
 type Box = 'x' | 'y' | 'w' | 'h';
 
@@ -29,6 +32,8 @@ const flips = [
 
 // A shape without a fill draws none, which the colour control shows as fully transparent.
 const noFill = '#00000000';
+
+const spannable = new Set<Layer['type']>(['badge', 'shape', 'element']);
 
 // Null when the values differ.
 const sharedText = (values: readonly string[]): string | null => {
@@ -80,7 +85,8 @@ export const InspectorPanel = () => {
   const { t } = useTranslation();
   const store = useEditorStore();
   const { project, slideId, selection } = useEditorState();
-  const layers = (project.slides.find((slide) => slide.id === slideId)?.layers ?? []).filter((layer) => selection.includes(layer.id));
+  const slide = project.slides.find((candidate) => candidate.id === slideId);
+  const layers = (slide?.layers ?? []).filter((layer) => selection.includes(layer.id));
   if (layers.length === 0) return <EmptyState icon={MousePointer2} title={t('inspector.emptyTitle')} body={t('inspector.emptyBody')} />;
 
   const locked = layers.every((layer) => layer.locked);
@@ -110,6 +116,10 @@ export const InspectorPanel = () => {
   const single = layers.length === 1 ? layers[0] : undefined;
   const texts = layers.filter(isText);
   const shapes = layers.filter(isShape);
+  const spans = pressed(editable.map((layer) => layer.spanSlides === true));
+  // Only a layer outside a group is drawn across slides.
+  const grouped = groupedIds(slide?.layers ?? []);
+  const inGroup = layers.some((layer) => grouped.has(layer.id));
 
   return (
     <div className="inspector-fields">
@@ -176,6 +186,27 @@ export const InspectorPanel = () => {
           run([{ type: 'setLayerProps', layerIds: ids, patch: { opacity: value / 100 }, label: 'history.opacity' }], gestureId);
         }}
       />
+      {layers.every((layer) => spannable.has(layer.type)) && (
+        <div className="text-field">
+          <div className="text-toggles">
+            <button
+              type="button"
+              className="text-toggle"
+              aria-pressed={spans}
+              aria-describedby="inspector-span-hint"
+              disabled={locked}
+              {...unavailableWhen(inGroup, () => {
+                store.dispatch({ type: 'setLayerProps', layerIds: ids, patch: { spanSlides: spans !== true }, label: 'history.spanSlides' });
+              })}
+            >
+              {t('inspector.spanSlides')}
+            </button>
+          </div>
+          <span id="inspector-span-hint" className="section-hint">
+            {t(inGroup ? 'inspector.spanGrouped' : 'inspector.spanHint')}
+          </span>
+        </div>
+      )}
       {texts.length === layers.length && (
         <div className="style-row">
           <FontPicker
@@ -209,7 +240,7 @@ export const InspectorPanel = () => {
           />
         </div>
       )}
-      {shapes.length === layers.length && (
+      {shapes.length === layers.length && !shapes.every((layer) => layer.kind === 'line') && (
         <div className="style-row">
           <ColourControl
             label={t('inspector.fill')}

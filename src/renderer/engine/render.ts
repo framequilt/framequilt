@@ -20,7 +20,7 @@ import type {
 import { badgeFont, badgeWeights, drawBadge, isKnownBadge } from './badge';
 import { paintedBounds, layerShadow } from './bounds';
 import { clamp, css, noShadow, offscreen, tracePolygon, type Context2D } from './canvas';
-import { drawDevice, startSlide, type Draft } from './device';
+import { drawDevice, startSlide, type Draft as DeviceDraft } from './device';
 import type { Rect } from './geometry';
 import type { Recolour } from './recolour';
 import { arrowOutline, blobOutline, burstOutline, ringInner, starOutline } from './shapes';
@@ -65,6 +65,9 @@ export type RenderWarningKind =
 /** `layerId` is absent for warnings about the slide or its background. */
 export type RenderWarning = { kind: RenderWarningKind; layerId?: Id };
 
+/** What the frames of a drag draw softer: devices, or tinted elements, whose picture is made again for each new tint with at most `tintPixels` pixels. */
+export type Draft = DeviceDraft | { tintPixels: number };
+
 export type RenderInput = {
   project: Project;
   slideId: Id;
@@ -77,7 +80,7 @@ export type RenderInput = {
   context: Context2D;
   /** Keeps the drawn background of one slide between calls, so it is drawn again only when something it depends on changes. */
   backgroundCache?: BackgroundCache;
-  /** Lets devices be drawn at a lower density for the frames of a drag; export never sets it. */
+  /** Export never sets it. */
   draft?: Draft;
 };
 
@@ -493,27 +496,35 @@ const drawBadgeLayer = (scene: Scene, layer: BadgeLayer): void => {
   drawBadge(scene.ctx, layer, { value, label });
 };
 
-const tintPicture = (picture: ImageBitmap, { a: strength, ...colour }: Rgba): ImageBitmap => {
-  const tinted = offscreen(picture.width, picture.height);
-  tinted.drawImage(picture, 0, 0);
+const tintPicture = (picture: ImageBitmap, { a: strength, ...colour }: Rgba, width: number, height: number): ImageBitmap => {
+  const tinted = offscreen(width, height);
+  tinted.drawImage(picture, 0, 0, width, height);
   // The blend shows the bare tint where the backdrop is see-through, so edges and glass are first made all but solid.
   for (let i = 0; i < 4; i += 1) tinted.drawImage(tinted.canvas, 0, 0);
   tinted.globalCompositeOperation = 'color';
   tinted.fillStyle = formatCss({ ...colour, a: 1 });
-  tinted.fillRect(0, 0, picture.width, picture.height);
+  tinted.fillRect(0, 0, width, height);
   // Both parts carry the object's own alpha, and their shares add up to one.
   tinted.globalCompositeOperation = 'destination-in';
   tinted.globalAlpha = strength;
-  tinted.drawImage(picture, 0, 0);
+  tinted.drawImage(picture, 0, 0, width, height);
   tinted.globalCompositeOperation = 'lighter';
   tinted.globalAlpha = 1 - strength;
-  tinted.drawImage(picture, 0, 0);
+  tinted.drawImage(picture, 0, 0, width, height);
   return tinted.canvas.transferToImageBitmap();
 };
 
-const recolourOf = ({ tint }: ElementLayer): Recolour<ImageBitmap> | undefined => {
+const recolourOf = ({ tint }: ElementLayer, draft: Draft | undefined): Recolour<ImageBitmap> | undefined => {
   const colour = tint ? parseColour(tint) : null;
-  return tint && colour?.ok ? { key: tint, apply: (picture) => tintPicture(picture, colour.value) } : undefined;
+  if (!tint || !colour?.ok) return undefined;
+  const pixels = draft && 'tintPixels' in draft ? draft.tintPixels : Infinity;
+  return {
+    key: pixels === Infinity ? tint : `${tint} at ${String(pixels)}`,
+    apply: (picture) => {
+      const scale = Math.min(1, Math.sqrt(pixels / (picture.width * picture.height)));
+      return tintPicture(picture, colour.value, Math.max(1, Math.round(picture.width * scale)), Math.max(1, Math.round(picture.height * scale)));
+    },
+  };
 };
 
 const drawElement = (scene: Scene, layer: ElementLayer): void => {
@@ -573,7 +584,8 @@ const drawLayer = (scene: Scene, layer: Layer, layers: readonly Layer[], groups:
       const screenshot = layer.screenshotAsset === null ? undefined : scene.images.get(layer.screenshotAsset);
       if (layer.screenshotAsset === null) scene.warnings.push({ kind: 'missing-screenshot', layerId: layer.id });
       else if (!screenshot) scene.warnings.push({ kind: 'missing-asset', layerId: layer.id });
-      for (const kind of drawDevice(ctx, layer, scene.content.scale, screenshot, scene.input.draft)) scene.warnings.push({ kind, layerId: layer.id });
+      const { draft } = scene.input;
+      for (const kind of drawDevice(ctx, layer, scene.content.scale, screenshot, draft && 'sheetPixels' in draft ? draft : undefined)) scene.warnings.push({ kind, layerId: layer.id });
       break;
     }
     case 'badge':
@@ -627,7 +639,7 @@ export const renderSlide = async (input: RenderInput): Promise<RenderWarning[]> 
   // Everything loads before the first draw so no await interleaves with drawing.
   const [bitmaps, elementBitmaps, loaded] = await Promise.all([
     Promise.all(hashes.map((hash) => load(() => providers.image(hash), null))),
-    Promise.all(elementLayers.map((layer) => load(() => providers.element(layer.packId, layer.elementId, recolourOf(layer)), null))),
+    Promise.all(elementLayers.map((layer) => load(() => providers.element(layer.packId, layer.elementId, recolourOf(layer, input.draft)), null))),
     Promise.all(fontKeys.map(([, font]) => load(() => providers.font(font.fontId, font.weight), false))),
   ]);
   const images = new Map(hashes.flatMap((hash, i) => (bitmaps[i] ? [[hash, bitmaps[i]] as const] : [])));

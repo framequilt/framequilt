@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Plus, TextAlignCenter, TextAlignEnd, TextAlignStart, TriangleAlert, Type, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatAccelerator, pageShortcut } from '../shared/menu';
+import { formatAccelerator } from '../shared/menu';
 import type { Colour, Id, Layer, Shadow, TextLayer } from '../shared/model/types';
 import { getSize } from '../shared/model/sizes';
 import { ranges } from '../shared/ranges';
@@ -25,6 +25,7 @@ import { sharedValue, type NumberRange } from './number-field';
 import { followPointer } from './pointer';
 import type { LayerPatch } from './state/commands';
 import { overflowIds, textLabel, textOrderAfterMove, textRows } from './text-list';
+import { useTypedHistory } from './typed-history';
 import { unavailableWhen } from './unavailable';
 import { isUserFontId } from './user-fonts';
 
@@ -92,7 +93,7 @@ const TextEditor = ({ layer, code, focusNow, onFocused }: EditorProps) => {
   const { t } = useTranslation();
   const store = useEditorStore();
   const field = useRef<HTMLTextAreaElement>(null);
-  const burst = useRef<string | null>(null);
+  const { typing, endBurst, onHistoryKey } = useTypedHistory(field);
   const nextSelection = useRef<{ start: number; end: number } | null>(null);
   const text = layer.content[code] ?? '';
   const unclosed = useMemo(() => unclosedMarks(text), [text]);
@@ -104,22 +105,6 @@ const TextEditor = ({ layer, code, focusNow, onFocused }: EditorProps) => {
     field.current?.select();
     onFocused();
   }, [focusNow, onFocused]);
-
-  const historyRef = useRef<(step: 'undo' | 'redo') => void>(() => undefined);
-  // React's onBeforeInput is not the native event, which alone carries the history input types the menu's Undo sends to a field.
-  useEffect(() => {
-    const node = field.current;
-    if (!node) return;
-    const onBeforeInput = (event: InputEvent): void => {
-      if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return;
-      event.preventDefault();
-      historyRef.current(event.inputType === 'historyUndo' ? 'undo' : 'redo');
-    };
-    node.addEventListener('beforeinput', onBeforeInput);
-    return () => {
-      node.removeEventListener('beforeinput', onBeforeInput);
-    };
-  }, []);
 
   useLayoutEffect(() => {
     const selection = nextSelection.current;
@@ -140,16 +125,9 @@ const TextEditor = ({ layer, code, focusNow, onFocused }: EditorProps) => {
     if (edited.text.length > contentLimit) return;
     nextSelection.current = { start: edited.start, end: edited.end };
     // A wrap is its own step, so typing after it starts a new one.
-    burst.current = null;
+    endBurst();
     write(edited.text, mark === '*' ? 'history.highlight' : 'history.accent');
   };
-
-  const history = (step: 'undo' | 'redo'): void => {
-    burst.current = null;
-    if (step === 'undo') store.undo();
-    else store.redo();
-  };
-  historyRef.current = history;
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     const command = event.metaKey || event.ctrlKey;
@@ -158,12 +136,7 @@ const TextEditor = ({ layer, code, focusNow, onFocused }: EditorProps) => {
       wrap(event.key.toLowerCase() === 'b' ? '*' : '_');
       return;
     }
-    // The field's typing is in the app's history, so its undo keys step that history instead of the field's own.
-    const id = pageShortcut({ key: event.key, control: event.ctrlKey, meta: event.metaKey, alt: event.altKey, shift: event.shiftKey }, isMac);
-    if (id === 'edit.undo' || id === 'edit.redo') {
-      event.preventDefault();
-      history(id === 'edit.undo' ? 'undo' : 'redo');
-    }
+    onHistoryKey(event);
     if (event.key === 'Escape') {
       event.stopPropagation();
       document.getElementById(`layer-row-${layer.id}`)?.focus();
@@ -192,15 +165,10 @@ const TextEditor = ({ layer, code, focusNow, onFocused }: EditorProps) => {
         spellCheck
         readOnly={layer.locked}
         aria-describedby="text-marks-hint text-unclosed"
-        onFocus={() => {
-          burst.current = null;
-        }}
-        onBlur={() => {
-          burst.current = null;
-        }}
+        onFocus={endBurst}
+        onBlur={endBurst}
         onChange={(event) => {
-          burst.current ??= crypto.randomUUID();
-          write(event.target.value, 'history.editText', burst.current);
+          write(event.target.value, 'history.editText', typing());
         }}
         onKeyDown={onKeyDown}
       />

@@ -859,12 +859,6 @@ select {
   font-weight: 600;
 }
 
-.shape-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-
 .action-button {
   display: inline-flex;
   align-items: center;
@@ -1465,6 +1459,7 @@ select {
 .number-field[data-disabled='true'],
 .flip-toggle:disabled,
 .colour-trigger:disabled,
+.colour-trigger[aria-disabled='true'],
 .font-trigger:disabled {
   opacity: 0.5;
   cursor: default;
@@ -1555,7 +1550,7 @@ select {
   padding-inline: var(--space-1);
 }
 
-.colour-trigger:hover:not(:disabled),
+.colour-trigger:hover:not(:disabled, [aria-disabled='true']),
 .font-trigger:hover:not(:disabled) {
   border-color: var(--control-border);
 }
@@ -3210,4 +3205,155 @@ select {
 }
 .layout-picture .preset-picture {
   background: color-mix(in srgb, var(--text) 24%, var(--surface));
+}
+
+/* Fills the section, so the bar of a selected object rests at its bottom. */
+.elements-panel,
+.elements-body {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.elements-tabs {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.elements-tab {
+  padding: 6px 2px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+.elements-tab:hover {
+  color: var(--text);
+}
+.elements-tab[aria-selected='true'] {
+  border-color: var(--control-border);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.shape-grid,
+.object-grid,
+.badge-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-half);
+}
+.badge-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+/* Room for the longest name on one line beside a scrollbar that takes width. */
+.shape-grid .model-tile {
+  padding-inline: 0;
+}
+.shape-grid .shape-picture {
+  width: calc(100% - 2 * var(--space-half));
+}
+.shape-grid .model-name,
+.badge-grid .model-name {
+  overflow-wrap: normal;
+}
+.shape-picture,
+.badge-picture {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 56px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text) 24%, var(--surface));
+}
+.badge-picture {
+  height: 72px;
+}
+.shape-picture .engine-picture {
+  width: 52px;
+  height: 44px;
+}
+.badge-picture .engine-picture {
+  width: 120px;
+  height: 60px;
+}
+.badge-styles {
+  grid-template-columns: repeat(2, 1fr);
+}
+.blob-button,
+.object-clear {
+  align-self: flex-start;
+}
+.object-search,
+.object-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.object-search p {
+  margin: 0;
+}
+.object-groups {
+  gap: 12px;
+}
+.object-tile {
+  display: block;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: pointer;
+}
+.object-tile .asset-thumb-frame {
+  margin: 0;
+  padding: 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text) 9%, var(--surface));
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+.object-tile:hover .asset-thumb-frame {
+  border-color: var(--control-border);
+  background: color-mix(in srgb, var(--text) 18%, var(--surface));
+}
+.object-tile .asset-thumb {
+  box-shadow: none;
+}
+.object-actions .section-hint:empty {
+  display: none;
+}
+.object-actions .action-button[aria-pressed='true'] {
+  border-color: var(--text);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.object-tint {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+.object-tint .colour-control {
+  flex: 1;
+}
+/* The smallest windows: the bar leaves the grid most of the section. The button beside it names the colour. */
+@media (max-height: 720px) {
+  .object-actions {
+    gap: var(--space-half);
+    padding-block: 6px var(--space-half);
+  }
+  .object-actions .device-current {
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+  }
+  .object-actions .device-current-picture {
+    width: 36px;
+    height: 36px;
+  }
+  .object-actions .colour-control .field-label {
+    display: none;
+  }
 }

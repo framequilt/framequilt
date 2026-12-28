@@ -115,7 +115,7 @@ describe('validateElementPack', () => {
     ['images./buoy.png', 'holds a segment that ends in a dot or a space'],
     ['images /buoy.png', 'holds a segment that ends in a dot or a space'],
     ['images/buoy.png ', 'holds a segment that ends in a dot or a space'],
-    ...['CON', 'prn', 'Aux', 'NUL', 'COM1', 'com9', 'LPT1', 'lpt9'].map((name) => [`${name}.png`, 'holds a name that Windows reserves']),
+    ...['CON', 'prn', 'Aux', 'NUL', 'COM1', 'com9', 'LPT1', 'lpt9', 'COM¹', 'com²', 'COM³', 'LPT¹', 'lpt²', 'LPT³', 'CONIN$', 'conout$'].map((name) => [`${name}.png`, 'holds a name that Windows reserves']),
     ['aux/buoy.png', 'holds a name that Windows reserves'],
     ['images/con.old.png', 'holds a name that Windows reserves'],
     ['buoy\u0000.png', 'holds a character that is not allowed'],

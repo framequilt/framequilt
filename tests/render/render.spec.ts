@@ -892,6 +892,44 @@ test.describe('a badge or shape in a degenerate box', () => {
   }
 });
 
+test.describe('what the elements panel adds', () => {
+  for (const kind of ['shapes', 'badges'] as const) {
+    test(`draws all its ${kind} to the same bytes through preview and export`, async () => {
+      const layers = (await page.evaluate((design) => (window as unknown as Harness).panelLayers(design), designSize))[kind];
+      expect(layers).toHaveLength({ shapes: 10, badges: 8 }[kind]);
+      // Two columns, each layer made to fit its cell, so none covers another.
+      const cell = { width: designSize.width / 2, height: designSize.height / 5 };
+      const placed = layers.map((layer, index) => {
+        const share = Math.min(1, (cell.width - 40) / layer.w);
+        const [w, h] = [layer.w * share, layer.h * share];
+        return { ...layer, w, h, x: ((index % 2) + 0.5) * cell.width - w / 2, y: (Math.floor(index / 2) + 0.5) * cell.height - h / 2 };
+      });
+      const { project, slideId } = singleSlide('#8FA3B8', placed);
+      const request = { project, slideId, locale: 'en', width: 660, height: 1434 };
+      const { preview, previewAgain, afterDraft, exported, warnings } = await throughStoreAndExport(request);
+      expect(warnings).toEqual([]);
+      expect(preview === exported && previewAgain === exported && afterDraft === exported).toBe(true);
+      const pixels = readPixels(Buffer.from(exported, 'base64'));
+      const painted = placed.filter(({ x, y, w, h }) => {
+        for (let py = Math.ceil(y / 2); py < (y + h) / 2; py += 1)
+          for (let px = Math.ceil(x / 2); px < (x + w) / 2; px += 1) if (pixels[(py * 660 + px) * 3] !== 0x8f) return true;
+        return false;
+      });
+      expect(painted.map((layer) => layer.name)).toEqual(placed.map((layer) => layer.name));
+      if (shotsDir) await writeFile(join(shotsDir, `panel-${kind}.png`), Buffer.from(exported, 'base64'));
+    });
+  }
+
+  test('draws a tinted object softer during a drag of its tint, and to the bytes of the export once the drag ends', async () => {
+    const leaf = projects.elements.slides.flatMap((slide) => slide.layers).find((layer) => layer.name === 'Tinted leaf');
+    if (!leaf) throw new Error('The elements fixture needs a tinted leaf');
+    const { project, slideId } = singleSlide('#FFFFFF', [{ ...leaf, x: 160, y: 934, w: 1000, h: 1000 }]);
+    const { preview, draft, afterDraft, exported } = await throughStoreAndExport({ project, slideId, locale: 'en', width: 660, height: 1434, draft: { tintPixels: 4096 } });
+    expect(draft === exported).toBe(false);
+    expect(afterDraft === exported && preview === exported).toBe(true);
+  });
+});
+
 test.describe('a strip of slides', () => {
   const stripProject = projects.strip;
   const design = stripProject.sizeGroups[0]?.designSpace ?? designSize;
@@ -957,6 +995,39 @@ test.describe('a strip of slides', () => {
       // Rotated and curved edges, flattened under a translation of whole pixels, can anti-alias a few isolated pixels apart;
       // a seam would differ along a whole column, at least one slide height of pixels.
       expect(edgePixels).toBeLessThan(size.height / 2);
+    });
+  }
+
+  for (const kind of ['shape', 'badge', 'element'] as const) {
+    test(`a spanning ${kind} lies on two exported neighbours as on one wide slide, cut at their shared edge`, async () => {
+      const project = structuredClone(stripProject);
+      const { shapes, badges } = await page.evaluate((size) => (window as unknown as Harness).panelLayers(size), design);
+      const trophy = projects.elements.slides.flatMap((slide) => slide.layers).find((layer) => layer.type === 'element' && layer.elementId === 'trophy');
+      const added = { shape: shapes.find((layer) => layer.kind === 'burst'), badge: badges.find((layer) => layer.badgeType === 'review'), element: trophy }[kind];
+      const [first, second] = project.slides;
+      if (!added || !first || !second) throw new Error('A layer of each kind and two slides are needed');
+      project.panoramas = project.panoramas.slice(0, 1);
+      project.slides = [first, second];
+      // Its middle on the edge the two slides share.
+      const [w, h] = [600, 600];
+      first.layers = [{ ...added, id: 'crossing', x: design.width - w / 2, y: 700, w, h }];
+      second.layers = [];
+      const size = { width: 500, height: 1000 };
+      const alone = await joinedRender(project, size);
+      const spanned = await page.evaluate(
+        (input) => (window as unknown as Harness).runCommand(input, { type: 'setLayerProps', layerIds: ['crossing'], patch: { spanSlides: true } }),
+        project,
+      );
+      const joined = await joinedRender(spanned, size);
+      const wide = readPixels(await wideRender(spanned, size));
+      const row = size.width * 2 * 3;
+      const column = (pixels: Uint8Array, x: number): number[] => Array.from({ length: size.height * 3 }, (_, i) => pixels[Math.floor(i / 3) * row + x * 3 + (i % 3)] ?? 0);
+      const farthest = (one: number[], other: number[]): number => one.reduce((most, value, i) => Math.max(most, Math.abs(value - (other[i] ?? 0))), 0);
+      for (const x of [size.width - 1, size.width]) expect(farthest(column(joined, x), column(wide, x)), `column ${String(x)}`).toBeLessThanOrEqual(2);
+      // Without the switch the second slide shows nothing of it.
+      expect(farthest(column(joined, size.width), column(alone, size.width))).toBeGreaterThan(20);
+      if (kind !== 'element') expect(compare(joined, wide).edgePixels).toBeLessThan(size.height / 2);
+      if (shotsDir) for (const [index, slide] of spanned.slides.entries()) await writeFile(join(shotsDir, `span-${kind}-${String(index + 1)}.png`), (await render({ project: spanned, slideId: slide.id, locale: 'en', ...size, path: 'export' })).png);
     });
   }
 

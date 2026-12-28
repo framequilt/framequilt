@@ -1,5 +1,4 @@
-import type { Draft } from '../engine/device';
-import { renderSlide, type BackgroundCache, type Providers, type RenderWarning } from '../engine/render';
+import { renderSlide, type BackgroundCache, type Draft, type Providers, type RenderWarning } from '../engine/render';
 import type { Id, Project } from '../../shared/model/types';
 import { slidesToRender } from './dirty';
 

@@ -7,19 +7,20 @@ import { elementPack } from '../../../src/renderer/assets/elements/elements';
 import { elementImages } from '../../../src/renderer/element-images';
 import { drawDevice, startSlide } from '../../../src/renderer/engine/device';
 import { encodePng } from '../../../src/renderer/engine/png';
-import { renderSlide, type Context2D, type Providers, type RenderWarning } from '../../../src/renderer/engine/render';
+import { renderSlide, type Context2D, type Draft, type Providers, type RenderWarning } from '../../../src/renderer/engine/render';
 import { applyPreset } from '../../../src/renderer/device-actions';
 import { devicePresets } from '../../../src/renderer/device-presets';
+import { badgeChoices, newBadgeLayer, newShapeLayer, shapeChoices } from '../../../src/renderer/layers';
 import { applyCommand, type EditCommand } from '../../../src/renderer/state/commands';
 import { createEditorState } from '../../../src/renderer/state/editor';
 import { placeScreenshots } from '../../../src/renderer/state/screenshots';
 import { createEditorStore } from '../../../src/renderer/state/store';
 import { userFonts } from '../../../src/renderer/user-fonts';
 import { devicePack, type Device } from '../../../src/shared/devices/devices';
-import type { DeviceLayer, Project } from '../../../src/shared/model/types';
+import type { BadgeLayer, DeviceLayer, Project, ShapeLayer } from '../../../src/shared/model/types';
 
-/** `preview` draws into a page canvas, `export` into an OffscreenCanvas; both call the same renderSlide. `devices` join the bundled pack for this one render. */
-export type RenderRequest = { project: Project; slideId: string; locale: string; width: number; height: number; path: 'preview' | 'export'; sizeId?: string; devices?: Device[] };
+/** `preview` draws into a page canvas, `export` into an OffscreenCanvas; both call the same renderSlide. `devices` join the bundled pack for this one render; `draft` is the drag that a render through the store draws first, that of a device when left out. */
+export type RenderRequest = { project: Project; slideId: string; locale: string; width: number; height: number; path: 'preview' | 'export'; sizeId?: string; devices?: Device[]; draft?: Draft };
 /** `png` is base64 so it crosses the evaluate boundary as a plain string. */
 export type RenderResult = { png: string; warnings: RenderWarning[] };
 /** PNGs, as base64, of one slide drawn by the app's preview (once, again after a change that keeps the background, as the draft of a resize, and once that drag ends), with the fixture images added to an asset store as PNG, JPEG and WebP bytes. */
@@ -36,6 +37,8 @@ export type Harness = {
   runCommand: (project: Project, command: EditCommand) => Project;
   /** The slide with one of the device panel's layouts applied through the editor store, as the panel does it. */
   applyDeviceLayout: (project: Project, slideId: string, presetId: string) => Project;
+  /** Every shape and every badge as the elements panel adds it to a slide of this size, each with its name as its id. */
+  panelLayers: (design: { width: number; height: number }) => { shapes: ShapeLayer[]; badges: BadgeLayer[] };
   /**
    * Draws the devices on canvases that are counted, and resolves with how many still hold pixels after them, and their bytes. The draw is stopped
    * by an error when it asks for canvas number `failAt`, or when it copies the screenshot with `closedScreenshot`.
@@ -305,7 +308,7 @@ const encode = async (bitmap: ImageBitmap, type: string): Promise<Uint8Array<Arr
 const pngOf = (ctx: Context2D, width: number, height: number): string => toBase64(encodePng(ctx.getImageData(0, 0, width, height), { r: 0, g: 0, b: 0 }));
 
 // The slide drawn by the app's preview as the draft of a drag, then again once the drag ends.
-const renderDrag = async (providers: Providers, scene: PreviewScene, slideId: string, { width, height }: { width: number; height: number }): Promise<{ draft: string; afterDraft: string }> => {
+const renderDrag = async (providers: Providers, scene: PreviewScene, slideId: string, { width, height, draft: soft = { sharpPixels: 0, sheetPixels: 90_000 } }: { width: number; height: number; draft?: Draft }): Promise<{ draft: string; afterDraft: string }> => {
   const canvas = document.createElement('canvas');
   let rendered: () => void = () => undefined;
   const nextDraw = () => new Promise<void>((resolve) => { rendered = resolve; });
@@ -313,7 +316,7 @@ const renderDrag = async (providers: Providers, scene: PreviewScene, slideId: st
   preview.attach(slideId, canvas);
   preview.setSize(slideId, width, height);
   preview.setVisible([slideId]);
-  preview.setDraft({ sharpPixels: 0, sheetPixels: 90_000 });
+  preview.setDraft(soft);
   const drafted = nextDraw();
   preview.update(scene);
   await drafted;
@@ -353,7 +356,7 @@ const renderThroughStore: Harness['renderThroughStore'] = async (request) => {
   const { project, slide, assets, storeProviders } = await storeScene(request);
   const { slideId, locale, sizeId, width, height } = request;
   // First, while no full picture of these devices was drawn yet: a device painted before would serve the draft too.
-  const drag = await renderDrag(storeProviders, { project, locale, groupId: slide.groupId, sizeId }, slideId, { width, height });
+  const drag = await renderDrag(storeProviders, { project, locale, groupId: slide.groupId, sizeId }, slideId, request);
 
   const canvas = document.createElement('canvas');
   let rendered: () => void = () => undefined;
@@ -393,6 +396,11 @@ const applyDeviceLayout = (project: Project, slideId: string, presetId: string):
   applyPreset(store, preset);
   return store.getState().project;
 };
+
+const panelLayers: Harness['panelLayers'] = (design) => ({
+  shapes: shapeChoices.map((choice) => ({ ...newShapeLayer(design, choice, choice), id: choice })),
+  badges: badgeChoices.map((type) => ({ ...newBadgeLayer(design, type, 'en', { name: type, value: '4.9', label: 'Best of the year' }), id: type })),
+});
 
 const canvasesAfterSlides: Harness['canvasesAfterSlides'] = async (project, slideIds) => {
   const context = cpuCanvas(330, 717);
@@ -490,5 +498,5 @@ const bundledSizes = async (): Promise<Record<string, string>> => {
   return sizes;
 };
 
-const harness: Harness = { renderFixture, renderThroughStore, exportThroughStore, placeScreenshots, runCommand, applyDeviceLayout, canvasesLeft, canvasesAfterSlides, screenshotCopies, securityViolations: () => [...securityViolations], attemptFetch, addFont, bundledSizes };
+const harness: Harness = { renderFixture, renderThroughStore, exportThroughStore, placeScreenshots, runCommand, applyDeviceLayout, panelLayers, canvasesLeft, canvasesAfterSlides, screenshotCopies, securityViolations: () => [...securityViolations], attemptFetch, addFont, bundledSizes };
 Object.assign(window, harness);

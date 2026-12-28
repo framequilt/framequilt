@@ -8,6 +8,7 @@ import { NumberField } from './NumberField';
 import type { NumberRange } from './number-field';
 import { Popover } from './Popover';
 import { useRecents } from './recents';
+import { unavailableWhen } from './unavailable';
 
 type ColourControlProps = {
   label: string;
@@ -16,6 +17,8 @@ type ColourControlProps = {
   /** Shows the alpha slider and accepts eight-digit hex. */
   allowAlpha?: boolean;
   disabled?: boolean;
+  /** The id of a text that says why no colour can be chosen now; the button then does nothing but keeps the focus. */
+  unavailableHint?: string | undefined;
   /** Calls sharing a gesture id belong to one slider drag, wheel run or key run, so the caller makes them one undo step. */
   onChange: (colour: Colour, gestureId: string) => void;
 };
@@ -107,7 +110,7 @@ const SwatchGrid = ({ label, colours, current, onPick }: SwatchGridProps) => {
 };
 
 /** A swatch button showing the colour; it opens a popover with swatches, hex, RGB or HSL sliders, alpha, an eyedropper, recent and brand colours. */
-export const ColourControl = ({ label, value, allowAlpha = false, disabled = false, onChange }: ColourControlProps) => {
+export const ColourControl = ({ label, value, allowAlpha = false, disabled = false, unavailableHint, onChange }: ColourControlProps) => {
   const { t } = useTranslation();
   const id = useId();
   const recents = useRecents();
@@ -175,8 +178,8 @@ export const ColourControl = ({ label, value, allowAlpha = false, disabled = fal
   const closeLatest = useRef(close);
   closeLatest.current = close;
   useEffect(() => {
-    if (disabled && open) closeLatest.current(true);
-  }, [disabled, open]);
+    if ((disabled || unavailableHint !== undefined) && open) closeLatest.current(true);
+  }, [disabled, unavailableHint, open]);
 
   const commitHex = (report = true): void => {
     if (hexDraft === null || !live.current) return;
@@ -256,7 +259,8 @@ export const ColourControl = ({ label, value, allowAlpha = false, disabled = fal
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={disabled}
-        onClick={() => {
+        aria-describedby={unavailableHint}
+        {...unavailableWhen(unavailableHint !== undefined, () => {
           if (open) {
             close();
             return;
@@ -265,7 +269,7 @@ export const ColourControl = ({ label, value, allowAlpha = false, disabled = fal
           live.current = true;
           setKept(null);
           setOpen(true);
-        }}
+        })}
       >
         <span className="colour-chip" data-mixed={hex ? undefined : 'true'} style={hex ? { background: solid(hex) } : undefined} />
         <span className="colour-value">{shownValue}</span>

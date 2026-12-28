@@ -1,5 +1,5 @@
 import { imageSize, sniffFormat } from '../image-bytes';
-import { packTextProblem } from '../pack-rules';
+import { isReservedFileName, packTextProblem } from '../pack-rules';
 
 /** `file` is a path inside the pack folder. */
 export type Element = { id: string; file: string; name: string; category: string; tags: string[] };
@@ -18,9 +18,6 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const unknownFields = (value: Record<string, unknown>, allowed: readonly string[], where: string, what: string): string[] =>
   Object.keys(value).filter((key) => !allowed.includes(key)).slice(0, maxProblems + 1).map((key) => `${where}${key}: not a field of ${what}`);
 
-// Windows opens a device for these names, whatever extension follows.
-const reservedName = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]) *(?:\.|$)/iu;
-
 const imageName = /\.(png|webp)$/iu;
 
 const pathProblem = (path: unknown): string | null => {
@@ -36,7 +33,7 @@ const pathProblem = (path: unknown): string | null => {
   if (segments.some((segment) => segment.startsWith('.'))) return 'holds a hidden segment';
   if (path.includes('%')) return 'holds a percent sign';
   if (segments.some((segment) => /[. ]$/u.test(segment))) return 'holds a segment that ends in a dot or a space';
-  if (segments.some((segment) => reservedName.test(segment))) return 'holds a name that Windows reserves';
+  if (segments.some((segment) => isReservedFileName(segment))) return 'holds a name that Windows reserves';
   if (/[<>"|?*\p{C}]/u.test(path)) return 'holds a character that is not allowed';
   return imageName.test(path) ? null : 'not a PNG or WebP file name';
 };

@@ -47,6 +47,13 @@ describe('bundled element pack', () => {
     ['3d', 'cube'],
     ['favorite', 'star'],
     ['stats', 'bar-chart'],
+    ['leaves', 'leaf'],
+    ['fitness', 'stopwatch'],
+    ['free', 'gift'],
+    ['art', 'pencil'],
+    ['art', 'picture'],
+    ['house', 'key'],
+    ['house plant', 'potted-plant'],
   ])('is found by what a person types: %s', (query, id) => {
     expect(searchElements(elementPack.elements, query).map((element) => element.id)).toContain(id);
   });

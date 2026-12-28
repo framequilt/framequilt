@@ -34,7 +34,7 @@ const FitBadge = ({ kind, title }: { kind: Device['kind']; title: string | undef
   );
 };
 
-type Watch = (node: Element, onNear: (near: boolean) => void) => () => void;
+export type Watch = (node: Element, onNear: (near: boolean) => void) => () => void;
 
 // One observer for every tile, rooted at the scrolling section and with no margin: each drawn tile costs about 1 MB, however small its picture.
 export const useNearView = (): Watch => {
@@ -64,9 +64,8 @@ export const useNearView = (): Watch => {
   }, []);
 };
 
-// Only a tile in the visible part holds a drawn picture; one outside it keeps its place with the empty frame.
-export const Thumbnail = ({ hash, watch, children }: { hash: AssetHash; watch: Watch; children?: ReactNode }) => {
-  const assets = useAssetStore();
+/** Only a tile in the visible part holds a drawn picture; one outside it keeps its place with the empty frame. `load` must be stable for a picture. */
+export const LazyPicture = ({ load, watch, children }: { load: () => Promise<ImageBitmap | null>; watch: Watch; children?: ReactNode }) => {
   const frame = useRef<HTMLSpanElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [near, setNear] = useState(false);
@@ -75,7 +74,7 @@ export const Thumbnail = ({ hash, watch, children }: { hash: AssetHash; watch: W
     const node = canvas.current;
     if (!near || !node) return;
     let live = true;
-    void assets.thumbnail(hash).then((bitmap) => {
+    void load().then((bitmap) => {
       // A bitmap the store closed meanwhile reports a zero size.
       if (!live || !bitmap || bitmap.width === 0) return;
       node.width = bitmap.width;
@@ -88,13 +87,18 @@ export const Thumbnail = ({ hash, watch, children }: { hash: AssetHash; watch: W
       node.width = 0;
       node.height = 0;
     };
-  }, [assets, hash, near]);
+  }, [load, near]);
   return (
     <span ref={frame} className="asset-thumb-frame">
       {near && <canvas ref={canvas} className="asset-thumb" width={0} height={0} aria-hidden="true" />}
       {children}
     </span>
   );
+};
+
+export const Thumbnail = ({ hash, ...rest }: { hash: AssetHash; watch: Watch; children?: ReactNode }) => {
+  const assets = useAssetStore();
+  return <LazyPicture load={useCallback(() => assets.thumbnail(hash), [assets, hash])} {...rest} />;
 };
 
 export const UploadsPanel = () => {

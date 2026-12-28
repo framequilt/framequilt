@@ -28,7 +28,7 @@ export const ModelPicture = ({ device, finishId }: { device: Device; finishId: s
 };
 
 // The nearest tile in the next row up or down, by where the tiles are, since each kind starts a row of its own.
-const tileBeside = (tiles: readonly (HTMLElement | null)[], from: number, direction: 1 | -1): number => {
+export const tileBeside = (tiles: readonly (HTMLElement | null)[], from: number, direction: 1 | -1): number => {
   const start = tiles[from]?.getBoundingClientRect();
   if (!start) return from;
   let best = { index: from, row: Infinity, column: Infinity };

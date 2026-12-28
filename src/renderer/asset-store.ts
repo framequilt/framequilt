@@ -41,12 +41,13 @@ const thumbnailFit = ({ width = 1, height = 1 }: Asset): PixelSize => {
 const toHex = (digest: ArrayBuffer): string => [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
 // `bytes` is the decoded size: four bytes a pixel. `asked` is set when the bitmap is asked for and cleared on trim; while set, a draw
-// may hold the bitmap, so it is never closed.
+// may hold the bitmap, so it is never closed. `spare` marks the source of a recoloured picture that no draw shows as it is.
 type Picture<B> = {
   bytes: number;
   decoded: B | null;
   decoding: Promise<B | null> | null;
   asked: boolean;
+  spare: boolean;
 };
 
 // `claimed` is set once the project or its history has listed the image.
@@ -139,9 +140,9 @@ export const createAssetStore = <B extends Bitmap>(
     picture.decoded = null;
   };
 
-  // Bitmaps a draw asked for since the last trim stay: the draw may still hold them.
+  // Bitmaps a draw asked for since the last trim stay: the draw may still hold them. A spare source goes before anything a draw shows.
   const evict = (): void => {
-    const held = [...pictures].filter((picture) => picture.decoded !== null);
+    const held = [...pictures].filter((picture) => picture.decoded !== null).sort((a, b) => Number(b.spare) - Number(a.spare));
     let total = held.reduce((sum, picture) => sum + picture.bytes, 0);
     for (const picture of held) {
       if (total <= cacheBytes) break;
@@ -163,7 +164,7 @@ export const createAssetStore = <B extends Bitmap>(
     if (decoded.width === 0 || decoded.height === 0) return { ok: false, error: 'unreadable' };
     const asset: Asset = { sha256: hash, ext: format, kind: 'image', width: decoded.width, height: decoded.height };
     const proxy = shrink ? await shrink(decoded, thumbnailFit(asset)).catch(() => null) : null;
-    const entry: Entry<B> = { asset, blob, proxy, bytes: decoded.width * decoded.height * 4, decoded, decoding: null, asked, claimed: false };
+    const entry: Entry<B> = { asset, blob, proxy, bytes: decoded.width * decoded.height * 4, decoded, decoding: null, asked, spare: asked, claimed: false };
     entries.set(hash, entry);
     pictures.add(entry);
     evict();
@@ -219,25 +220,30 @@ export const createAssetStore = <B extends Bitmap>(
     }
   };
 
-  const image = (hash: AssetHash): Promise<B | null> => {
-    const entry = entries.get(hash);
-    if (!entry) return Promise.resolve(null);
-    return ask(entry, async () => {
+  const decodeEntry = (entry: Entry<B>): Promise<B | null> =>
+    ask(entry, async () => {
       const decoded = await decodeChecked(entry.blob);
       return typeof decoded === 'string' ? null : decoded;
     });
+
+  const image = (hash: AssetHash): Promise<B | null> => {
+    const entry = entries.get(hash);
+    if (!entry) return Promise.resolve(null);
+    entry.spare = false;
+    return decodeEntry(entry);
   };
 
   const recolouredImage = (hash: AssetHash, { key, apply }: Recolour<B>): Promise<B | null> => {
     const name = `${hash}\n${key}`;
-    const picture = recoloured.get(name) ?? { bytes: 0, decoded: null, decoding: null, asked: true };
+    const picture = recoloured.get(name) ?? { bytes: 0, decoded: null, decoding: null, asked: true, spare: false };
     recoloured.set(name, picture);
     return ask(picture, async () => {
-      const source = await image(hash);
+      const entry = entries.get(hash);
+      if (!entry) return null;
+      // Asked for since the last trim, it may be a picture the same draw shows as it is; that one is not spare.
+      if (!entry.asked) entry.spare = true;
+      const source = await decodeEntry(entry);
       if (!source) return null;
-      // Used after its source, so the source, which no later draw needs, is closed first.
-      pictures.delete(picture);
-      pictures.add(picture);
       const made = apply(source);
       picture.bytes = made.width * made.height * 4;
       return made;

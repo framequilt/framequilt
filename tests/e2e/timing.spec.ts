@@ -776,3 +776,83 @@ test.describe('a pattern fill on a strip of ten slides', () => {
     }
   });
 });
+
+test('opens the Objects tab and filters it on each key within the time limits, and reports memory with every tile seen', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  await page.getByRole('tab', { name: 'Elements' }).click();
+  await settle(page);
+  const megabytes = () => app.evaluate(({ app: electronApp }) => Object.fromEntries(electronApp.getAppMetrics().map((metric) => [metric.type, metric.memory.workingSetSize / 1024])));
+  const closedMemory = await megabytes();
+  const open = (): Promise<number> =>
+    page.getByRole('tab', { name: 'Objects' }).evaluate(async (tab) => {
+      const start = performance.now();
+      if (tab instanceof HTMLElement) tab.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      if (document.querySelectorAll('.object-tile').length !== 96) throw new Error('no objects');
+      return performance.now() - start;
+    });
+  const opens: number[] = [];
+  for (let run = 0; run < 3; run += 1) {
+    await page.getByRole('tab', { name: 'Shapes' }).click();
+    opens.push(
+      await lowestSample(await open(), perfLimit(100, 'time'), async () => {
+        await page.getByRole('tab', { name: 'Shapes' }).click();
+        return open();
+      }),
+    );
+  }
+  const keys = await page.getByRole('searchbox', { name: 'Search objects' }).evaluate(async (node) => {
+    const times: number[] = [];
+    const counts: number[] = [];
+    for (const text of ['s', 'st', 'sta', 'star', 'st', '', 'a', 'ar', 'a', '']) {
+      const start = performance.now();
+      // The prototype setter, so React sees a changed value as it does for typing.
+      Reflect.set(HTMLInputElement.prototype, 'value', text, node);
+      node.dispatchEvent(new Event('input', { bubbles: true }));
+      await Promise.resolve();
+      void document.querySelector('.elements-panel')?.getBoundingClientRect();
+      times.push(performance.now() - start);
+      counts.push(document.querySelectorAll('.object-tile').length);
+    }
+    return { times, counts };
+  });
+  const tiles = page.locator('.object-tile');
+  const drawn = (index: number) => tiles.nth(index).locator('canvas').evaluate((node) => (node as HTMLCanvasElement).width === 144);
+  for (let index = 0; index < 96; index += 4) {
+    await tiles.nth(index).scrollIntoViewIfNeeded();
+    await expect.poll(() => drawn(index)).toBe(true);
+  }
+  const openMemory = await megabytes();
+  const load = loadavg().map((value) => value.toFixed(2)).join(' ');
+  const line = (memory: Record<string, number>) => Object.entries(memory).map(([process, size]) => `${process} ${size.toFixed(0)}`).join(', ');
+  console.log(`Objects tab open ms ${opens.map((time) => time.toFixed(1)).join(', ')}; load average ${load}`);
+  console.log(`object search ms per key max ${Math.max(...keys.times).toFixed(2)}, all ${keys.times.map((time) => time.toFixed(2)).join(', ')}; load average ${load}`);
+  console.log(`memory MB with Shapes open: ${line(closedMemory)}; with Objects open and every tile seen: ${line(openMemory)}; load average ${load}`);
+  for (const time of opens) expect(time).toBeLessThan(perfLimit(100, 'time'));
+  // The grid had already changed when each time was taken.
+  expect(keys.counts[3]).toBeLessThan(keys.counts[0] ?? 0);
+  expect(keys.counts[5]).toBe(96);
+  for (const time of keys.times) expect(time).toBeLessThan(perfLimit(16, 'time'));
+});
+
+test('drags the tint of twelve objects within two frames', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await page.getByRole('tab', { name: 'Elements' }).click();
+  await page.getByRole('tab', { name: 'Objects' }).click();
+  for (const name of ['Trophy', 'Heart', 'Rocket', 'Spring', 'Podium', 'Leaf', 'Gift box', 'Pencil', 'Stopwatch', 'Picture', 'Hot-air balloon', 'Star'])
+    await page.locator('.object-tile').and(page.getByRole('button', { name, exact: true })).click();
+  await (await editorStore(page)).evaluate((store) => { store.dispatch({ type: 'selectAll' }); });
+  await page.getByRole('button', { name: 'Tint', exact: true }).click();
+  const drag = async (name: string): Promise<void> => {
+    await settle(page);
+    const frames = await dragSlider(page, name);
+    console.log(frameLine(`tint drag of twelve objects, ${name}`, frames));
+    expect(frames.length).toBeGreaterThan(perfLimit(40, 'frames'));
+    expect(percentile(frames, 0.95)).toBeLessThan(controlFrameLimit);
+  };
+  await drag('Tint strength');
+  await page.getByRole('button', { name: /^Tint colour: / }).click();
+  await drag('Red');
+});
