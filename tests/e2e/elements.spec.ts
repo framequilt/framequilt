@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { BadgeLayer, ElementLayer, Layer, Project, ShapeLayer } from '../../src/shared/model/types';
+import { pauseClock } from './clock';
 import { holdKey } from './keys';
 import { close, editorStore, launch, type Launched } from './launch';
 import { settle, zoomSettled } from './settle';
@@ -306,6 +307,24 @@ test('adds, tints and replaces an object, each as one step', async () => {
 
   await oneStep(page, () => button(page, 'Tint').click());
   expect(await last(page, 'element')).not.toHaveProperty('tint');
+});
+
+test('says that an object was replaced last, even right after its tint changed', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page, 'Objects');
+  // Before the first text, whose gap would otherwise end on the real clock.
+  await pauseClock(page);
+  await button(page, 'Trophy').click();
+  await button(page, 'Tint').click();
+  await page.clock.runFor(1000);
+  await type(page, 'Tint strength', '50');
+  await button(page, 'Replace').click();
+  await button(page, 'Rocket').click();
+  expect(await last(page, 'element')).toMatchObject({ elementId: 'rocket' });
+  // Longer than a changed value waits before it is read out, and than the texts before this one need.
+  await page.clock.runFor(3000);
+  await expect(announcement(page)).toHaveText('Replaced with Rocket.');
 });
 
 test('draws a layer that spans on the neighbouring slide too, and says why one in a group cannot', async () => {

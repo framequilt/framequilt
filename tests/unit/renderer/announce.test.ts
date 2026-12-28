@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { announce, announceWhenDue, listenToAnnouncements } from '../../../src/renderer/announce';
+import { announce, announceAfterReadouts, announceSettled, announceWhenDue, listenToAnnouncements } from '../../../src/renderer/announce';
 
 const gapMs = 250;
 
@@ -59,5 +59,41 @@ describe('announce', () => {
     announce('still heard');
     await vi.advanceTimersByTimeAsync(gapMs);
     expect(written.map((item) => item.text)).toEqual(['still heard']);
+  });
+
+  it('drops a readout still settling when newer news comes', async () => {
+    announceSettled('strength', 'Strength 100 %', () => 'Strength 50 %');
+    await vi.advanceTimersByTimeAsync(300);
+    announce('Replaced.');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(written.map((item) => item.text)).toEqual(['Replaced.']);
+  });
+
+  it('writes news that waits for its turn when a readout settles meanwhile', async () => {
+    announceSettled('strength', 'Strength 100 %', () => 'Strength 50 %');
+    await vi.advanceTimersByTimeAsync(450);
+    announce('Choose one.');
+    await vi.advanceTimersByTimeAsync(100);
+    announce('Replaced.');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(written.map((item) => item.text)).toEqual(['Choose one.', 'Replaced.']);
+  });
+
+  it('drops the text that follows a readout along with it', async () => {
+    announceAfterReadouts('applied', 'Applied to 3 slides.');
+    announceSettled('angle', 'Angle 0', () => 'Angle 10');
+    await vi.advanceTimersByTimeAsync(300);
+    announce('Preset Tide.');
+    await vi.advanceTimersByTimeAsync(100);
+    announceSettled('angle', 'Angle 10', () => 'Angle 20');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(written.map((item) => item.text)).toEqual(['Preset Tide.', 'Angle 20']);
+  });
+
+  it('reads out a change made after the news', async () => {
+    announce('3D style.');
+    announceSettled('tilt', 'Tilt 0', () => 'Tilt 5');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(written.map((item) => item.text)).toEqual(['3D style.', 'Tilt 5']);
   });
 });

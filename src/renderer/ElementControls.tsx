@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { GroupLayer, Layer } from '../shared/model/types';
-import { cancelSettled } from './BackgroundControls';
+import { cancelSettled } from './announce';
 import { useEditorState } from './editor';
 import { EnginePicture } from './EnginePicture';
 import type { Size } from './engine/mapping';
