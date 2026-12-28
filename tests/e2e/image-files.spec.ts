@@ -130,6 +130,13 @@ test('adds unusual raster files at the size of the decoded picture, and an anima
 
 const heicFile = async (name: string): Promise<number[]> => [...(await readFile(join(import.meta.dirname, '../fixtures/heic', `${name}.heic`)))];
 
+// Two versions of the system's decoder round a colour differently, so each channel may be 2 of 255 off; the size and the alpha may not.
+const samePicture = (result: string, expected: string): boolean => {
+  const [found, wanted] = [result.split(/[ ,]/), expected.split(/[ ,]/)];
+  // The format and the size come first, then four numbers for each colour.
+  return found.length === wanted.length && found.every((part, index) => part === wanted[index] || (index >= 2 && index % 4 !== 1 && Math.abs(Number(part) - Number(wanted[index])) <= 2));
+};
+
 test('adds HEIC pictures upright, with their transparency and in sRGB on macOS, and says elsewhere that there is no decoder', async () => {
   launched = await launch();
   const assets = await assetStore(launched.page);
@@ -151,7 +158,8 @@ test('adds HEIC pictures upright, with their transparency and in sRGB on macOS, 
     ['ten-bit', 'png 120x80 255,0,0,255 0,255,0,255 136,73,45,255 255,255,255,255'],
     ['sequence', `png 120x80 ${Array(4).fill(red).join(' ')}`],
   ];
-  for (const [name, expected] of pictures) {
+  for (const [name, picture] of pictures) {
+    const expected = process.platform === 'darwin' ? picture : 'heic-no-decoder';
     const result = await assets.evaluate(async (store, file) => {
       const added = await store.add(new Uint8Array(file));
       if (!added.ok) return added.error;
@@ -163,7 +171,7 @@ test('adds HEIC pictures upright, with their transparency and in sRGB on macOS, 
       const colours = [[1, 1], [3, 1], [1, 3], [3, 3]].map(([x = 0, y = 0]) => context?.getImageData((x * width) / 4, (y * height) / 4, 1, 1).data.join(','));
       return [`${added.asset.ext} ${String(added.asset.width)}x${String(added.asset.height)}`, ...colours].join(' ');
     }, await heicFile(name));
-    expect(result, name).toBe(process.platform === 'darwin' ? expected : 'heic-no-decoder');
+    expect.soft(samePicture(result, expected) ? expected : result, name).toBe(expected);
   }
 });
 
