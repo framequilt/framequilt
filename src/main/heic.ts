@@ -3,7 +3,7 @@ import { lstatSync, readdirSync, realpathSync, rmSync, unlinkSync } from 'node:f
 import { mkdtemp, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { assetLimits, fitsPixelCap, imageSize, sniffFormat } from '../shared/image-bytes';
+import { assetLimits, fitsPixelCap, heifIsWhole, imageSize, sniffFormat } from '../shared/image-bytes';
 import type { HeicPicture, HeicRefusal } from '../shared/ipc';
 import { exifOrientation, withoutMetadata } from './png';
 
@@ -34,7 +34,7 @@ export const systemTool: HeicTool | null =
         steps: async function* ({ source, check, small, picture }) {
           // Where sips draws the picture, for a colour match, a turn or a BMP of a turned one, damaged data comes out black and it reports
           // success. A PNG of the pixels as they lie fails instead.
-          // shortcut: known from macOS 27.3 only; a version that reports success here needs another check for damage.
+          // shortcut: seen on macOS 26 and 27; on a version that reports success here, only files that were cut are still refused.
           // shortcut: data that still decodes, or a false stated size, gives a wrong picture; only a checksum in the format could tell.
           yield ['-s', 'format', 'png', source, '--out', check];
           // sips leaves the pixels as they lie and prints no orientation, but writes it into a PNG; one pixel is enough for that.
@@ -48,8 +48,8 @@ export const systemTool: HeicTool | null =
     : null;
 
 // sips writes under a hidden name in the user's own temporary folder and renames the file at the end; ended early or failing, it leaves it.
-// shortcut: place and name are those of macOS 27.3; look again when the tests find such a file left on another version.
-const hiddenName = /^\.[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}-\w{6}$/;
+// shortcut: the name ends in four characters on macOS 26 and six on 27; look again when the tests find such a file left on another version.
+const hiddenName = /^\.[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}-(?:\w{4}|\w{6})$/;
 
 // `path` must come from the tool's own process. Everything but a plain file of this user, made since the run began, stays.
 const removeHidden = (path: string, since: number): void => {
@@ -76,9 +76,10 @@ const stop = (child: ChildProcess, since: number): void => {
   child.kill('SIGKILL');
 };
 
-// When it cannot write the picture, sips names the file in its error, without the dot before the name and the random end.
+// When it cannot write the picture, sips names the file in its error, without the dot before the name and the random end. The words around
+// the path may differ between versions.
 const removeFailed = (errors: string, since: number): void => {
-  const [, folder, name] = /to file (\/var\/folders\/[^/\n]+\/[^/\n]+\/T)\/([0-9A-F-]{36})$/m.exec(errors) ?? [];
+  const [, folder, name] = /(\/var\/folders\/[^/\n]+\/[^/\n]+\/T)\/\.?([0-9A-F-]{36})/.exec(errors) ?? [];
   if (process.platform !== 'darwin' || folder === undefined || name === undefined) return;
   try {
     for (const file of readdirSync(folder)) if (file.startsWith(`.${name}-`)) removeHidden(join(folder, file), since);
@@ -91,7 +92,7 @@ const folderStart = 'framequilt-heic-';
 const folderName = /^framequilt-heic-[0-9A-Za-z]{6}$/;
 /** Age at which a conversion folder can be no other running app's: twice the time limit of a conversion. */
 export const staleFolderMs = 60_000;
-// The folder of the conversion that runs now.
+// The name of the folder of the conversion that runs now. Not its path: Windows can give one folder a long and a short path.
 let current: string | null = null;
 
 /** Removes the conversion folders, with the photos in them, that the app left in the temporary folder when it was ended by force. */
@@ -105,7 +106,7 @@ export const removeStaleFolders = (): void => {
 };
 
 const removeStale = (path: string): void => {
-  if (path === current) return;
+  if (basename(path) === current) return;
   try {
     const folder = lstatSync(path);
     // Windows gives every file the user number 0 and the app none; the temporary folder there belongs to the user.
@@ -118,7 +119,7 @@ const removeStale = (path: string): void => {
 const convert = async (bytes: Uint8Array<ArrayBuffer>, { path, steps, limitMs }: HeicTool): Promise<HeicPicture> => {
   // Made with access for this user only.
   const folder = await mkdtemp(join(await realpath(tmpdir()), folderStart));
-  current = folder;
+  current = basename(folder);
   const since = Date.now();
   let child: ChildProcess | undefined;
   const clean = (): void => {
@@ -170,6 +171,8 @@ export const decodeHeic = async (bytes: Uint8Array<ArrayBuffer>, tool = systemTo
   const size = sniffFormat(bytes) === 'heic' ? imageSize(bytes, 'heic') : null;
   if (!size || size.width === 0 || size.height === 0) return { refused: 'unreadable' };
   if (!fitsPixelCap(size)) return { refused: 'too-many-pixels' };
+  // A decoder can draw a cut file black and report success.
+  if (!heifIsWhole(bytes)) return { refused: 'unreadable' };
   if (!tool) return { refused: 'no-decoder' };
   const turn = queue.then(() => convert(bytes, tool));
   // The queue must not hold the answer: a PNG kept alive here stays in memory until the next file.

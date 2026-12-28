@@ -411,7 +411,7 @@ test('imports the other files when a HEIC picture among them is refused, and nam
   await chooseFiles(page, 'Import screenshots', [last, { ...whole, buffer: whole.buffer.subarray(0, -40) }, first]);
   await expect.poll(async () => (await project(page)).assets.map((asset) => asset.name)).toEqual(['shot 1.png', 'shot 3.png']);
   expect((await project(page)).slides).toHaveLength(2);
-  const reason = onMac ? 'This image could not be read; the file may be damaged or incomplete. Open it in an image editor, export it again as PNG or JPEG, and add it again.' : noDecoder;
+  const reason = 'This image could not be read; the file may be damaged or incomplete. Open it in an image editor, export it again as PNG or JPEG, and add it again.';
   await expect(page.getByRole('region', { name: '1 file was not added' }).getByRole('listitem')).toHaveText([`shot 2.heic${reason}`]);
 });
 

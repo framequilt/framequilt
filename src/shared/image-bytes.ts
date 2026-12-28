@@ -17,6 +17,8 @@ const u16be = (bytes: Uint8Array, at: number): number => ((bytes[at] ?? 0) << 8)
 const u16le = (bytes: Uint8Array, at: number): number => (bytes[at] ?? 0) | ((bytes[at + 1] ?? 0) << 8);
 const u24le = (bytes: Uint8Array, at: number): number => u16le(bytes, at) | ((bytes[at + 2] ?? 0) << 16);
 const u32be = (bytes: Uint8Array, at: number): number => ((u16be(bytes, at) << 16) | u16be(bytes, at + 2)) >>> 0;
+// Inexact above 2^53, far past the size of any file.
+const u64be = (bytes: Uint8Array, at: number): number => u32be(bytes, at) * 2 ** 32 + u32be(bytes, at + 4);
 
 type Box = { type: string; start: number; end: number };
 
@@ -25,14 +27,19 @@ type Box = { type: string; start: number; end: number };
 const maxBoxes = 1024;
 const maxBrands = 64;
 const maxSegments = 4096;
+// Items and pieces of a HEIF file together: a picture at the pixel cap in the smallest usual tiles, 64 pixels wide, has under 10,000.
+const maxPieces = 65_536;
 
-// ISO base media boxes between `from` and `to`; 64-bit and to-the-end sizes are not used by the boxes read here.
+// ISO base media boxes between `from` and `to`, up to the first that does not fit.
 const boxes = (bytes: Uint8Array, from: number, to: number): Box[] => {
   const found: Box[] = [];
   for (let at = from; at + 8 <= to && found.length < maxBoxes; ) {
-    const size = u32be(bytes, at);
-    if (size < 8 || at + size > to) break;
-    found.push({ type: String.fromCharCode(...bytes.subarray(at + 4, at + 8)), start: at + 8, end: at + size });
+    const short = u32be(bytes, at);
+    // A size of 1 stands for a 64-bit size after the type, a size of 0 for the rest of the bytes.
+    const head = short === 1 ? 16 : 8;
+    const size = short === 0 ? to - at : short === 1 && at + 16 <= to ? u64be(bytes, at + 8) : short;
+    if (size < head || at + size > to) break;
+    found.push({ type: String.fromCharCode(...bytes.subarray(at + 4, at + 8)), start: at + head, end: at + size });
     at += size;
   }
   return found;
@@ -98,6 +105,52 @@ const heifSize = (bytes: Uint8Array): PixelSize | null => {
   const sizes = ipco ? boxes(bytes, ipco.start, ipco.end).filter((candidate) => candidate.type === 'ispe' && candidate.end - candidate.start >= 12) : [];
   const largest = sizes.map((ispe) => ({ width: u32be(bytes, ispe.start + 4), height: u32be(bytes, ispe.start + 8) })).sort((a, b) => b.width * b.height - a.width * a.height)[0];
   return largest ?? null;
+};
+
+/**
+ * True if the index of a HEIF file (meta > iloc) can be read and places every piece of every item inside the file. A file cut short fails
+ * this on every system, whatever its decoder makes of it; damage that keeps the length passes.
+ */
+export const heifIsWhole = (bytes: Uint8Array): boolean => {
+  const meta = boxes(bytes, 0, bytes.length).find((box) => box.type === 'meta');
+  const inMeta = meta ? boxes(bytes, meta.start + 4, meta.end) : [];
+  const index = inMeta.find((box) => box.type === 'iloc');
+  if (!index || index.end - index.start < 6) return false;
+  const data = inMeta.find((box) => box.type === 'idat');
+  const version = bytes[index.start] ?? 0;
+  const [sizes = 0, moreSizes = 0] = bytes.subarray(index.start + 4, index.start + 6);
+  const [offsetSize, lengthSize, baseSize] = [sizes >> 4, sizes & 15, moreSizes >> 4];
+  const indexSize = version === 0 ? 0 : moreSizes & 15;
+  if (version > 2 || [offsetSize, lengthSize, baseSize, indexSize].some((size) => size !== 0 && size !== 4 && size !== 8)) return false;
+
+  let at = index.start + 6;
+  const next = (size: number): number => {
+    at += size;
+    return size === 8 ? u64be(bytes, at - 8) : size === 4 ? u32be(bytes, at - 4) : size === 2 ? u16be(bytes, at - 2) : 0;
+  };
+  const idSize = version === 2 ? 4 : 2;
+  let left = next(idSize);
+  if (left === 0) return false;
+  for (let pieces = 0; left > 0; left -= 1) {
+    next(idSize);
+    const method = version === 0 ? 0 : next(2) & 15;
+    // The number of the file the data is in, which is this one: a picture of several files cannot be added.
+    next(2);
+    const base = next(baseSize);
+    const count = next(2);
+    pieces += 1 + count;
+    if (at + count * (indexSize + offsetSize + lengthSize) > index.end || pieces > maxPieces) return false;
+    for (let piece = 0; piece < count; piece += 1) {
+      next(indexSize);
+      const start = base + next(offsetSize);
+      // Without a length a piece runs to the end, so it holds at least one byte.
+      const length = Math.max(1, next(lengthSize));
+      // Method 0 counts from the start of the file and 1 from the start of `idat`; 2 counts inside other items, which are checked themselves.
+      const end = method === 0 ? bytes.length : method === 1 && data ? data.end - data.start : 0;
+      if (method !== 2 && start + length > end) return false;
+    }
+  }
+  return true;
 };
 
 /** Pixel size from the file header, read without decoding; null when the header cannot be read. */

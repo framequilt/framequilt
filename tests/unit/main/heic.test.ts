@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeHeic, removeStaleFolders, systemTool, type HeicTool } from '../../../src/main/heic';
 import { encodePng } from '../../../src/main/png';
@@ -12,6 +12,7 @@ import type { HeicPicture } from '../../../src/shared/ipc';
 const onMac = process.platform === 'darwin';
 const fixture = (name: string): Uint8Array<ArrayBuffer> => new Uint8Array(readFileSync(join(import.meta.dirname, '../../fixtures/heic', `${name}.heic`)));
 const quarters = fixture('quarters');
+const orientations = [1, 2, 3, 4, 5, 6, 7, 8].map((orientation) => fixture(`orientation-${String(orientation)}`));
 
 // The stated size sits eight bytes after the name of its box.
 const withStatedSize = (width: number, height: number): Uint8Array<ArrayBuffer> => {
@@ -114,19 +115,16 @@ describe('decodeHeic with the decoder of the system, where only macOS has one', 
     expect(notes.filter((note) => png.includes(note, 'latin1'))).toEqual([]);
   });
 
-  const orientations = [1, 2, 3, 4, 5, 6, 7, 8].map((orientation) => fixture(`orientation-${String(orientation)}`));
-  it.each<[string, (file: Uint8Array<ArrayBuffer>, data: number) => Uint8Array<ArrayBuffer>]>([
-    ['without its last byte', (file) => file.slice(0, -1)],
-    ['cut in the middle of its picture data', (file, data) => file.slice(0, (data + file.length) / 2)],
-    ['cut after a tenth of its picture data', (file, data) => file.slice(0, data + (file.length - data) / 10)],
-    ['cut before its picture data', (file, data) => file.slice(0, data)],
-    ['with zeros for its picture data', (file, data) => file.slice().fill(0, data)],
-  ])('refuses a file of any orientation %s, for which the decoder can draw a black picture, and leaves no file behind', async (_name, damage) => {
-    const before = hiddenFiles();
+  it('refuses a file of any orientation with zeros for its picture data, for which the decoder can draw a black picture', async () => {
     const answers: string[] = [];
-    for (const file of orientations) answers.push(answer(await decodeHeic(damage(file, pictureData(file)))));
+    for (const file of orientations) answers.push(answer(await decodeHeic(file.slice().fill(0, pictureData(file)))));
     expect(answers).toEqual(orientations.map(() => (onMac ? 'unreadable' : 'no-decoder')));
     expect(readdirSync(folder)).toEqual([]);
+  });
+
+  it('leaves no hidden file of a decoder that fails', async () => {
+    const before = hiddenFiles();
+    expect(answer(await decodeHeic(quarters.slice().fill(0, pictureData(quarters))))).toBe(onMac ? 'unreadable' : 'no-decoder');
     await noneNewSince(before);
   });
 
@@ -150,6 +148,7 @@ describe('the hidden files of the decoder in the temporary folder of the user, o
     const [folder, name, outside] = JSON.parse(process.argv[1]);
     const path = (end) => folder + '/.' + name + '-' + end;
     fs.writeFileSync(path('aB3dE6'), 'part');`;
+  // macOS 26 ends the name with four characters, macOS 27 with six.
   const ends: [string, string, string][] = [
     ['fails', `console.error('Error: Unable to write image to file ' + folder + '/' + name); process.exit(13);`, 'unreadable'],
     ['is ended', `for (const file of fs.readdirSync(folder)) if (file.includes(name)) fs.openSync(folder + '/' + file); setInterval(() => {}, 1000);`, 'too-slow'],
@@ -183,6 +182,8 @@ describe('the hidden files of the decoder in the temporary folder of the user, o
     // Off macOS the app has no decoder and never looks for such files.
     it.each<[string, string, string[], string?]>([
       ['its file goes', '', []],
+      ['its file goes under a name with a shorter end', `fs.writeFileSync(path('aB3d'), '');`, []],
+      ['a file with an end between the two stays', `fs.writeFileSync(path('aB3dE'), '');`, ['.NAME-aB3dE']],
       ['a file with a longer end stays', `fs.writeFileSync(path('aB3dE6x'), '');`, ['.NAME-aB3dE6x']],
       ['a file without the dot stays', `fs.writeFileSync(folder + '/' + name + '-aB3dE6', '');`, ['NAME-aB3dE6']],
       ['a folder stays', `fs.mkdirSync(path('folder'));`, ['.NAME-folder']],
@@ -322,6 +323,32 @@ describe('decodeHeic', () => {
     expect(readdirSync(folder)).toEqual([]);
   });
 
+  const others = ['transparent', 'display-p3', 'ten-bit', 'personal', 'large'].map(fixture);
+  it.each<[string, (file: Uint8Array<ArrayBuffer>, data: number) => Uint8Array<ArrayBuffer>]>([
+    ['without its last byte', (file) => file.slice(0, -1)],
+    ['cut in the middle of its picture data', (file, data) => file.slice(0, (data + file.length) / 2)],
+    ['cut after a tenth of its picture data', (file, data) => file.slice(0, data + (file.length - data) / 10)],
+    ['cut before its picture data', (file, data) => file.slice(0, data)],
+  ])('refuses a file %s on every system, before it runs the decoder', async (_name, cut) => {
+    let runs = 0;
+    const tool: HeicTool = {
+      ...scripted(''),
+      steps: () => {
+        runs += 1;
+        return [];
+      },
+    };
+    for (const file of [...orientations, ...others]) {
+      expect(await decodeHeic(cut(file, pictureData(file)), tool)).toEqual({ refused: 'unreadable' });
+      expect(await decodeHeic(cut(file, pictureData(file)), null)).toEqual({ refused: 'unreadable' });
+      expect(runs).toBe(0);
+      // The same file whole reaches the tool.
+      await decodeHeic(file, tool);
+      expect(runs).toBe(1);
+      runs = 0;
+    }
+  });
+
   it('says so when the system has no decoder, or its tool is gone', async () => {
     expect(await decodeHeic(quarters, null)).toEqual({ refused: 'no-decoder' });
     expect(await decodeHeic(quarters, { ...scripted(''), path: join(folder, 'missing') })).toEqual({ refused: 'no-decoder' });
@@ -363,7 +390,11 @@ describe('decodeHeic', () => {
     await decodeHeic(quarters, tool);
     expect(seen).toHaveLength(1);
     expect(seen[0]?.bytes).toEqual(quarters);
-    expect(seen[0]?.source.slice(folder.length)).toMatch(/^[/\\]framequilt-heic-\w{6}[/\\]source$/);
+    const source = seen[0]?.source ?? '';
+    expect(basename(source)).toBe('source');
+    expect(basename(dirname(source))).toMatch(/^framequilt-heic-\w{6}$/);
+    // Windows can give one folder a long and a short path.
+    expect(realpathSync.native(dirname(dirname(source)))).toBe(realpathSync.native(folder));
     // Windows keeps no such modes; its temporary folder belongs to the user.
     if (process.platform !== 'win32') expect(seen[0]?.modes).toEqual([0o700, 0o600]);
     expect(readdirSync(folder)).toEqual([]);

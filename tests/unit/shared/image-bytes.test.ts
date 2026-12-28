@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { imageSize, sniffFormat } from '../../../src/shared/image-bytes';
+import { heifIsWhole, imageSize, sniffFormat } from '../../../src/shared/image-bytes';
 
 const ascii = (text: string): number[] => Array.from({ length: text.length }, (_, i) => text.charCodeAt(i));
 const u32be = (value: number): number[] => [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];
@@ -120,5 +120,85 @@ describe('imageSize', () => {
     ['an AVIF without item sizes', 'avif', avif()],
   ] as const)('returns null for %s', (_name, format, data) => {
     expect(imageSize(data, format)).toBeNull();
+  });
+});
+
+describe('heifIsWhole', () => {
+  const u64be = (value: number): number[] => [...u32be(Math.floor(value / 2 ** 32)), ...u32be(value % 2 ** 32)];
+  type Item = { method?: number; base?: number; extents: [number, number][] };
+  type Index = { version?: number; offsetSize?: number; lengthSize?: number; baseSize?: number; indexSize?: number; count?: number };
+  const number = (value: number, size: number): number[] => (size === 8 ? u64be(value) : size === 4 ? u32be(value) : []);
+  // The box that says where the data of each item lies.
+  const iloc = (items: Item[], { version = 0, offsetSize = 4, lengthSize = 4, baseSize = 0, indexSize = 0, count = items.length }: Index = {}): number[] => {
+    const wide = version === 2 ? u32be : u16be;
+    return box(
+      'iloc',
+      [version, 0, 0, 0, (offsetSize << 4) | lengthSize, (baseSize << 4) | indexSize],
+      wide(count),
+      ...items.map(({ method = 0, base = 0, extents }, id) => [
+        ...wide(id + 1),
+        ...(version > 0 ? u16be(method) : []),
+        ...u16be(0),
+        ...number(base, baseSize),
+        ...u16be(extents.length),
+        ...extents.flatMap(([offset, length]) => [...(version > 0 ? number(1, indexSize) : []), ...number(offset, offsetSize), ...number(length, lengthSize)]),
+      ]),
+    );
+  };
+  // The index sits at the end of the file here, so what it says does not move the data; that starts at byte 24 and is ten bytes long.
+  const ftyp = box('ftyp', ascii('heic'), u32be(0));
+  const file = (...index: number[][]): Uint8Array => bytes(ftyp, box('mdat', new Array<number>(10).fill(1)), box('meta', u32be(0), ...index));
+  const at = (offset: number, length: number): Item => ({ extents: [[offset, length]] });
+  const size = file(iloc([at(0, 0)])).length;
+  const openEnded = (base: number): Uint8Array => file(iloc([{ base, extents: [[0, 0]] }], { baseSize: 4, lengthSize: 0 }));
+
+  it.each<[string, Uint8Array]>([
+    ['one item', file(iloc([at(24, 10)]))],
+    ['an item that ends with the file', file(iloc([at(24, size - 24)]))],
+    ['more items and pieces', file(iloc([{ extents: [[24, 4], [28, 6]] }, at(24, 1)]))],
+    ['numbers of 64 bits', file(iloc([at(24, 10)], { offsetSize: 8, lengthSize: 8 }))],
+    ['a base that the offsets count from', file(iloc([{ base: 20, extents: [[4, 10]] }], { baseSize: 4 }))],
+    ['a base and no offsets', file(iloc([{ base: 24, extents: [[0, 10]] }], { baseSize: 8, offsetSize: 0 }))],
+    ['a length left out, for all that follows', file(iloc([at(24, 0)], { lengthSize: 0 }))],
+    ['a length left out and a start at the last byte', openEnded(openEnded(0).length - 1)],
+    ['version 1 with an extent index', file(iloc([at(24, 10)], { version: 1, indexSize: 4 }))],
+    ['version 2', file(iloc([at(24, 10)], { version: 2 }))],
+    ['an item in the data box of the index', file(iloc([{ method: 1, extents: [[2, 6]] }], { version: 1 }), box('idat', new Array<number>(8).fill(1)))],
+    ['an item made of other items', file(iloc([{ method: 2, extents: [[0, 9999]] }, at(24, 10)], { version: 1 }))],
+    ['an item without data', file(iloc([{ extents: [] }, at(24, 10)]))],
+    ['a data box with a 64-bit size', bytes(ftyp, u32be(1), ascii('mdat'), u64be(26), new Array<number>(10).fill(1), box('meta', u32be(0), iloc([at(32, 10)])))],
+    ['a last box that runs to the end', bytes(ftyp, box('meta', u32be(0), iloc([at(70, 2)])), u32be(0), ascii('mdat'), new Array<number>(20).fill(1))],
+  ])('takes a file with %s', (_name, data) => {
+    expect(heifIsWhole(data)).toBe(true);
+  });
+
+  it.each<[string, Uint8Array]>([
+    ['a piece that ends one byte past the file', file(iloc([at(25, size - 24)]))],
+    ['a second item past the end', file(iloc([at(24, 10), at(size + 100, 1)]))],
+    ['a second piece past the end', file(iloc([{ extents: [[24, 4], [size + 100, 6]] }]))],
+    ['a base that puts the piece past the end', file(iloc([{ base: size, extents: [[4, 10]] }], { baseSize: 4 }))],
+    ['a 64-bit offset past the end', file(iloc([at(2 ** 33 + 24, 10)], { offsetSize: 8 }))],
+    ['the largest 64-bit numbers', file(iloc([at(2 ** 52, 2 ** 52)], { offsetSize: 8, lengthSize: 8 }))],
+    ['a length left out and a start at the end', openEnded(openEnded(0).length)],
+    ['a piece past the end of the data box of the index', file(iloc([{ method: 1, extents: [[2, 7]] }], { version: 1 }), box('idat', new Array<number>(8).fill(1)))],
+    ['a piece in a data box that is not there', file(iloc([{ method: 1, extents: [[0, 1]] }], { version: 1 }))],
+    ['fewer items than its index counts', file(iloc([at(24, 10)], { count: 2 }))],
+    ['a count of items that no file holds', file(iloc([at(24, 10)], { version: 2, count: 4_294_967_295 }))],
+    ['an unknown version of the index', file(iloc([at(24, 10)], { version: 3 }))],
+    ['numbers of three bytes', file(iloc([at(24, 10)], { offsetSize: 3 }))],
+    ['an empty index', file(box('iloc'))],
+    ['no item in its index', file(iloc([]))],
+    ['no index', file()],
+    ['no boxes but the first', bytes(ftyp)],
+    ['no bytes', new Uint8Array()],
+  ])('refuses a file with %s', (_name, data) => {
+    expect(heifIsWhole(data)).toBe(false);
+  });
+
+  it('stops at a number of pieces no picture has, though none takes up a byte', () => {
+    // Without sizes a piece has no bytes, so the count alone is written.
+    const items = Array.from({ length: 1000 }, (_, id) => [...u16be(id), 0, 0, 0xff, 0xff]);
+    const index = box('iloc', [0, 0, 0, 0, 0, 0], u16be(items.length), ...items);
+    expect(heifIsWhole(file(index))).toBe(false);
   });
 });
