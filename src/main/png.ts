@@ -17,6 +17,57 @@ const chunk = (type: string, data: Uint8Array): Buffer => {
   return Buffer.concat([head, data, crc]);
 };
 
+const join = (parts: Uint8Array[]): Uint8Array<ArrayBuffer> => {
+  const png = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    png.set(part, at);
+    at += part.length;
+  }
+  return png;
+};
+
+// The chunks up to the end chunk, each with its length, type and CRC; null if one does not fit in the file or the end is missing.
+const readChunks = (png: Uint8Array): { type: string; bytes: Uint8Array }[] | null => {
+  if (signature.some((byte, at) => png[at] !== byte)) return null;
+  const file = Buffer.from(png.buffer, png.byteOffset, png.byteLength);
+  const found: { type: string; bytes: Uint8Array }[] = [];
+  for (let at = 8; at + 12 <= file.length; ) {
+    const end = at + 12 + file.readUInt32BE(at);
+    if (end > file.length) return null;
+    const type = file.toString('latin1', at + 4, at + 8);
+    found.push({ type, bytes: png.subarray(at, end) });
+    if (type === 'IEND') return end === at + 12 ? found : null;
+    at = end;
+  }
+  return null;
+};
+
+// A colour profile is not among them: its text can name a device. The pixels must be sRGB, which a PNG without a profile is read as.
+const pictureChunks = new Set(['IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND', 'sRGB', 'gAMA', 'cHRM']);
+
+/** An sRGB PNG with nothing but its pixels, transparency and colour space; null if its chunks are broken. */
+export const withoutMetadata = (png: Uint8Array): Uint8Array<ArrayBuffer> | null => {
+  const chunks = readChunks(png);
+  return chunks && join([new Uint8Array(signature), ...chunks.filter(({ type }) => pictureChunks.has(type)).map(({ bytes }) => bytes)]);
+};
+
+/** The EXIF orientation of a PNG, 1 to 8; 1, which is upright, if it has none that can be read. */
+export const exifOrientation = (png: Uint8Array): number => {
+  const exif = readChunks(png)?.find(({ type }) => type === 'eXIf')?.bytes.subarray(8, -4);
+  if (!exif || exif.length < 8) return 1;
+  const view = new DataView(exif.buffer, exif.byteOffset, exif.byteLength);
+  const little = exif[0] === 0x49;
+  const fields = view.getUint32(4, little);
+  if (fields + 2 > exif.length) return 1;
+  for (let field = fields + 2, left = view.getUint16(fields, little); left > 0 && field + 12 <= exif.length; field += 12, left -= 1) {
+    if (view.getUint16(field, little) !== 0x0112) continue;
+    const value = view.getUint16(field + 8, little);
+    return value >= 1 && value <= 8 ? value : 1;
+  }
+  return 1;
+};
+
 /** Writes premultiplied BGRA pixels, the layout of a captured page on desktop, as an 8-bit RGBA PNG; null if no pixel is visible. */
 export const encodePng = async (bgra: Uint8Array, width: number, height: number): Promise<Uint8Array<ArrayBuffer> | null> => {
   const stride = width * 4;
@@ -40,12 +91,5 @@ export const encodePng = async (bgra: Uint8Array, width: number, height: number)
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
   header.set([8, 6, 0, 0, 0], 8);
-  const parts = [Buffer.from(signature), chunk('IHDR', header), chunk('IDAT', await deflateAsync(rows, { chunkSize: outputChunkBytes })), chunk('IEND', new Uint8Array())];
-  const png = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
-  let at = 0;
-  for (const part of parts) {
-    png.set(part, at);
-    at += part.length;
-  }
-  return png;
+  return join([Buffer.from(signature), chunk('IHDR', header), chunk('IDAT', await deflateAsync(rows, { chunkSize: outputChunkBytes })), chunk('IEND', new Uint8Array())]);
 };

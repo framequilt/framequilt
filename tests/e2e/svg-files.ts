@@ -18,7 +18,7 @@ export type Repeated = { head?: number[]; pattern: string; length: number };
 const u32be = (value: number): number[] => [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];
 
 // A heavy drawing may finish in time on one machine and not on another; either way it ends within the time limit.
-const drawnOrRefused = ['ok', 'svg-not-drawn'] as const;
+const drawnOrRefused = ['ok', 'svg-not-drawn', 'svg-too-slow'] as const;
 export type Outcome = string | typeof drawnOrRefused;
 // A drawing with no visible pixel is refused, so each drawing below shows at least this.
 const mark = '<rect width="4" height="4" fill="#E8590C"/>';

@@ -8,6 +8,7 @@ import { announceAfterReadouts, asOwnEdit, backgroundChanged, cancelSettled, Gra
 import { backgroundPresets, matchPresets, type BackgroundPreset } from './background-presets';
 import { useEditorState, useEditorStore } from './editor';
 import { EnginePicture } from './EnginePicture';
+import { acceptedImages } from './import-files';
 import { chosenSlides, useSlidePick } from './slide-pick';
 import { backgroundStyles, imagesShownFor, panoramaRun, switchStyle, type BackgroundStyle } from './state/backgrounds';
 import type { Command } from './state/commands';
@@ -16,7 +17,7 @@ import { useUploads } from './uploads';
 const styleIcons: Record<BackgroundStyle, LucideIcon> = { solid: PaintBucket, gradient: Blend, mesh: Sparkles, image: ImageIcon, pattern: Grid3x3 };
 const presetColumns = 4;
 const presetPicture = { width: 60, height: 80 };
-export const accepted = 'image/png,image/jpeg,image/webp,image/avif';
+export const accepted = acceptedImages;
 type Target = 'slide' | 'all' | 'panorama';
 type Remembered = Partial<Record<BackgroundStyle, PanoramaFill>>;
 

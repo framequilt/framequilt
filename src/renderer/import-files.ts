@@ -1,6 +1,9 @@
 import type { Asset } from '../shared/model/types';
 import { assetLimits, type AssetError, type AssetStore, type Bitmap } from './asset-store';
 
+/** What a file picker offers, besides SVG; HEIC by extension, as a system may know no media type for it. */
+export const acceptedImages = 'image/png,image/jpeg,image/webp,image/avif,.heic,.heif,.hif';
+
 /** Longest display name an asset keeps, in UTF-16 units. */
 export const assetNameLimit = 200;
 

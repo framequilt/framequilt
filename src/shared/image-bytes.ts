@@ -3,6 +3,12 @@ import { svgRootTag } from './svg-root';
 export type ImageFormat = 'png' | 'jpg' | 'webp' | 'avif';
 export type PixelSize = { width: number; height: number };
 
+// An 8K frame (7680 x 4320) fits; a decoded image stays under 160 MB.
+export const assetLimits = { fileBytes: 50 * 1024 * 1024, pixels: 40_000_000, side: 16_384 } as const;
+
+export const fitsPixelCap = ({ width, height }: PixelSize): boolean =>
+  width <= assetLimits.side && height <= assetLimits.side && width * height <= assetLimits.pixels;
+
 const startsWith = (bytes: Uint8Array, at: number, text: string): boolean => {
   for (let i = 0; i < text.length; i += 1) if (bytes[at + i] !== text.charCodeAt(i)) return false;
   return true;
@@ -32,21 +38,29 @@ const boxes = (bytes: Uint8Array, from: number, to: number): Box[] => {
   return found;
 };
 
-const isAvif = (bytes: Uint8Array): boolean => {
+// The brands of HEVC-coded files: single pictures (hei.) and sequences (hev.), of which the decoder gives the first picture.
+const heicBrands = new Set(['heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'hevm', 'hevs']);
+
+// AVIF and HEIC share their container; the brands tell which codec it holds. A file that names no codec is neither.
+const heifFormat = (bytes: Uint8Array): 'avif' | 'heic' | null => {
   const ftyp = boxes(bytes, 0, bytes.length)[0];
-  if (ftyp?.type !== 'ftyp') return false;
+  if (ftyp?.type !== 'ftyp') return null;
   const end = Math.min(ftyp.end, ftyp.start + 4 * maxBrands);
-  for (let at = ftyp.start; at + 4 <= end; at += 4) if (startsWith(bytes, at, 'avif') || startsWith(bytes, at, 'avis')) return true;
-  return false;
+  let heic = false;
+  for (let at = ftyp.start; at + 4 <= end; at += 4) {
+    const brand = String.fromCharCode(...bytes.subarray(at, at + 4));
+    if (brand === 'avif' || brand === 'avis') return 'avif';
+    heic ||= heicBrands.has(brand);
+  }
+  return heic ? 'heic' : null;
 };
 
-/** The image format the bytes are in, read from their content; 'svg' for an SVG; null for any other content. */
-export const sniffFormat = (bytes: Uint8Array): ImageFormat | 'svg' | null => {
+/** The image format the bytes are in, read from their content; 'svg' and 'heic' become a PNG before they are added; null for any other content. */
+export const sniffFormat = (bytes: Uint8Array): ImageFormat | 'svg' | 'heic' | null => {
   if (startsWith(bytes, 0, '\x89PNG\r\n\x1a\n')) return 'png';
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpg';
   if (startsWith(bytes, 0, 'RIFF') && startsWith(bytes, 8, 'WEBP')) return 'webp';
-  if (isAvif(bytes)) return 'avif';
-  return svgRootTag(bytes) === null ? null : 'svg';
+  return heifFormat(bytes) ?? (svgRootTag(bytes) === null ? null : 'svg');
 };
 
 const jpegSize = (bytes: Uint8Array): PixelSize | null => {
@@ -75,7 +89,7 @@ const webpSize = (bytes: Uint8Array): PixelSize | null => {
 };
 
 // The largest item size in meta > iprp > ipco, so a grid image counts at its full size, not its tile size.
-const avifSize = (bytes: Uint8Array): PixelSize | null => {
+const heifSize = (bytes: Uint8Array): PixelSize | null => {
   const child = (parent: Box | undefined, type: string, skip = 0): Box | undefined =>
     parent && boxes(bytes, parent.start + skip, parent.end).find((candidate) => candidate.type === type);
   const meta = boxes(bytes, 0, bytes.length).find((candidate) => candidate.type === 'meta');
@@ -87,7 +101,7 @@ const avifSize = (bytes: Uint8Array): PixelSize | null => {
 };
 
 /** Pixel size from the file header, read without decoding; null when the header cannot be read. */
-export const imageSize = (bytes: Uint8Array, format: ImageFormat): PixelSize | null => {
+export const imageSize = (bytes: Uint8Array, format: ImageFormat | 'heic'): PixelSize | null => {
   switch (format) {
     case 'png':
       return bytes.length >= 24 && startsWith(bytes, 12, 'IHDR') ? { width: u32be(bytes, 16), height: u32be(bytes, 20) } : null;
@@ -96,6 +110,7 @@ export const imageSize = (bytes: Uint8Array, format: ImageFormat): PixelSize | n
     case 'webp':
       return webpSize(bytes);
     case 'avif':
-      return avifSize(bytes);
+    case 'heic':
+      return heifSize(bytes);
   }
 };

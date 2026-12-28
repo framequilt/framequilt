@@ -1,6 +1,6 @@
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { encodePng } from '../../../src/main/png';
+import { encodePng, exifOrientation, withoutMetadata } from '../../../src/main/png';
 import { rasterSide } from '../../../src/main/svg-size';
 import { assetLimits } from '../../../src/renderer/asset-store';
 import { seededRandom } from '../../../src/renderer/engine/random';
@@ -21,6 +21,61 @@ const chunks = (png: Uint8Array | null): { type: string; data: Buffer }[] => {
   return found;
 };
 
+const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+// `stated` is the length the chunk claims to have.
+const part = (type: string, data: number[] = [], stated = data.length): number[] => {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(stated);
+  return [...length, ...Buffer.from(type, 'latin1'), ...data, 0, 0, 0, 0];
+};
+const png = (...parts: number[][]): Uint8Array<ArrayBuffer> => new Uint8Array([...signature, ...parts.flat()]);
+
+describe('withoutMetadata', () => {
+  const [header, pixels, end] = [part('IHDR', Array<number>(13).fill(1)), part('IDAT', [1, 2, 3]), part('IEND')];
+
+  it('keeps the pixels, the palette, the transparency and the colour space, and drops every other chunk and what follows the end', () => {
+    const colours = [part('sRGB', [0]), part('gAMA', [0, 0, 1, 2]), part('cHRM', [3])];
+    const others = ['eXIf', 'iTXt', 'tEXt', 'zTXt', 'tIME', 'iCCP', 'pHYs', 'prVt'].map((type) => part(type, [7, 7]));
+    const [palette, clear] = [part('PLTE', [1, 2, 3]), part('tRNS', [0])];
+    expect(withoutMetadata(png(header, ...others, ...colours, palette, clear, pixels, ...others, pixels, end, others[0] ?? []))).toEqual(png(header, ...colours, palette, clear, pixels, pixels, end));
+  });
+
+  it.each([
+    ['a chunk that claims more bytes than the file has', png(header, part('IDAT', [1], 4_294_967_295), end)],
+    ['a dropped chunk that claims more bytes than the file has', png(header, part('eXIf', [1], 200), pixels, end)],
+    ['a last chunk whose checksum is cut', png(header, pixels, end).slice(0, -1)],
+    ['no end', png(header, pixels)],
+    ['data in the end chunk', png(header, pixels, part('IEND', [1]))],
+    ['another signature', new Uint8Array([...signature.toReversed(), ...header, ...pixels, ...end])],
+    ['no bytes', new Uint8Array()],
+  ])('gives nothing for %s', (_name, bytes) => {
+    expect(withoutMetadata(bytes)).toBeNull();
+  });
+});
+
+describe('exifOrientation', () => {
+  // One field: the orientation as a short.
+  const big = (value: number, at = 8): number[] => [0x4d, 0x4d, 0, 42, 0, 0, 0, at, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, value, 0, 0, 0, 0, 0, 0];
+  const little = (value: number): number[] => [0x49, 0x49, 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, value, 0, 0, 0, 0, 0, 0, 0];
+
+  it.each([
+    ['big-endian data', big(6), 6],
+    ['little-endian data', little(8), 8],
+    ['a value past the last one', big(9), 1],
+    ['a value of zero', big(0), 1],
+    ['a list of fields past the end', big(6, 200), 1],
+    ['a field cut at the end', big(6).slice(0, 16), 1],
+    ['no data', [], 1],
+  ])('reads %s', (_name, data, expected) => {
+    expect(exifOrientation(png(part('eXIf', data), part('IEND')))).toBe(expected);
+  });
+
+  it('is upright without EXIF data and for a broken file', () => {
+    expect(exifOrientation(png(part('IEND')))).toBe(1);
+    expect(exifOrientation(new Uint8Array())).toBe(1);
+  });
+});
+
 describe('encodePng', () => {
   it('writes premultiplied BGRA pixels as an 8-bit RGBA PNG with straight alpha', async () => {
     // Two pixels a row: opaque orange, then clear; then half-covered white, then opaque blue.
@@ -33,9 +88,9 @@ describe('encodePng', () => {
   });
 
   it('writes a CRC that covers each chunk type and its data', async () => {
-    const png = Buffer.from((await encodePng(new Uint8Array([0, 0, 0, 255]), 1, 1)) ?? []);
+    const written = Buffer.from((await encodePng(new Uint8Array([0, 0, 0, 255]), 1, 1)) ?? []);
     // The CRC of an empty IEND chunk is fixed by the format.
-    expect([...png.subarray(-4)]).toEqual([0xae, 0x42, 0x60, 0x82]);
+    expect([...written.subarray(-4)]).toEqual([0xae, 0x42, 0x60, 0x82]);
   });
 
   it('converts every row of a picture taller than one block of rows and of odd width', async () => {
@@ -64,8 +119,8 @@ describe('encodePng', () => {
       const alpha = 1 + Math.floor(random() * 255);
       bgra.set([random() * (alpha + 1), random() * (alpha + 1), random() * (alpha + 1), alpha].map(Math.floor), at);
     }
-    const png = await encodePng(bgra, rasterSide.max, rasterSide.max);
-    expect(png?.length).toBeGreaterThan(bgra.length * 0.95);
-    expect(png?.length).toBeLessThan(assetLimits.fileBytes);
+    const written = await encodePng(bgra, rasterSide.max, rasterSide.max);
+    expect(written?.length).toBeGreaterThan(bgra.length * 0.95);
+    expect(written?.length).toBeLessThan(assetLimits.fileBytes);
   });
 });

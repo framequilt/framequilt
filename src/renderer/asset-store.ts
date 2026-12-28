@@ -1,9 +1,22 @@
-import type { Result, SvgRaster, SvgRefusal } from '../shared/ipc';
+import type { HeicPicture, HeicRefusal, Result, SvgRaster, SvgRefusal } from '../shared/ipc';
 import type { Asset, AssetHash } from '../shared/model/types';
-import { imageSize, sniffFormat, type ImageFormat, type PixelSize } from '../shared/image-bytes';
+import { assetLimits, fitsPixelCap, imageSize, sniffFormat, type ImageFormat, type PixelSize } from '../shared/image-bytes';
 import type { Recolour } from './engine/recolour';
 
-export const assetErrors = ['file-too-large', 'too-many-pixels', 'unsupported-format', 'svg-not-drawn', 'svg-busy', 'unreadable'] as const;
+export { assetLimits, fitsPixelCap };
+
+export const assetErrors = [
+  'file-too-large',
+  'too-many-pixels',
+  'unsupported-format',
+  'svg-not-drawn',
+  'svg-too-slow',
+  'svg-busy',
+  'heic-no-decoder',
+  'heic-too-slow',
+  'heic-too-large',
+  'unreadable',
+] as const;
 /** Each has a catalog message under `asset-error.<error>`. */
 export type AssetError = (typeof assetErrors)[number];
 export type Added = { ok: true; asset: Asset } | { ok: false; error: AssetError };
@@ -15,9 +28,9 @@ export type Decoder<B extends Bitmap> = (blob: Blob, fit?: PixelSize) => Promise
 export type Shrinker<B extends Bitmap> = (bitmap: B, fit: PixelSize) => Promise<Blob>;
 /** Draws SVG bytes outside the page and returns the picture as a PNG. */
 export type Rasteriser = (bytes: Uint8Array<ArrayBuffer>) => Promise<Result<SvgRaster>>;
+/** Decodes a HEIC file outside the page and returns the picture as a PNG. */
+export type HeicDecoder = (bytes: Uint8Array<ArrayBuffer>) => Promise<Result<HeicPicture>>;
 
-// An 8K frame (7680 x 4320) fits; a decoded image stays under 160 MB.
-export const assetLimits = { fileBytes: 50 * 1024 * 1024, pixels: 40_000_000, side: 16_384 } as const;
 // Decoded bytes kept warm beyond what the last draws used: two phone screenshots, less than one 4K image.
 const defaultCacheBytes = 32 * 1024 * 1024;
 /** Longest side of a thumbnail in pixels: a library tile's picture area, about 72 CSS px, at twice its size. At most 81 KB decoded. */
@@ -25,12 +38,17 @@ export const thumbnailSide = 144;
 /** Decoded bytes of all thumbnails together: about 75 square ones or 160 phone screenshots. */
 export const thumbnailCacheBytes = 6 * 1024 * 1024;
 
-const refusalErrors: Record<SvgRefusal, AssetError> = { 'too-large': 'svg-not-drawn', 'too-slow': 'svg-not-drawn', busy: 'svg-busy', 'not-drawable': 'unreadable' };
+const svgErrors: Record<SvgRefusal, AssetError> = { 'too-large': 'svg-not-drawn', 'too-slow': 'svg-too-slow', busy: 'svg-busy', 'not-drawable': 'unreadable' };
+const heicErrors: Record<HeicRefusal, AssetError> = {
+  'file-too-large': 'file-too-large',
+  'too-many-pixels': 'too-many-pixels',
+  unreadable: 'unreadable',
+  'no-decoder': 'heic-no-decoder',
+  'too-slow': 'heic-too-slow',
+  'png-too-large': 'heic-too-large',
+};
 
 const mimeTypes: Record<ImageFormat, string> = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', avif: 'image/avif' };
-
-export const fitsPixelCap = ({ width, height }: PixelSize): boolean =>
-  width <= assetLimits.side && height <= assetLimits.side && width * height <= assetLimits.pixels;
 
 // The asset records the decoded size, orientation applied, so the scaled copy keeps the picture's aspect.
 const thumbnailFit = ({ width = 1, height = 1 }: Asset): PixelSize => {
@@ -61,8 +79,8 @@ type Entry<B> = Picture<B> & {
 
 export type AssetStore<B extends Bitmap> = {
   /**
-   * Checks, hashes and decodes the bytes of a PNG, JPEG, WebP or AVIF image; the same bytes give the same asset. An SVG is never read
-   * here: the rasteriser draws it and the PNG it returns is added in its place.
+   * Checks, hashes and decodes the bytes of a PNG, JPEG, WebP or AVIF image; the same bytes give the same asset. An SVG or a HEIC
+   * picture is never read here: the rasteriser or the HEIC decoder turns it into a PNG, which is added in its place.
    */
   add: (bytes: Uint8Array<ArrayBuffer>) => Promise<Added>;
   /** Registers the image of an element that ships with the app or an installed pack. It counts as asked for: add it when a draw needs it. */
@@ -95,16 +113,17 @@ export const createAssetStore = <B extends Bitmap>(
   cacheBytes = defaultCacheBytes,
   shrink?: Shrinker<B>,
   rasterise?: Rasteriser,
+  decodeHeic?: HeicDecoder,
 ): AssetStore<B> => {
   const entries = new Map<AssetHash, Entry<B>>();
   // Keyed by the element's hash and the recolouring; one whose bitmap was closed is dropped.
   const recoloured = new Map<string, Picture<B>>();
   // Every picture of the two maps, in use order: one moves to the end each time its bitmap is asked for.
   const pictures = new Set<Picture<B>>();
-  // Keyed by the hash of the bytes added, which for an SVG is not the hash of the PNG it became.
+  // Keyed by the hash of the bytes added, which for an SVG or a HEIC file is not the hash of the PNG it became.
   const adding = new Map<string, Promise<Added>>();
-  // The PNG each SVG became, so adding the same SVG again draws nothing while the project still holds that PNG.
-  const drawnSvgs = new Map<string, AssetHash>();
+  // The PNG each SVG or HEIC file became, so adding the same file again converts nothing while the project still holds that PNG.
+  const converted = new Map<string, AssetHash>();
   const elements = new Map<string, AssetHash>();
   // Map order is use order, as for `pictures`.
   const thumbnails = new Map<AssetHash, { bitmap: Promise<B | null>; bytes: number }>();
@@ -172,7 +191,7 @@ export const createAssetStore = <B extends Bitmap>(
   };
 
   // The header size only screens the caps, which treat width and height alike, so a rotation the header leaves out changes nothing.
-  const check = (bytes: Uint8Array<ArrayBuffer>): { format: ImageFormat | 'svg' } | AssetError => {
+  const check = (bytes: Uint8Array<ArrayBuffer>): { format: ImageFormat | 'svg' | 'heic' } | AssetError => {
     if (bytes.length > assetLimits.fileBytes) return 'file-too-large';
     const format = sniffFormat(bytes);
     if (!format) return 'unsupported-format';
@@ -186,9 +205,9 @@ export const createAssetStore = <B extends Bitmap>(
     const checked = check(bytes);
     if (typeof checked === 'string') return { ok: false, error: checked };
     const hash = toHex(await crypto.subtle.digest('SHA-256', bytes));
-    const known = entries.get(drawnSvgs.get(hash) ?? hash);
+    const known = entries.get(converted.get(hash) ?? hash);
     if (known) return { ok: true, asset: known.asset };
-    const pending = adding.get(hash) ?? (checked.format === 'svg' ? addSvg(hash, bytes) : store(hash, bytes, checked.format, asked));
+    const pending = adding.get(hash) ?? addNew(hash, bytes, checked.format, asked);
     adding.set(hash, pending);
     try {
       return await pending;
@@ -197,17 +216,30 @@ export const createAssetStore = <B extends Bitmap>(
     }
   };
 
-  const addSvg = async (hash: string, bytes: Uint8Array<ArrayBuffer>): Promise<Added> => {
-    if (!rasterise) return { ok: false, error: 'svg-not-drawn' };
-    const drawn = await rasterise(bytes);
-    if (!drawn.ok) return { ok: false, error: 'unreadable' };
-    if ('refused' in drawn.value) return { ok: false, error: refusalErrors[drawn.value.refused] };
-    // Only a PNG may come back, so a drawing can never be sent to be drawn again.
-    if (sniffFormat(drawn.value.png) !== 'png') return { ok: false, error: 'unreadable' };
-    // Main keeps every drawing under the file cap; a larger answer is not taken as one.
-    if (drawn.value.png.length > assetLimits.fileBytes) return { ok: false, error: 'svg-not-drawn' };
-    const added = await addChecked(drawn.value.png, false);
-    if (added.ok) drawnSvgs.set(hash, added.asset.sha256);
+  const addNew = (hash: string, bytes: Uint8Array<ArrayBuffer>, format: ImageFormat | 'svg' | 'heic', asked: boolean): Promise<Added> => {
+    if (format === 'svg') return addConverted(hash, bytes, rasterise, svgErrors, 'svg-not-drawn', 'svg-not-drawn');
+    if (format === 'heic') return addConverted(hash, bytes, decodeHeic, heicErrors, 'heic-no-decoder', 'heic-too-large');
+    return store(hash, bytes, format, asked);
+  };
+
+  const addConverted = async <R extends string>(
+    hash: string,
+    bytes: Uint8Array<ArrayBuffer>,
+    convert: ((bytes: Uint8Array<ArrayBuffer>) => Promise<Result<{ png: Uint8Array<ArrayBuffer> } | { refused: R }>>) | undefined,
+    errors: Record<R, AssetError>,
+    noConverter: AssetError,
+    pngTooLarge: AssetError,
+  ): Promise<Added> => {
+    if (!convert) return { ok: false, error: noConverter };
+    const answer = await convert(bytes);
+    if (!answer.ok) return { ok: false, error: 'unreadable' };
+    if ('refused' in answer.value) return { ok: false, error: errors[answer.value.refused] };
+    // Only a PNG may come back, so a picture can never be sent to be converted again.
+    if (sniffFormat(answer.value.png) !== 'png') return { ok: false, error: 'unreadable' };
+    // Main keeps every PNG under the file cap; a larger answer is not taken as one.
+    if (answer.value.png.length > assetLimits.fileBytes) return { ok: false, error: pngTooLarge };
+    const added = await addChecked(answer.value.png, false);
+    if (added.ok) converted.set(hash, added.asset.sha256);
     return added;
   };
 

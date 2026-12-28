@@ -11,12 +11,15 @@ import { useAssetStore, useEditorState, useEditorStore } from './editor';
 import { EmptyState } from './EmptyState';
 import { focusAfterRemoval, spendHeldKey } from './focus-after-removal';
 import { fold } from '../shared/fold';
-import { assetDragType, byName, carriesImages, transferredFiles } from './import-files';
+import { acceptedImages, assetDragType, byName, carriesImages, transferredFiles } from './import-files';
 import { assetUsage, assetUses } from './state/assets';
 import { addToLibrary, importScreenshots, placeImages, setScreenshot } from './upload-actions';
 import { useUploads } from './uploads';
 
-const accepted = 'image/png,image/jpeg,image/webp,image/avif,image/svg+xml';
+const accepted = `${acceptedImages},image/svg+xml`;
+// Only macOS has a decoder for HEIC. The picker offers such files everywhere, so the refusal can say what to do instead.
+const onMac = navigator.userAgent.includes('Macintosh');
+const formats = onMac ? 'section.uploads.formatsMac' : 'section.uploads.formats';
 // Tiles per row of the library grid; the up and down arrows move by this many.
 const columns = 3;
 
@@ -254,7 +257,7 @@ export const UploadsPanel = () => {
         data-focus-home
         data-drop={dropping ? 'true' : undefined}
         data-compact={compact ? 'true' : undefined}
-        title={compact ? t('section.uploads.formats') : undefined}
+        title={compact ? t(formats) : undefined}
         aria-labelledby="uploads-choose"
         aria-describedby="uploads-formats"
         onClick={() => chooser.current?.click()}
@@ -280,7 +283,7 @@ export const UploadsPanel = () => {
           {t('section.uploads.dropHere')}
         </span>
         <span id="uploads-formats" className="dropzone-formats">
-          {t('section.uploads.formats')}
+          {t(formats)}
         </span>
       </button>
       <input ref={chooser} type="file" accept={accepted} multiple hidden data-testid="choose-images" onChange={onChosen(addFiles)} />
@@ -316,7 +319,7 @@ export const UploadsPanel = () => {
             {refused.map((refusal, index) => (
               <li key={`${String(index)} ${refusal.name}`}>
                 <span className="uploads-refused-name">{refusal.name === '' ? t('section.uploads.unnamedFile') : refusal.name}</span>
-                <span className="uploads-refused-error">{t(`asset-error.${refusal.error}`)}</span>
+                <span className="uploads-refused-error">{t(onMac && refusal.error === 'unsupported-format' ? 'asset-error.unsupported-formatMac' : `asset-error.${refusal.error}`)}</span>
               </li>
             ))}
           </ul>

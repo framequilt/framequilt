@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -37,6 +38,11 @@ const pngFiles = async (page: Page, pictures: Named[]) => {
   });
   return pictures.map((picture, index) => ({ name: picture.name, mimeType: 'image/png', buffer: Buffer.from(encoded[index] ?? '', 'base64') }));
 };
+
+const onMac = process.platform === 'darwin';
+const formats = onMac ? 'PNG, JPEG, WebP, AVIF, HEIC or SVG, up to 50 MB each' : 'PNG, JPEG, WebP, AVIF or SVG, up to 50 MB each';
+const noDecoder = 'This system has no HEIC decoder that the app can use. Convert the picture to PNG or JPEG and add it again.';
+const heicFile = async (fixture: string, name: string) => ({ name, mimeType: 'image/heic', buffer: await readFile(join(import.meta.dirname, '../fixtures/heic', `${fixture}.heic`)) });
 
 const uploadsTab = (page: Page) => page.getByRole('tab', { name: 'Uploads' });
 const grid = (page: Page) => page.getByRole('listbox', { name: 'Images in this project' });
@@ -132,7 +138,7 @@ test('adds chosen files to the library, lists the refused ones by name with the 
   await uploadsTab(page).click();
   await expect(page.getByText('No images yet')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Choose images', exact: true })).not.toHaveAttribute('data-compact');
-  await expect(page.getByRole('button', { name: 'Choose images' })).toHaveAccessibleDescription('PNG, JPEG, WebP, AVIF or SVG, up to 50 MB each');
+  await expect(page.getByRole('button', { name: 'Choose images' })).toHaveAccessibleDescription(formats);
   const [home, banner] = await pngFiles(page, [phone('Home.png'), { name: 'Banner.png', width: 1200, height: 400, colour: '#E8590C', detail: 40 }]);
   if (!home || !banner) throw new Error('no pictures');
   await chooseFiles(page, 'Choose images', [
@@ -160,7 +166,7 @@ test('adds chosen files to the library, lists the refused ones by name with the 
   await expect(page.getByText('No images match “nothing like it”')).toBeVisible();
   await search.fill('');
   const refused = page.getByRole('region', { name: '1 file was not added' });
-  await expect(refused.getByRole('listitem')).toHaveText(['notes.txtThis file is not a PNG, JPEG, WebP, AVIF or SVG image. Export it as PNG or JPEG and add it again.']);
+  await expect(refused.getByRole('listitem')).toHaveText([`notes.txtThis file is not a PNG, JPEG, WebP, AVIF${onMac ? ', HEIC' : ''} or SVG image. Export it as PNG or JPEG and add it again.`]);
   await expect(page.getByTestId('announcement')).toHaveText('3 images added. 1 file was not added');
   await expect(undo(page)).toHaveAccessibleName('Undo Add images');
   await undo(page).click();
@@ -336,6 +342,77 @@ test('drops a file on a device as its screenshot and on a slide as an image laye
   await undo(page).click();
   await expect.poll(async () => (await layersOf(page)).length).toBe(1);
   expect((await project(page)).assets).toHaveLength(1);
+});
+
+test('takes HEIC pictures from the picker, a drop, a paste and an import of screenshots on macOS, and names each as refused elsewhere', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await uploadsTab(page).click();
+  await expect(page.getByTestId('choose-images')).toHaveAttribute('accept', /\.heic,\.heif/);
+  const names = async () => (await project(page)).assets.map((asset) => `${asset.name ?? ''} ${asset.ext} ${String(asset.width)}x${String(asset.height)}`);
+  // The files of a drop or a paste, handed to the element there; their names hold what a shell would act on.
+  const give = async (kind: 'drop' | 'paste', at: { x: number; y: number }, files: Awaited<ReturnType<typeof heicFile>>[]) =>
+    page.evaluate(
+      ({ kind, at, files }) => {
+        const data = new DataTransfer();
+        for (const { name, bytes } of files) data.items.add(new File([new Uint8Array(bytes)], name, { type: 'image/heic' }));
+        const target = document.elementFromPoint(at.x, at.y) ?? document.body;
+        if (kind === 'paste') {
+          document.body.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
+          return;
+        }
+        for (const type of ['dragenter', 'dragover', 'drop']) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y, dataTransfer: data }));
+      },
+      { kind, at, files: files.map(({ name, buffer }) => ({ name, bytes: [...buffer] })) },
+    );
+  const centre = async (target: Locator) => {
+    const box = await target.boundingBox();
+    if (!box) throw new Error('no box');
+    return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+  };
+  const refused = page.getByRole('region', { name: /not added/ }).getByRole('listitem');
+
+  await chooseFiles(page, 'Choose images', [await heicFile('orientation-6', 'IMG_0001.HEIC'), await heicFile('orientation-6', 'the same again.png')]);
+  if (!onMac) {
+    await expect(refused).toHaveText([`IMG_0001.HEIC${noDecoder}`, `the same again.png${noDecoder}`]);
+    expect(await names()).toEqual([]);
+    return;
+  }
+  await expect(tiles(page)).toHaveCount(1);
+  await expect(tiles(page).first()).toHaveAccessibleName('IMG_0001.HEIC, 80 by 120 pixels, Not used yet');
+  await give('drop', await centre(page.getByRole('button', { name: 'Choose images', exact: true })), [await heicFile('quarters', '$(touch owned); `id` & "x".heic')]);
+  await expect.poll(names).toEqual(['IMG_0001.HEIC png 80x120', '$(touch owned); `id` & "x".heic png 120x80']);
+  await give('paste', { x: 0, y: 0 }, [await heicFile('transparent', 'pasted.heif'), await heicFile('quarters', 'known.heic')]);
+  await expect.poll(async () => (await names()).slice(2)).toEqual(['pasted.heif png 120x80']);
+
+  // A slide takes a dropped picture as a layer, and a device as its screenshot.
+  await give('drop', await centre(slideFrame(page)), [await heicFile('display-p3', 'on the slide.heic')]);
+  await expect.poll(async () => (await layersOf(page)).map((layer) => layer.name)).toEqual(['on the slide.heic']);
+  await undo(page).click();
+  await expect.poll(async () => (await layersOf(page)).length).toBe(0);
+  await chooseFiles(page, 'Import screenshots', [await heicFile('ten-bit', 'shot 1.heic')]);
+  await expect.poll(async () => (await layersOf(page)).map((layer) => layer.type)).toEqual(['device']);
+  await give('drop', await centre(slideFrame(page)), [await heicFile('sequence', 'on the device.heic')]);
+  const screenshotName = async () => {
+    const [layer] = await layersOf(page);
+    return (await project(page)).assets.find((asset) => layer?.type === 'device' && asset.sha256 === layer.screenshotAsset)?.name;
+  };
+  await expect.poll(screenshotName).toBe('on the device.heic');
+  await expect(refused).toHaveCount(0);
+});
+
+test('imports the other files when a HEIC picture among them is refused, and names that one', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await uploadsTab(page).click();
+  const whole = await heicFile('quarters', 'shot 2.heic');
+  const [first, last] = await pngFiles(page, [phone('shot 1.png', '#000001'), phone('shot 3.png', '#000003')]);
+  if (!first || !last) throw new Error('no pictures');
+  await chooseFiles(page, 'Import screenshots', [last, { ...whole, buffer: whole.buffer.subarray(0, -40) }, first]);
+  await expect.poll(async () => (await project(page)).assets.map((asset) => asset.name)).toEqual(['shot 1.png', 'shot 3.png']);
+  expect((await project(page)).slides).toHaveLength(2);
+  const reason = onMac ? 'This image could not be read; the file may be damaged or incomplete. Open it in an image editor, export it again as PNG or JPEG, and add it again.' : noDecoder;
+  await expect(page.getByRole('region', { name: '1 file was not added' }).getByRole('listitem')).toHaveText([`shot 2.heic${reason}`]);
 });
 
 test('drags a library image onto a slide and onto a device with the pointer', async () => {
@@ -708,7 +785,7 @@ test('fits the section without overflow at the smallest window, in dark and ligh
   await tiles(page).first().click();
   // A filled library keeps the dropzone a named, described button, in one compact row.
   await expect(dropzone).toHaveAttribute('data-compact', 'true');
-  await expect(dropzone).toHaveAccessibleDescription('PNG, JPEG, WebP, AVIF or SVG, up to 50 MB each');
+  await expect(dropzone).toHaveAccessibleDescription(formats);
   const top = (selector: string) => page.locator(selector).evaluate((node) => node.getBoundingClientRect().top);
   const actionsTop = await top('.asset-actions');
   for (let i = 0; i < 3; i += 1) {

@@ -33,6 +33,13 @@ export const svgLimits = {
   waiting: 16,
 } as const;
 
+/** Why a HEIC picture was not decoded: a limit of every image, damage, no decoder on this system, over the time limit, or a PNG over the
+ * file size cap. */
+export type HeicRefusal = 'file-too-large' | 'too-many-pixels' | 'unreadable' | 'no-decoder' | 'too-slow' | 'png-too-large';
+
+/** The picture as an upright sRGB PNG without the notes of the file (place, date, device), or the reason there is none. */
+export type HeicPicture = { png: Uint8Array<ArrayBuffer> } | { refused: HeicRefusal };
+
 export type IpcErrorCode = 'invalid-payload' | 'internal';
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: { code: IpcErrorCode; message: string } };
@@ -43,6 +50,7 @@ export type IpcContract = {
   'settings:set': { request: SettingsPatch; response: Settings };
   'menu:setState': { request: MenuState; response: null };
   'svg:rasterise': { request: Uint8Array<ArrayBuffer>; response: SvgRaster };
+  'heic:decode': { request: Uint8Array<ArrayBuffer>; response: HeicPicture };
 };
 
 export type InvokeChannel = keyof IpcContract;
@@ -95,6 +103,7 @@ export const payloadSchemas = {
   },
   // A keyword main adds, as JSON Schema has no type for bytes; the size cap is checked by the handler so it can say why.
   'svg:rasterise': { uint8Array: true },
+  'heic:decode': { uint8Array: true },
 } as const satisfies Record<InvokeChannel, SchemaObject>;
 
 type Invoke<C extends InvokeChannel> = (
@@ -107,6 +116,7 @@ export type FramequiltApi = {
   setSettings: Invoke<'settings:set'>;
   setMenuState: Invoke<'menu:setState'>;
   rasteriseSvg: Invoke<'svg:rasterise'>;
+  decodeHeic: Invoke<'heic:decode'>;
   /** Returns a function that removes the listener. */
   onMenuAction: (listener: (id: MenuActionId) => void) => () => void;
 };

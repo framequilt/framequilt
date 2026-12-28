@@ -20,12 +20,14 @@ const box = (type: string, ...content: number[][]): number[] => {
   const body = content.flat();
   return [...u32be(body.length + 8), ...ascii(type), ...body];
 };
-const avif = (...sizes: [number, number][]): Uint8Array =>
+const heif = (brands: string, ...sizes: [number, number][]): Uint8Array =>
   bytes(
-    box('ftyp', ascii('avif'), u32be(0), ascii('mif1'), ascii('avif')),
+    box('ftyp', ascii(brands.slice(0, 4)), u32be(0), ascii(brands.slice(4))),
     box('meta', u32be(0), box('hdlr', u32be(0), u32be(0), ascii('pict')), box('iprp', box('ipco', ...sizes.map(([w, h]) => box('ispe', u32be(0), u32be(w), u32be(h)))))),
     box('mdat', ascii('ispe'), u32be(0), u32be(4_000_000_000), u32be(4_000_000_000)),
   );
+
+const avif = (...sizes: [number, number][]): Uint8Array => heif('avifmif1avif', ...sizes);
 
 const svg = (body: string): string => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10">${body}</svg>`;
 
@@ -38,6 +40,14 @@ describe('sniffFormat', () => {
     ['svg', new TextEncoder().encode(`\uFEFF<?xml version="1.0"?>\n<!-- drawn by hand -->\n${svg('')}`)],
   ] as const)('reads %s from the bytes, whatever the file was called', (format, data) => {
     expect(sniffFormat(data)).toBe(format);
+  });
+
+  it.each(['heicmif1heic', 'mif1mif1heic', 'heixmif1heix', 'heimmif1heim', 'heismif1heis', 'msf1mif1hevc', 'msf1hevx', 'hevmmsf1', 'hevsmsf1'])('reads heic from the brands %s', (brands) => {
+    expect(sniffFormat(heif(brands, [1, 1]))).toBe('heic');
+  });
+
+  it('reads avif from a file that lists brands of both', () => {
+    expect(sniffFormat(heif('mif1heicavif', [1, 1]))).toBe('avif');
   });
 
   const text = (value: string): Uint8Array => new TextEncoder().encode(value);
@@ -65,7 +75,8 @@ describe('sniffFormat', () => {
     ['GIF', bytes(ascii('GIF89a'), [1, 0, 1, 0])],
     ['an HTML page', new TextEncoder().encode('<html><body><svg></svg></body></html>')],
     ['empty bytes', new Uint8Array()],
-    ['a HEIC file', bytes(box('ftyp', ascii('heic'), u32be(0), ascii('mif1')))],
+    ['a HEIF file that names no codec', bytes(box('ftyp', ascii('mif1'), u32be(0), ascii('miaf')))],
+    ['a video', bytes(box('ftyp', ascii('isom'), u32be(0), ascii('mp42')))],
   ])('refuses %s', (_name, data) => {
     expect(sniffFormat(data)).toBeNull();
   });
@@ -97,6 +108,10 @@ describe('imageSize', () => {
 
   it('reads the largest AVIF item size from the property boxes and ignores look-alike bytes in the image data', () => {
     expect(imageSize(avif([512, 512], [3840, 2160]), 'avif')).toEqual({ width: 3840, height: 2160 });
+  });
+
+  it('reads the largest HEIC item size, so a picture made of tiles counts at its full size', () => {
+    expect(imageSize(heif('heicmif1', [512, 512], [4032, 3024]), 'heic')).toEqual({ width: 4032, height: 3024 });
   });
 
   it.each([

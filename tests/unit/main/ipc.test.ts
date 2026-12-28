@@ -50,21 +50,28 @@ describe('createHandler', () => {
     expect(await run(new Uint8Array(3))).toEqual({ ok: true, value: { refused: 'too-large' } });
   });
 
-  it.each([
-    ['text', '<svg/>'],
-    ['an array of numbers', [60, 115, 118, 103, 47, 62]],
-    ['an ArrayBuffer', new ArrayBuffer(4)],
-    ['another typed array', new Uint16Array(4)],
-    ['an object shaped like bytes', { byteLength: 4, length: 4, 0: 60 }],
-    ['nothing', null],
-  ])('refuses %s as an SVG payload without calling the handler', async (_name, payload) => {
-    let called = false;
-    const run = createHandler('svg:rasterise', () => {
-      called = true;
-      return { refused: 'not-drawable' };
+  it('passes bytes to the HEIC handler', async () => {
+    const run = createHandler('heic:decode', (bytes) => ({ refused: bytes.byteLength > 2 ? 'file-too-large' : 'unreadable' }));
+    expect(await run(new Uint8Array(3))).toEqual({ ok: true, value: { refused: 'file-too-large' } });
+  });
+
+  describe.each(['svg:rasterise', 'heic:decode'] as const)('%s', (channel) => {
+    it.each([
+      ['text', '<svg/>'],
+      ['an array of numbers', [60, 115, 118, 103, 47, 62]],
+      ['an ArrayBuffer', new ArrayBuffer(4)],
+      ['another typed array', new Uint16Array(4)],
+      ['an object shaped like bytes', { byteLength: 4, length: 4, 0: 60 }],
+      ['nothing', null],
+    ])('refuses %s as a payload without calling the handler', async (_name, payload) => {
+      let called = false;
+      const run = createHandler(channel, () => {
+        called = true;
+        return { refused: 'too-slow' };
+      });
+      expect(await run(payload)).toMatchObject({ ok: false, error: { code: 'invalid-payload' } });
+      expect(called).toBe(false);
     });
-    expect(await run(payload)).toMatchObject({ ok: false, error: { code: 'invalid-payload' } });
-    expect(called).toBe(false);
   });
 
   it('turns a thrown error into an internal error without its details', async () => {

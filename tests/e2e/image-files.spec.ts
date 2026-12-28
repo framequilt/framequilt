@@ -1,9 +1,13 @@
-import { rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { expect, test, type JSHandle, type Page } from '@playwright/test';
 import type { AssetStore } from '../../src/renderer/asset-store';
 import { svgLimits } from '../../src/shared/ipc';
+import { assetLimits } from '../../src/shared/image-bytes';
 import { assetStore, close, launch, type Bridge, type Launched } from './launch';
 import { perfLimit } from './limits';
 import { big, type FileWindow, files, keepFile, ns, opensWindow, outside, type Repeated, svg, useChain } from './svg-files';
@@ -121,6 +125,125 @@ test('adds unusual raster files at the size of the decoded picture, and an anima
       return `asset ${String(added.asset.width)}x${String(added.asset.height)} bitmap ${String(bitmap.width)}x${String(bitmap.height)} ${colour}`;
     }, bytes);
     expect(result, name).toBe(expected);
+  }
+});
+
+const heicFile = async (name: string): Promise<number[]> => [...(await readFile(join(import.meta.dirname, '../fixtures/heic', `${name}.heic`)))];
+
+test('adds HEIC pictures upright, with their transparency and in sRGB on macOS, and says elsewhere that there is no decoder', async () => {
+  launched = await launch();
+  const assets = await assetStore(launched.page);
+  const [red, green, blue, white] = ['253,1,0,255', '2,254,2,255', '0,1,253,255', '255,255,255,255'];
+  // File, size, and the colours in the middle of its quarters: top left, top right, bottom left, bottom right.
+  const pictures: [string, string][] = [
+    // The same stored pixels, each with another turn or flip to apply.
+    ['orientation-1', `png 120x80 ${[red, green, blue, white].join(' ')}`],
+    ['orientation-2', `png 120x80 ${[green, red, white, blue].join(' ')}`],
+    ['orientation-3', `png 120x80 ${[white, blue, green, red].join(' ')}`],
+    ['orientation-4', `png 120x80 ${[blue, white, red, green].join(' ')}`],
+    ['orientation-5', `png 80x120 ${[red, blue, green, white].join(' ')}`],
+    ['orientation-6', `png 80x120 ${[blue, red, white, green].join(' ')}`],
+    ['orientation-7', `png 80x120 ${[white, green, blue, red].join(' ')}`],
+    ['orientation-8', `png 80x120 ${[green, white, red, blue].join(' ')}`],
+    ['transparent', `png 120x80 ${[red, green, '0,2,253,128', '0,0,0,0'].join(' ')}`],
+    // Full red and green of Display P3 lie outside sRGB and end at its edge; the third colour, P3 (128, 77, 51), lies inside.
+    ['display-p3', 'png 120x80 255,0,0,255 0,255,0,255 136,74,44,255 255,255,255,255'],
+    ['ten-bit', 'png 120x80 255,0,0,255 0,255,0,255 136,73,45,255 255,255,255,255'],
+    ['sequence', `png 120x80 ${Array(4).fill(red).join(' ')}`],
+  ];
+  for (const [name, expected] of pictures) {
+    const result = await assets.evaluate(async (store, file) => {
+      const added = await store.add(new Uint8Array(file));
+      if (!added.ok) return added.error;
+      const bitmap = await store.image(added.asset.sha256);
+      if (!bitmap) return 'no bitmap';
+      const { width, height } = bitmap;
+      const context = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
+      context?.drawImage(bitmap, 0, 0);
+      const colours = [[1, 1], [3, 1], [1, 3], [3, 3]].map(([x = 0, y = 0]) => context?.getImageData((x * width) / 4, (y * height) / 4, 1, 1).data.join(','));
+      return [`${added.asset.ext} ${String(added.asset.width)}x${String(added.asset.height)}`, ...colours].join(' ');
+    }, await heicFile(name));
+    expect(result, name).toBe(process.platform === 'darwin' ? expected : 'heic-no-decoder');
+  }
+});
+
+test('the main process refuses a HEIC payload that is not bytes, is over a limit or is another kind of file', async () => {
+  launched = await launch();
+  const answers = await launched.page.evaluate(
+    async ({ file, cap }) => {
+      const over = new Uint8Array(cap + 1);
+      over.set(file);
+      const huge = new Uint8Array(file);
+      // The stated size sits eight bytes after the name of its box.
+      const at = String.fromCharCode(...file).indexOf('ispe') + 8;
+      huge.set([0, 1, 0, 0, 0, 1, 0, 0], at);
+      const payloads: unknown[] = ['heic', file, new Uint16Array(4), undefined, over, huge, new Uint8Array(), new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>')];
+      const found: string[] = [];
+      for (const payload of payloads) {
+        const result = await (window as unknown as Bridge).framequilt.decodeHeic(payload as Uint8Array<ArrayBuffer>);
+        found.push(!result.ok ? result.error.code : 'refused' in result.value ? result.value.refused : 'decoded');
+      }
+      return found;
+    },
+    { file: await heicFile('quarters'), cap: assetLimits.fileBytes },
+  );
+  expect(answers).toEqual([...Array<string>(4).fill('invalid-payload'), 'file-too-large', 'too-many-pixels', 'unreadable', 'unreadable']);
+});
+
+test('quits while a HEIC picture is decoded and leaves no file and no decoder behind on macOS', async () => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), 'framequilt-e2e-heic-')));
+  try {
+    launched = await launch([], undefined, { env: { TMPDIR: temp } });
+    const { app, page, userData } = launched;
+    const ask = (bytes: number[]) =>
+      page.evaluate(async (file) => {
+        const result = await (window as unknown as Bridge).framequilt.decodeHeic(new Uint8Array(file));
+        return result.ok && 'refused' in result.value ? result.value.refused : 'other';
+      }, bytes);
+    if (process.platform !== 'darwin') {
+      expect(await ask(await heicFile('quarters'))).toBe('no-decoder');
+      return;
+    }
+    const run = promisify(execFile);
+    const folders = async (): Promise<number> => (await readdir(temp)).filter((name) => name.startsWith('framequilt-heic-')).length;
+    const decoders = async (): Promise<number> => (await run('/bin/ps', ['-A', '-ww', '-o', 'args='])).stdout.split('\n').filter((line) => line.startsWith('/usr/bin/sips') && line.includes(temp)).length;
+    const input = await page.evaluateHandle(() => document.createElement('input'));
+    await input.evaluate((node) => {
+      node.type = 'file';
+    });
+    await input.setInputFiles(join(import.meta.dirname, '../fixtures/heic/large.heic'));
+    await input.evaluate(async (node) => {
+      const bytes = new Uint8Array((await node.files?.[0]?.arrayBuffer()) ?? new ArrayBuffer());
+      void (window as unknown as Bridge).framequilt.decodeHeic(bytes);
+    });
+    await expect.poll(async () => [await folders(), await decoders()], { intervals: [20] }).toEqual([1, 1]);
+    await app.close();
+    launched = undefined;
+    await rm(userData, { recursive: true, force: true });
+    expect(await folders()).toBe(0);
+    await expect.poll(decoders, { timeout: 3000 }).toBe(0);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
+test('removes at start the folder that a conversion left when the app was ended by force, and nothing that only looks like it', async () => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), 'framequilt-e2e-heic-')));
+  try {
+    const [stale, other] = [join(temp, 'framequilt-heic-aB3dE6'), join(temp, 'framequilt-heic-notes')];
+    const old = new Date(Date.now() - 120_000);
+    for (const folder of [stale, other]) {
+      await mkdir(folder);
+      await writeFile(join(folder, 'source'), 'a photo');
+      await utimes(folder, old, old);
+    }
+    launched = await launch([], undefined, { env: { TMPDIR: temp, TEMP: temp, TMP: temp } });
+    await expect.poll(async () => (await readdir(temp)).filter((name) => name.startsWith('framequilt-heic-'))).toEqual(['framequilt-heic-notes']);
+    expect(await readdir(other)).toEqual(['source']);
+  } finally {
+    if (launched) await close(launched);
+    launched = undefined;
+    await rm(temp, { recursive: true, force: true });
   }
 });
 
@@ -439,14 +562,15 @@ const blursAndShapes = svg(
   'width="4096" height="4096"',
 );
 
-// Name, file, and the shortest and longest time the refusal may take: past the time limit, or before it when memory runs out first.
-const endless: [string, string, number, number][] = [
-  ['does not finish within the time limit', neverEnds, svgLimits.drawMs, longestDrawMs],
-  ['outgrows the memory cap of its process', useChain(5, 10), 0, svgLimits.drawMs],
+// Name, file, the refusals it may end with, and the shortest and longest time that may take: past the time limit, or before it when memory
+// runs out first.
+const endless: [string, string, string[], number, number][] = [
+  ['does not finish within the time limit', neverEnds, ['svg-too-slow'], svgLimits.drawMs, longestDrawMs],
+  ['outgrows the memory cap of its process', useChain(5, 10), ['svg-not-drawn'], 0, svgLimits.drawMs],
   // Without a graphics card the blurs are slower, and the time limit may end the drawing first.
-  ['outgrows the memory cap it shares with the graphics process', blursAndShapes, 0, longestDrawMs],
+  ['outgrows the memory cap it shares with the graphics process', blursAndShapes, ['svg-not-drawn', 'svg-too-slow'], 0, longestDrawMs],
 ];
-for (const [name, text, shortest, longest] of endless) {
+for (const [name, text, refusals, shortest, longest] of endless) {
   test(`refuses a drawing that ${name} and ends its process`, async () => {
     launched = await launch();
     const { app, page } = launched;
@@ -457,7 +581,7 @@ for (const [name, text, shortest, longest] of endless) {
       const added = await store.add(new TextEncoder().encode(file));
       return { outcome: added.ok ? 'ok' : added.error, ms: performance.now() - started };
     }, text);
-    expect(outcome).toBe('svg-not-drawn');
+    expect(refusals).toContain(outcome);
     expect(ms).toBeGreaterThanOrEqual(shortest);
     expect(ms).toBeLessThan(longest);
     await expect.poll(() => drawWindowsLeft(app), { timeout: 3000 }).toEqual({ windows: 0, processes: 0, seen: 1 });
@@ -519,7 +643,7 @@ test('draws a plain drawing right after one that was ended at the time limit, al
   const assets = await assetStore(page);
   // The graphics process may still be busy with the first drawing, so the page of the second paints late; that wait is not its own time.
   await holdLimitClock(app, svgLimits.emptyPageMs - 1, svgLimits.drawMs);
-  expect(await addSvg(assets, neverEnds, [])).toBe('svg-not-drawn');
+  expect(await addSvg(assets, neverEnds, [])).toBe('svg-too-slow');
   await app.evaluate((_electron, ms) => {
     (globalThis as unknown as { limitClock: LimitClock }).limitClock.painted = ms;
   }, svgLimits.drawMs - 1);
@@ -543,8 +667,24 @@ test('refuses a drawing whose page never paints once it has waited the limit for
   await app.evaluate(() => {
     (globalThis as unknown as { limitClock: LimitClock }).limitClock.advance(1);
   });
-  expect(await answer).toBe('svg-not-drawn');
+  expect(await answer).toBe('svg-too-slow');
   await expect.poll(() => drawWindowsLeft(app), { timeout: 3000 }).toEqual({ windows: 0, processes: 0, seen: 1 });
+});
+
+test('asks to add a drawing again when it was not drawn in time, and calls only a file over a limit too large', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  await page.getByRole('tab', { name: 'Uploads' }).click();
+  // The whole wait for the first frame is over as soon as the window opens.
+  await holdLimitClock(app, svgLimits.emptyPageMs, 0);
+  await page.getByTestId('choose-images').setInputFiles([
+    { name: 'late.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg(`<rect width="40" height="40" fill="${orange}"/>`)) },
+    { name: 'large.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg(`<!--${'-'.repeat(svgLimits.bytes)}--><rect width="40" height="40"/>`)) },
+  ]);
+  await expect(page.getByRole('region', { name: '2 files were not added' }).getByRole('listitem')).toHaveText([
+    'late.svgThis SVG could not be drawn in time. Add it again. If it still fails, export it as PNG and add that.',
+    'large.svgThis SVG is too large to draw. Export it as PNG and add it again.',
+  ]);
 });
 
 test('logs the frames that were not taken when a drawing is refused at the time limit', async () => {
@@ -559,7 +699,7 @@ test('logs the frames that were not taken when a drawing is refused at the time 
   });
   await plantFrame(app, [255, 255, 255, 255]);
   const logged = app.waitForEvent('console', (message) => message.text().includes('SVG drawing'));
-  expect(await addSvg(assets, svg(`<rect width="40" height="40" fill="${orange}"/>`), [])).toBe('svg-not-drawn');
+  expect(await addSvg(assets, svg(`<rect width="40" height="40" fill="${orange}"/>`), [])).toBe('svg-too-slow');
   expect((await logged).text()).toContain('frames not taken: 1 flat 255,255,255,255');
 });
 
@@ -783,7 +923,7 @@ test('draws in a hidden window with its own session, no bridge to the app and no
   const opened = app.waitForEvent('window');
   const slow = assets.evaluate(async (store, text) => {
     const added = await store.add(new TextEncoder().encode(text));
-    return added.ok || added.error === 'svg-not-drawn';
+    return added.ok || added.error === 'svg-not-drawn' || added.error === 'svg-too-slow';
   }, slowToDraw);
   const drawPage = await opened;
   const inside = await drawPage.evaluate(async () => {

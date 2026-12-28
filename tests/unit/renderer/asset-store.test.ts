@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { assetErrors, assetLimits, createAssetStore, thumbnailCacheBytes, thumbnailSide, type Bitmap } from '../../../src/renderer/asset-store';
 import { imageSize, sniffFormat, type ImageFormat, type PixelSize } from '../../../src/shared/image-bytes';
-import type { Result, SvgRaster } from '../../../src/shared/ipc';
+import type { HeicPicture, Result, SvgRaster } from '../../../src/shared/ipc';
 import catalog from '../../../src/shared/locales/en.json';
 
 const u32be = (value: number): number[] => [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];
@@ -10,6 +10,15 @@ const u32be = (value: number): number[] => [(value >>> 24) & 255, (value >>> 16)
 const png = (width: number, height: number, salt = 0): Uint8Array<ArrayBuffer> =>
   new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...u32be(13), 0x49, 0x48, 0x44, 0x52, ...u32be(width), ...u32be(height), 8, 6, 0, 0, 0, ...u32be(salt)]);
 const svg = (body: string, size = 'width="20" height="10"'): Uint8Array<ArrayBuffer> => new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" ${size}>${body}</svg>`);
+
+const box = (type: string, ...content: number[][]): number[] => [...u32be(content.flat().length + 8), ...new TextEncoder().encode(type), ...content.flat()];
+// The header of a HEIC file; `salt` changes the hash.
+const heic = (width: number, height: number, salt = 0): Uint8Array<ArrayBuffer> =>
+  new Uint8Array([
+    ...box('ftyp', [...new TextEncoder().encode('heic')], u32be(0)),
+    ...box('meta', u32be(0), box('iprp', box('ipco', box('ispe', u32be(0), u32be(width), u32be(height))))),
+    ...box('mdat', u32be(salt)),
+  ]);
 
 type FakeBitmap = Bitmap & { closed: boolean };
 
@@ -19,7 +28,7 @@ const fakeDecoder = () => {
   const decode = async (blob: Blob, fit?: PixelSize): Promise<FakeBitmap> => {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const format = sniffFormat(bytes);
-    if (!format || format === 'svg') throw new Error('cannot decode');
+    if (!format || format === 'svg' || format === 'heic') throw new Error('cannot decode');
     const size = imageSize(bytes, format);
     if (!size || bytes.at(-1) === 0xee) throw new Error('cannot decode');
     const bitmap: FakeBitmap = {
@@ -79,6 +88,7 @@ describe('asset store', () => {
     ['an image with no pixels', png(0, 100), 'unreadable'],
     ['a GIF', new TextEncoder().encode('GIF89a\x01\x00\x01\x00'), 'unsupported-format'],
     ['an SVG, when the store has nothing to draw it with', svg('<rect width="20" height="10"/>'), 'svg-not-drawn'],
+    ['a HEIC picture, when the store has nothing to decode it with', heic(20, 10), 'heic-no-decoder'],
   ])('refuses %s before decoding it', async (_name, bytes, error) => {
     const { decode, decoded } = fakeDecoder();
     expect(await createAssetStore(decode).add(bytes)).toEqual({ ok: false, error });
@@ -140,7 +150,7 @@ describe('asset store', () => {
 
     it.each([
       ['too large', { ok: true, value: { refused: 'too-large' } }, 'svg-not-drawn'],
-      ['too slow', { ok: true, value: { refused: 'too-slow' } }, 'svg-not-drawn'],
+      ['too slow', { ok: true, value: { refused: 'too-slow' } }, 'svg-too-slow'],
       ['busy with other drawings', { ok: true, value: { refused: 'busy' } }, 'svg-busy'],
       ['not drawable', { ok: true, value: { refused: 'not-drawable' } }, 'unreadable'],
       ['refused by the main process', { ok: false, error: { code: 'invalid-payload', message: 'no' } }, 'unreadable'],
@@ -155,6 +165,63 @@ describe('asset store', () => {
     it('refuses an SVG as unreadable when the rasteriser throws', async () => {
       const store = createAssetStore(fakeDecoder().decode, undefined, undefined, () => Promise.reject(new Error('gone')));
       expect(await store.add(svg(''))).toEqual({ ok: false, error: 'unreadable' });
+    });
+  });
+
+  describe('HEIC', () => {
+    // Answers every file with `answer` and counts them.
+    const storeWith = (answer: () => Result<HeicPicture>) => {
+      const asked: Uint8Array[] = [];
+      const store = createAssetStore(fakeDecoder().decode, undefined, undefined, undefined, (bytes) => {
+        asked.push(bytes);
+        return Promise.resolve(answer());
+      });
+      return { store, asked };
+    };
+
+    it('adds the decoded picture as a PNG asset', async () => {
+      const picture = png(4032, 3024);
+      const { store, asked } = storeWith(() => ({ ok: true, value: { png: picture } }));
+      expect(await store.add(heic(4032, 3024))).toEqual({ ok: true, asset: { sha256: createHash('sha256').update(picture).digest('hex'), ext: 'png', kind: 'image', width: 4032, height: 3024 } });
+      expect(asked).toEqual([heic(4032, 3024)]);
+    });
+
+    it('gives the same asset for the same file and decodes it once', async () => {
+      const { store, asked } = storeWith(() => ({ ok: true, value: { png: png(40, 30) } }));
+      const [first, second] = await Promise.all([store.add(heic(40, 30)), store.add(heic(40, 30))]);
+      expect(first).toMatchObject({ ok: true });
+      expect(second).toEqual(first);
+      expect(await store.add(heic(40, 30))).toEqual(first);
+      expect(asked).toHaveLength(1);
+    });
+
+    it.each([
+      ['a stated size over the pixel cap', heic(assetLimits.side, assetLimits.side), 'too-many-pixels'],
+      ['a stated size of zero', heic(0, 30), 'unreadable'],
+    ])('refuses %s before it is sent to be decoded', async (_name, bytes, error) => {
+      const { store, asked } = storeWith(() => ({ ok: true, value: { png: png(40, 30) } }));
+      expect(await store.add(bytes)).toEqual({ ok: false, error });
+      expect(asked).toHaveLength(0);
+    });
+
+    it.each([
+      ['over the file size cap', { ok: true, value: { refused: 'file-too-large' } }, 'file-too-large'],
+      ['over the pixel cap', { ok: true, value: { refused: 'too-many-pixels' } }, 'too-many-pixels'],
+      ['damaged', { ok: true, value: { refused: 'unreadable' } }, 'unreadable'],
+      ['impossible to decode on this system', { ok: true, value: { refused: 'no-decoder' } }, 'heic-no-decoder'],
+      ['too slow', { ok: true, value: { refused: 'too-slow' } }, 'heic-too-slow'],
+      ['too large as a PNG', { ok: true, value: { refused: 'png-too-large' } }, 'heic-too-large'],
+      ['refused by the main process', { ok: false, error: { code: 'internal', message: 'no' } }, 'unreadable'],
+      ['answered with a HEIC file instead of a PNG', { ok: true, value: { png: heic(40, 30) } }, 'unreadable'],
+      ['answered with a PNG over the file size cap', { ok: true, value: { png: new Uint8Array([...png(40, 30), ...new Uint8Array(assetLimits.fileBytes)]) } }, 'heic-too-large'],
+    ] as const)('refuses a picture that is %s', async (_name, answer, error) => {
+      expect(await storeWith(() => answer).store.add(heic(40, 30))).toEqual({ ok: false, error });
+    });
+
+    it('returns an error for a refused picture of a batch and still adds the others', async () => {
+      const { store } = storeWith(() => ({ ok: true, value: { refused: 'no-decoder' } }));
+      const results = await Promise.all([store.add(png(10, 10, 1)), store.add(heic(40, 30)), store.add(png(10, 10, 2))]);
+      expect(results.map((result) => (result.ok ? 'added' : result.error))).toEqual(['added', 'heic-no-decoder', 'added']);
     });
   });
 

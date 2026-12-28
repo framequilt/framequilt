@@ -9,6 +9,7 @@ const api: FramequiltApi = {
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   setMenuState: (state) => ipcRenderer.invoke('menu:setState', state),
   rasteriseSvg: (bytes) => ipcRenderer.invoke('svg:rasterise', bytes),
+  decodeHeic: (bytes) => ipcRenderer.invoke('heic:decode', bytes),
   onMenuAction: (listener) => {
     const forward = (_event: IpcRendererEvent, id: MenuActionId): void => {
       listener(id);

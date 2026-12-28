@@ -13,7 +13,7 @@ const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root element');
 
 const newId = (): string => crypto.randomUUID();
-const assets = createAssetStore(decodeImage, undefined, shrinkImage, window.framequilt.rasteriseSvg);
+const assets = createAssetStore(decodeImage, undefined, shrinkImage, window.framequilt.rasteriseSvg, window.framequilt.decodeHeic);
 const store = createEditorStore(createBlankProject(i18n.t('project.untitled'), () => new Date(), newId), { newId, assetBytes: assets.fileBytes });
 store.subscribe(() => {
   const { present, kept } = store.assetsInUse();
