@@ -7,7 +7,7 @@ export const defaultSettings: Settings = { appearance: 'system', language: 'en' 
 
 const isSettingsPatch = new Ajv().compile<SettingsPatch>(settingsSchema);
 
-const isMissing = (error: unknown): boolean => error instanceof Error && 'code' in error && error.code === 'ENOENT';
+export const isMissing = (error: unknown): boolean => error instanceof Error && 'code' in error && error.code === 'ENOENT';
 
 type Loaded = { settings: Settings; writable: boolean };
 

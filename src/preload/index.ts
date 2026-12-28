@@ -10,6 +10,9 @@ const api: FramequiltApi = {
   setMenuState: (state) => ipcRenderer.invoke('menu:setState', state),
   rasteriseSvg: (bytes) => ipcRenderer.invoke('svg:rasterise', bytes),
   decodeHeic: (bytes) => ipcRenderer.invoke('heic:decode', bytes),
+  listElements: () => ipcRenderer.invoke('elements:list'),
+  saveElement: (element) => ipcRenderer.invoke('elements:save', element),
+  removeElement: (request) => ipcRenderer.invoke('elements:remove', request),
   onMenuAction: (listener) => {
     const forward = (_event: IpcRendererEvent, id: MenuActionId): void => {
       listener(id);

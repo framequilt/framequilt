@@ -8,6 +8,7 @@ import { t } from './i18n';
 import { registerHandler } from './ipc';
 import { buildMenuTemplate } from './menu';
 import { isAllowedNavigation } from './navigation';
+import { createSavedElementStore } from './saved-elements';
 import { createSettingsStore, type SettingsStore } from './settings';
 import { rasteriseSvg } from './svg-raster';
 import { fitWindowBounds, minWindowSize } from './window-bounds';
@@ -140,6 +141,10 @@ const start = async (): Promise<void> => {
   });
   registerHandler(ipcMain, isTrustedSender, 'svg:rasterise', rasteriseSvg);
   registerHandler(ipcMain, isTrustedSender, 'heic:decode', (bytes) => decodeHeic(bytes));
+  const savedElements = createSavedElementStore(join(app.getPath('userData'), 'elements', 'mine.json'));
+  registerHandler(ipcMain, isTrustedSender, 'elements:list', savedElements.list);
+  registerHandler(ipcMain, isTrustedSender, 'elements:save', savedElements.save);
+  registerHandler(ipcMain, isTrustedSender, 'elements:remove', ({ id }) => savedElements.remove(id));
 
   createWindow(store);
   removeStaleFolders();

@@ -9,13 +9,13 @@ import { announce } from './announce';
 import { elementPack } from './assets/elements/elements';
 import { PercentField } from './BackgroundControls';
 import { ColourControl } from './ColourControl';
-import { tileBeside } from './DevicePicker';
 import { useEditorState, useEditorStore } from './editor';
 import { elementThumbnail } from './element-thumbnails';
-import { LayerPicture, LockedNote, useSelected, type AddLayer } from './ElementControls';
+import { LayerPicture, LockedNote, moveInGrid, useSelected, type AddLayer } from './ElementControls';
 import { spendHeldKey } from './focus-after-removal';
 import { newElementLayer } from './layers';
 import { sharedValue } from './number-field';
+import { SaveElement } from './SaveElement';
 import { pressed, shared, Toggle } from './TextPanel';
 import { isTextField } from './text-field';
 import { LazyPicture, useNearView, type Watch } from './UploadsPanel';
@@ -25,7 +25,9 @@ type PackElement = Element & { packId: string };
 
 const packs = [elementPack];
 const objects: PackElement[] = packs.flatMap(({ id: packId, elements }) => elements.map((element) => ({ ...element, packId })));
-const objectOf = ({ packId, elementId }: ElementLayer): PackElement | undefined => objects.find((object) => object.packId === packId && object.id === elementId);
+export const objectOf = ({ packId, elementId }: ElementLayer): PackElement | undefined => objects.find((object) => object.packId === packId && object.id === elementId);
+
+const above = '[role="dialog"], [role="menu"], .slide-warnings:has([aria-expanded="true"])';
 
 // Any size does: the picture shows the object alone.
 const pictureDesign = { width: 1000, height: 1000 };
@@ -70,7 +72,6 @@ type GridProps = { found: PackElement[]; grouped: boolean; watch: Watch; onPick:
 // One tab stop; the arrow keys, Home and End move between objects.
 const ObjectGrid = memo(({ found, grouped, watch, onPick, covers }: GridProps) => {
   const { t } = useTranslation();
-  const grid = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<PackElement | null>(null);
   const stop = Math.max(0, active ? found.indexOf(active) : 0);
   const onReach = useCallback(
@@ -85,19 +86,7 @@ const ObjectGrid = memo(({ found, grouped, watch, onPick, covers }: GridProps) =
     [covers],
   );
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    const tiles = [...(grid.current?.querySelectorAll<HTMLElement>('.object-tile') ?? [])];
-    const steps: Partial<Record<string, () => number>> = {
-      ArrowRight: () => stop + 1,
-      ArrowLeft: () => stop - 1,
-      ArrowDown: () => tileBeside(tiles, stop, 1),
-      ArrowUp: () => tileBeside(tiles, stop, -1),
-      Home: () => 0,
-      End: () => tiles.length - 1,
-    };
-    const step = steps[event.key];
-    if (!step) return;
-    event.preventDefault();
-    tiles[Math.min(tiles.length - 1, Math.max(0, step()))]?.focus();
+    moveInGrid(event, [...event.currentTarget.querySelectorAll<HTMLElement>('.object-tile')], stop);
   };
   const tiles = (members: PackElement[]) => (
     <div className="object-grid">
@@ -107,7 +96,7 @@ const ObjectGrid = memo(({ found, grouped, watch, onPick, covers }: GridProps) =
     </div>
   );
   return (
-    <div ref={grid} className="object-groups" role="group" aria-label={t('section.elements.objects')} aria-describedby="object-grid-hint" onKeyDown={onKeyDown}>
+    <div className="object-groups" role="group" aria-label={t('section.elements.objects')} aria-describedby="object-grid-hint" onKeyDown={onKeyDown}>
       {grouped
         ? [...Map.groupBy(found, ({ category }) => category)].map(([category, members]) => (
             <div key={category} className="model-group" role="group" aria-label={category}>
@@ -139,19 +128,27 @@ export const ObjectsTab = ({ add }: { add: AddLayer }) => {
   const selected = [slideId, ...selection, ...ids].join(' ');
   const replacing = waiting === selected;
   if (waiting !== null && !replacing) setWaiting(null);
+  const replaced = useRef(false);
   useEffect(() => {
     if (!replacing) return;
+    replaced.current = false;
     // Capture phase, so Escape ends the wait before the editor's own Escape lets the object go.
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
       if (event.key !== 'Escape') return;
+      // What is open above the panel takes the key; its repeats must not reach the wait once that has closed.
+      if (document.querySelector('dialog:modal') || (event.target instanceof Element && event.target.closest(above))) {
+        spendHeldKey();
+        return;
+      }
       if (!isTextField(event.target instanceof Element ? event.target : null)) event.preventDefault();
       spendHeldKey();
       setWaiting(null);
-      announce(t('announce.replaceEnded'));
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
+      // Here, so every way out says it; a pick has its own words.
+      if (!replaced.current) announce(t('announce.replaceEnded'));
     };
   }, [replacing, t]);
 
@@ -173,6 +170,7 @@ export const ObjectsTab = ({ add }: { add: AddLayer }) => {
       const name = layer.name === objectOf(layer)?.name ? object.name : layer.name;
       store.dispatch({ type: 'setLayerProps', layerIds: [layer.id], patch: { type: 'element', packId: object.packId, elementId: object.id, name }, label: 'history.replaceElement', gestureId });
     }
+    replaced.current = true;
     setWaiting(null);
     announce(t('announce.elementReplaced', { name: object.name }));
   };
@@ -251,6 +249,7 @@ export const ObjectsTab = ({ add }: { add: AddLayer }) => {
               <Replace size={16} strokeWidth={1.75} aria-hidden="true" />
               {t('section.elements.replace')}
             </button>
+            <SaveElement compact />
           </div>
           <p id="object-replace-hint" className="section-hint">
             {replacing ? t('section.elements.replaceHint') : ''}

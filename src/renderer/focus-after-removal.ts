@@ -84,7 +84,8 @@ export const followFocus = (item?: HTMLElement | null): (() => void) => {
     // An item drawn by its index keeps its element when it goes: the element then shows the next item.
     const left = from && [from, ...siblings.slice(at + 1), ...siblings.slice(0, at).reverse()].find((node) => node.isConnected);
     if (left instanceof HTMLElement) {
-      left.focus();
+      // A plain list item holds its buttons and takes no focus itself.
+      (left.matches('li:not([tabindex])') ? (left.querySelector('button') ?? left) : left).focus();
       return;
     }
     const home = (add?.isConnected ? add : document.getElementById(add?.dataset['focusHome'] ?? '')) ?? section;

@@ -1,13 +1,12 @@
-import { Ajv } from 'ajv';
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import { payloadSchemas, type InvokeChannel, type IpcContract, type IpcErrorCode, type Result } from '../shared/ipc';
 import { t } from './i18n';
+import { ajv } from './validation/layer-rules';
 
 type Request<C extends InvokeChannel> = IpcContract[C]['request'];
 type Response<C extends InvokeChannel> = IpcContract[C]['response'];
 type Handler<C extends InvokeChannel> = (payload: Request<C>) => Response<C> | Promise<Response<C>>;
 
-const ajv = new Ajv();
 // Byte payloads arrive through structured clone as Uint8Array, which no JSON type describes.
 ajv.addKeyword({ keyword: 'uint8Array', schemaType: 'boolean', validate: (_schema: boolean, data: unknown) => data instanceof Uint8Array });
 

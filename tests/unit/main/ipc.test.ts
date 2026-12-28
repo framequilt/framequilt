@@ -74,6 +74,35 @@ describe('createHandler', () => {
     });
   });
 
+  const star = { id: '00000000-0000-4000-8000-000000000001', name: 'Star', type: 'shape', kind: 'star', x: 0, y: 0, w: 10, h: 10, rotation: 0, opacity: 1, locked: false, hidden: false };
+
+  it('passes a shape on to be saved and an id to be removed', async () => {
+    const empty = { elements: [], skipped: 0 };
+    expect(await createHandler('elements:save', () => empty)(star)).toEqual({ ok: true, value: empty });
+    expect(await createHandler('elements:remove', () => empty)({ id: star.id })).toEqual({ ok: true, value: empty });
+    expect(await createHandler('elements:list', () => empty)(null)).toEqual({ ok: true, value: empty });
+  });
+
+  it.each([
+    ['elements:save', 'nothing', null],
+    ['elements:save', 'an unknown field', { ...star, file: '/etc/passwd' }],
+    ['elements:save', 'a number that is none', { ...star, x: NaN }],
+    ['elements:save', 'a layer of another kind', { ...star, type: 'group', children: [] }],
+    ['elements:save', 'a layer without a type', { ...star, type: undefined }],
+    ['elements:remove', 'a path as the id', { id: '../settings.json' }],
+    ['elements:remove', 'a file beside the id', { id: star.id, file: 'mine.json' }],
+    ['elements:remove', 'a bare id', star.id],
+    ['elements:list', 'a file name', 'mine.json'],
+  ] as const)('refuses to run %s for %s', async (channel, _name, payload) => {
+    let called = false;
+    const run = createHandler(channel, () => {
+      called = true;
+      return { unreadable: true };
+    });
+    expect(await run(payload)).toMatchObject({ ok: false, error: { code: 'invalid-payload' } });
+    expect(called).toBe(false);
+  });
+
   it('turns a thrown error into an internal error without its details', async () => {
     const run = createHandler('settings:get', () => {
       throw new Error('EACCES: /secret/path');

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 
-/** `checked` makes the item one of a set of radio choices. */
-export type MenuItem = { id: string; label: string; disabled?: boolean; separatorBefore?: boolean; checked?: boolean };
+/** `checked` makes the item one of a set of radio choices; `reason` says why it is disabled. */
+export type MenuItem = { id: string; label: string; disabled?: boolean; separatorBefore?: boolean; checked?: boolean; reason?: string };
 
 type Props = {
   label: string;
@@ -89,6 +89,7 @@ export const ContextMenu = ({ label, at, items, onSelect, onClose }: Props) => {
             className="menu-item"
             aria-disabled={item.disabled === true}
             aria-checked={item.checked}
+            title={item.reason}
             onClick={() => {
               if (item.disabled) return;
               onSelect(item.id);

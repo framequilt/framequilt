@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const listeners = new Set<(text: string) => void>();
 // Texts are written this far apart, so the region shows each one before the next replaces it.
@@ -123,6 +123,42 @@ export const cancelSettled = (): void => {
 export const announce = (text: string): void => {
   cancelSettled();
   announceWhenDue(() => text);
+};
+
+const noticeMs = 5000;
+let showNotice: ((text: string) => void) | null = null;
+
+/** Says `text` like `announce` and shows it over the canvas for a moment, for an action that leaves no trace where it was started. */
+export const notify = (text: string): void => {
+  announce(text);
+  showNotice?.(text);
+};
+
+/** The text `notify` shows; the live region already speaks it. */
+export const Notice = () => {
+  const [notice, setNotice] = useState<{ text: string } | null>(null);
+  useEffect(() => {
+    showNotice = (text) => {
+      setNotice({ text });
+    };
+    return () => {
+      showNotice = null;
+    };
+  }, []);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(setNotice, noticeMs, null);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [notice]);
+  return (
+    notice && (
+      <p className="notice" data-testid="notice" aria-hidden="true">
+        {notice.text}
+      </p>
+    )
+  );
 };
 
 export const LiveRegion = () => {

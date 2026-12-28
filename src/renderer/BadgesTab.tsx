@@ -3,8 +3,9 @@ import { useTranslation } from 'react-i18next';
 import type { BadgeLayer } from '../shared/model/types';
 import { ColourControl } from './ColourControl';
 import { useEditorState, useEditorStore } from './editor';
-import { LayerPicture, LockedNote, useSelected, type AddLayer } from './ElementControls';
+import { defaultLocale, LayerPicture, LockedNote, useSelected, type AddLayer } from './ElementControls';
 import { badgeChoices, newBadgeLayer } from './layers';
+import { SaveElement } from './SaveElement';
 import { shared } from './TextPanel';
 import { useTypedHistory } from './typed-history';
 
@@ -105,6 +106,7 @@ const BadgeFields = ({ code }: { code: string }) => {
         />
       ))}
       {variant === 'outline' && <p id="badge-outline-hint" className="section-hint">{t('section.elements.outlineHint')}</p>}
+      <SaveElement />
     </section>
   );
 };
@@ -112,7 +114,7 @@ const BadgeFields = ({ code }: { code: string }) => {
 export const BadgesTab = ({ add }: { add: AddLayer }) => {
   const { t } = useTranslation();
   const { project } = useEditorState();
-  const code = project.locales.find((locale) => locale.isDefault)?.code ?? project.locales[0]?.code ?? 'en';
+  const code = defaultLocale(project);
   return (
     <>
       <div className="badge-grid" role="group" aria-label={t('section.elements.badges')}>

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { spendHeldKey } from './focus-after-removal';
 
 type PopoverProps = {
   /** The button that opened the popover; it is placed against it and gets focus back. */
@@ -48,6 +49,8 @@ export const Popover = ({ anchor, label, className, onClose, children }: Popover
       node.style.left = `${String(Math.max(edgeGap, Math.min(button.left, window.innerWidth - width - edgeGap)))}px`;
     };
     place();
+    // The key that opened the popover must not press what gets the focus while it is still held.
+    spendHeldKey();
     node.querySelector<HTMLElement>(focusable)?.focus();
     // The button moves when the panel under it scrolls; scrolls inside the popover leave the button where it is.
     const onScroll = (event: Event): void => {

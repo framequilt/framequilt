@@ -7,6 +7,7 @@ import { useEditorState, useEditorStore } from './editor';
 import type { AddLayer } from './ElementControls';
 import { ObjectsTab } from './ObjectsTab';
 import { ShapesTab } from './ShapesTab';
+import { StickersTab } from './StickersTab';
 
 const tabs = ['badges', 'shapes', 'objects', 'stickers'] as const;
 type Tab = (typeof tabs)[number];
@@ -91,7 +92,7 @@ export const ElementsPanel = () => {
         {active === 'badges' && <BadgesTab add={add} />}
         {active === 'shapes' && <ShapesTab add={add} />}
         {active === 'objects' && <ObjectsTab add={add} />}
-        {active === 'stickers' && <p className="section-hint">{t('section.elements.stickersEmpty')}</p>}
+        {active === 'stickers' && <StickersTab add={add} />}
       </div>
     </div>
   );

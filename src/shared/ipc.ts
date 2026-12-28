@@ -1,5 +1,6 @@
 import type { SchemaObject } from 'ajv';
 import { labelledMenuActions, menuActions, type MenuActionId } from './menu';
+import type { BadgeLayer, ElementLayer, ShapeLayer } from './model/types';
 
 export type Appearance = 'system' | 'dark' | 'light';
 
@@ -40,6 +41,15 @@ export type HeicRefusal = 'file-too-large' | 'too-many-pixels' | 'unreadable' | 
 /** The picture as an upright sRGB PNG without the notes of the file (place, date, device), or the reason there is none. */
 export type HeicPicture = { png: Uint8Array<ArrayBuffer> } | { refused: HeicRefusal };
 
+/** A badge, shape or object the user keeps for every project; its layer id is also its id in the list. */
+export type SavedElement = BadgeLayer | ShapeLayer | ElementLayer;
+
+/** Newest first; `skipped` counts the entries of the file that break a rule. `unreadable` is a file that is there but cannot be read. */
+export type SavedElements = { elements: SavedElement[]; skipped: number } | { unreadable: true };
+
+/** Nothing was written: the list holds the most elements it can, or its file would be too large. */
+export type ElementsRefusal = { refused: 'full' | 'too-large' };
+
 export type IpcErrorCode = 'invalid-payload' | 'internal';
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: { code: IpcErrorCode; message: string } };
@@ -51,6 +61,10 @@ export type IpcContract = {
   'menu:setState': { request: MenuState; response: null };
   'svg:rasterise': { request: Uint8Array<ArrayBuffer>; response: SvgRaster };
   'heic:decode': { request: Uint8Array<ArrayBuffer>; response: HeicPicture };
+  'elements:list': { request: null; response: SavedElements };
+  /** The element is stored under a new id. */
+  'elements:save': { request: SavedElement; response: SavedElements | ElementsRefusal };
+  'elements:remove': { request: { id: string }; response: SavedElements | ElementsRefusal };
 };
 
 export type InvokeChannel = keyof IpcContract;
@@ -81,6 +95,15 @@ export const settingsSchema = {
   },
 } as const satisfies SchemaObject;
 
+const projectRules = 'urn:framequilt:schema:project:1#/$defs';
+
+// Points at the rules a project's layers follow; main registers them.
+export const savedElementSchema = {
+  type: 'object',
+  discriminator: { propertyName: 'type' },
+  oneOf: ['badgeLayer', 'shapeLayer', 'elementLayer'].map((layer) => ({ $ref: `${projectRules}/${layer}` })),
+} as const satisfies SchemaObject;
+
 const noPayload = { type: 'null' } as const satisfies SchemaObject;
 
 export const payloadSchemas = {
@@ -104,6 +127,9 @@ export const payloadSchemas = {
   // A keyword main adds, as JSON Schema has no type for bytes; the size cap is checked by the handler so it can say why.
   'svg:rasterise': { uint8Array: true },
   'heic:decode': { uint8Array: true },
+  'elements:list': noPayload,
+  'elements:save': savedElementSchema,
+  'elements:remove': { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { $ref: `${projectRules}/id` } } },
 } as const satisfies Record<InvokeChannel, SchemaObject>;
 
 type Invoke<C extends InvokeChannel> = (
@@ -117,6 +143,9 @@ export type FramequiltApi = {
   setMenuState: Invoke<'menu:setState'>;
   rasteriseSvg: Invoke<'svg:rasterise'>;
   decodeHeic: Invoke<'heic:decode'>;
+  listElements: Invoke<'elements:list'>;
+  saveElement: Invoke<'elements:save'>;
+  removeElement: Invoke<'elements:remove'>;
   /** Returns a function that removes the listener. */
   onMenuAction: (listener: (id: MenuActionId) => void) => () => void;
 };

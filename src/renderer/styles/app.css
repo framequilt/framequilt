@@ -2325,17 +2325,17 @@ select {
   color: var(--danger);
 }
 
-.delete-asset-dialog[open] {
+.confirm-dialog[open] {
   gap: var(--space-2);
 }
 
-.delete-asset-title {
+.confirm-title {
   font-size: var(--text-lg);
   font-weight: 650;
   overflow-wrap: anywhere;
 }
 
-.delete-asset-body {
+.confirm-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2368,7 +2368,7 @@ select {
 }
 
 .delete-asset-loss,
-.delete-asset-undo {
+.confirm-note {
   font-size: var(--text-sm);
   color: var(--text-muted);
 }
@@ -3340,14 +3340,126 @@ select {
 .object-tint .colour-control {
   flex: 1;
 }
-/* The smallest windows: the bar leaves the grid most of the section. The button beside it names the colour. */
-@media (max-height: 720px) {
+.object-actions .device-current {
+  grid-template-columns: 56px minmax(0, 1fr) auto auto;
+}
+.save-element {
+  align-self: flex-start;
+}
+.save-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+}
+.save-row .section-hint {
+  margin: 0;
+}
+.sticker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sticker-grid li {
+  position: relative;
+  min-width: 0;
+}
+.sticker-grid .model-tile {
+  width: 100%;
+}
+.sticker-grid .model-tile[aria-disabled='true'] {
+  cursor: default;
+}
+.sticker-picture {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 72px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text) 24%, var(--surface));
+}
+.sticker-picture .engine-picture {
+  width: min(80px, 100%);
+  height: auto;
+  aspect-ratio: 4 / 3;
+}
+.sticker-picture:has(.sticker-missing) {
+  border: 1px dashed var(--control-border);
+  background: none;
+}
+.sticker-missing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-half);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+/* Two lines at most; a word longer than its line is cut instead of broken, and the tooltip has it whole. */
+.sticker-grid .model-name {
+  display: -webkit-box;
+  align-self: stretch;
+  /* Chromium centres the last line without its ellipsis, which then needs room before the clip. */
+  margin-inline: -4px;
+  padding-inline: 4px;
+  overflow: hidden;
+  overflow-wrap: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.sticker-remove {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-end: 6px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.sticker-remove:hover {
+  background: color-mix(in srgb, var(--danger) 14%, var(--surface));
+}
+.sticker-grid li:hover .sticker-remove,
+.sticker-grid li:has(:focus-visible) .sticker-remove {
+  opacity: 1;
+}
+.notice {
+  position: absolute;
+  z-index: 5;
+  inset-block-end: 72px;
+  inset-inline: var(--space-2);
+  width: fit-content;
+  max-width: 52ch;
+  margin: 0 auto;
+  padding: 10px var(--space-2);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  box-shadow: 0 6px 18px color-mix(in srgb, #000000 22%, transparent);
+  pointer-events: none;
+  animation: drop-in var(--motion-fast) var(--ease-out);
+}
+/* The bar may cover a quarter of the section, and in full it is about 206px high. The button beside it names the colour. */
+.section-body:has(.object-actions) {
+  container-type: size;
+}
+@container (max-height: 824px) {
   .object-actions {
     gap: var(--space-half);
     padding-block: 6px var(--space-half);
   }
   .object-actions .device-current {
-    grid-template-columns: 36px minmax(0, 1fr) auto;
+    grid-template-columns: 36px minmax(0, 1fr) auto auto;
   }
   .object-actions .device-current-picture {
     width: 36px;

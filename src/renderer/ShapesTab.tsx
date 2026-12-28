@@ -9,6 +9,7 @@ import { useEditorStore } from './editor';
 import { LayerPicture, LockedNote, useSelected, type AddLayer } from './ElementControls';
 import { newShapeLayer, shapeChoices, type ShapeChoice } from './layers';
 import { sharedValue } from './number-field';
+import { SaveElement } from './SaveElement';
 import type { LayerPatch } from './state/commands';
 import { shared } from './TextPanel';
 
@@ -64,6 +65,7 @@ const ShapeFields = () => {
   const number = (read: (layer: ShapeLayer) => number): number | 'mixed' => sharedValue(shown.map(read), 0) ?? 0;
   const kind = shared(shown.map((layer) => layer.kind));
   const lines = shown.every((layer) => layer.kind === 'line');
+  const strokeless = shown.every((layer) => (layer.stroke?.width ?? 0) === 0);
 
   return (
     <section className="background-group" aria-labelledby="shape-selected-label">
@@ -100,10 +102,12 @@ const ShapeFields = () => {
         value={shared(shown.map((layer) => (layer.stroke ?? defaultStroke).colour.toUpperCase()))}
         allowAlpha
         disabled={disabled}
+        unavailableHint={strokeless ? 'shape-stroke-hint' : undefined}
         onChange={(colour, gestureId) => {
           setStroke({ colour }, gestureId);
         }}
       />
+      {strokeless && <p id="shape-stroke-hint" className="section-hint">{t('section.elements.strokeHint')}</p>}
       {shown.every((layer) => roundable.has(layer.kind)) && (
         <SpokenField
           label={t('section.elements.cornerRadius')}
@@ -148,6 +152,7 @@ const ShapeFields = () => {
           {t('section.elements.newBlob')}
         </button>
       )}
+      <SaveElement />
     </section>
   );
 };

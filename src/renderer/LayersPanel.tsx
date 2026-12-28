@@ -31,6 +31,7 @@ import { useEditorState, useEditorStore } from './editor';
 import { EmptyState } from './EmptyState';
 import { focusAfterRemoval } from './focus-after-removal';
 import { announcePosition, runLayerAction } from './layer-actions';
+import { saveElement, saveMenuItem } from './my-elements';
 import { dropIndex, groupChoices, keyMove, outOfGroup, treeDrop, treeRows, type KeyMove, type TreeDrop, type TreeRow } from './layer-tree';
 import { followPointer } from './pointer';
 import { parentOf, rootsOf } from './state/tree';
@@ -520,6 +521,7 @@ export const LayersPanel = () => {
     { id: 'lock', label: t(flags('locked') ? 'contextMenu.unlock' : 'contextMenu.lock'), disabled: !canAct(state, 'lock') },
     { id: 'duplicate', label: t('contextMenu.duplicate'), disabled: !canAct(state, 'duplicate'), separatorBefore: true },
     { id: 'copyTo', label: t('layers.copyToSlide'), disabled: selection.length === 0 || otherSlides.length === 0 },
+    saveMenuItem(state, t),
     { id: 'moveInto', label: t('layers.menu.moveInto'), disabled: selection.length === 0 || groupChoices(layers, roots).length === 0, separatorBefore: true },
     { id: 'moveOut', label: t('layers.menu.moveOut'), disabled: outOfGroup(layers, roots) === null },
     { id: 'group', label: t('contextMenu.group'), disabled: !canAct(state, 'group'), separatorBefore: true },
@@ -611,6 +613,11 @@ export const LayersPanel = () => {
           items={layerMenu}
           onSelect={(id) => {
             const focused = rows.find((row) => row.layer.id === tabStop);
+            if (id === 'saveElement') {
+              closeMenu();
+              void saveElement(store, t);
+              return;
+            }
             if (id === 'copyTo') {
               openSlidesMenu(menu.at);
               return;

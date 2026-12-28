@@ -17,9 +17,10 @@ import { getSize } from '../../shared/model/sizes';
 import type { Id } from '../../shared/model/types';
 import { safeAreaFor, type Size } from '../engine/mapping';
 import type { RenderWarning } from '../engine/render';
-import { announce } from '../announce';
+import { announce, Notice } from '../announce';
 import { useAssetStore, useEditorState, useEditorStore } from '../editor';
 import { runLayerAction } from '../layer-actions';
+import { saveElement, saveMenuItem } from '../my-elements';
 import { followPointer } from '../pointer';
 import { copyName, dropSlot, reorderedSlides } from '../slide-order';
 import { alignCommand, distributeCommand, nudgeCommand, selectionBounds, type NudgeDirection } from '../state/selection';
@@ -600,6 +601,8 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
   };
 
   const onStripKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    // Escape can have ended something in the panel already.
+    if (event.defaultPrevented) return;
     const hasSelection = store.getState().selection.length > 0;
     const direction = nudgeKeys[event.key];
     if (direction && hasSelection && !event.altKey && !event.metaKey && !event.ctrlKey) {
@@ -970,18 +973,19 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
           at={menu.at}
           items={
             menu.onLayer
-              ? layerMenu.map(({ id, separatorBefore }): MenuItem => {
+              ? [...layerMenu.map(({ id, separatorBefore }): MenuItem => {
                   const flag = id === 'lock' ? 'locked' : id === 'hide' ? 'hidden' : null;
                   const undo = flag !== null && selectedLayers.length > 0 && selectedLayers.every((layer) => layer[flag]);
                   const name = !undo ? id : id === 'lock' ? 'unlock' : 'unhide';
                   return { id, label: t(`contextMenu.${name}`), disabled: !canAct(state, id), ...(separatorBefore ? { separatorBefore } : {}) };
-                })
+                }), { ...saveMenuItem(state, t), separatorBefore: true }]
               : slideMenu()
           }
           onSelect={(id) => {
             setMenu(null);
             focusSlide(slideId);
-            if (menu.onLayer) act(id as LayerAction);
+            if (id === 'saveElement') void saveElement(store, t);
+            else if (menu.onLayer) act(id as LayerAction);
             else runSlideMenu(id as SlideMenuItem);
           }}
           onClose={closeMenu}
@@ -999,6 +1003,7 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
           }}
         />
       )}
+      <Notice />
       <span className="visually-hidden" role="status" data-testid="selection-status">
         {announcement}
       </span>
