@@ -1,5 +1,6 @@
-// Test-only main-process module, loaded with -r before the app's main script. It prints each quit step, so a close that hangs shows how far it got.
+// Test-only main-process module, loaded with -r before the app's main script. It prints each quit step and each uncaught error, so a hang shows how far the app got and why.
 import process from 'node:process';
+import { inspect } from 'node:util';
 import { app } from 'electron';
 
 const print = (step) => {
@@ -38,4 +39,8 @@ app.on('child-process-gone', (_event, details) => {
 });
 process.on('exit', (code) => {
   print(`exit ${String(code)}`);
+});
+// Electron shows an uncaught error in a modal box and logs nothing; this event only observes, and comes before the box can block.
+process.on('uncaughtExceptionMonitor', (error) => {
+  print(`uncaught ${inspect(error)}`);
 });

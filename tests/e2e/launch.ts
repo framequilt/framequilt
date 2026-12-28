@@ -8,6 +8,7 @@ import { _electron as electron, test, type ElectronApplication, type JSHandle, t
 import type { AssetStore } from '../../src/renderer/asset-store';
 import type { EditorStore } from '../../src/renderer/state/store';
 import type { FramequiltApi } from '../../src/shared/ipc';
+import type { FilesWindow } from './images';
 
 export const root = join(import.meta.dirname, '../..');
 
@@ -251,7 +252,8 @@ export const inspect = async (app: { process: () => Pick<ChildProcess, 'pid' | '
     }
     return 'by signals';
   };
-  const last = lines.filter(({ line }) => line.startsWith('[out] [quit] ')).at(-1)?.line.slice('[out] [quit] '.length) ?? 'none';
+  // An uncaught error shares the prefix but is no quit step.
+  const last = lines.filter(({ line }) => /^\[out\] \[quit\] (?!uncaught )/.test(line)).at(-1)?.line.slice('[out] [quit] '.length) ?? 'none';
   return { report, stop, summary: `main process ${exited ? 'exited' : 'alive'}, ${String(own.length)} app processes, last quit step: ${last}` };
 };
 
@@ -261,20 +263,43 @@ const attach = async (info: TestInfo, name: string, body: string): Promise<void>
   if (process.env['CI']) console.log(`${name}:\n${body}`);
 };
 
+const pageLimitMs = 3000;
+
+// Narrows down a stalled await in the page. The test pictures are kept only once all are encoded, and emptied once added:
+// while drawing them stalls, none or 0 means that an encode never settled, and a count means that the page finished and its answer was lost.
+// A blocked main process silences the page too; the output lines above then hold its uncaught error, if there was one.
+const pageState = async (page: Page): Promise<string> => {
+  if (page.isClosed()) return 'page: gone';
+  const ask = (work: () => string | Promise<string>, late: string): Promise<string> =>
+    within(page.evaluate(work).catch((error: unknown) => `failed: ${String(error)}`), pageLimitMs).then((answer) => (answer === 'late' ? late : answer));
+  const limit = `within ${String(pageLimitMs)} ms`;
+  const state = await ask(() => {
+    const pictures = (window as unknown as Partial<FilesWindow>).testFiles?.length ?? 'none';
+    return `runs script, ${document.visibilityState}, ${String(Math.round(performance.now()))} ms since its start, test pictures kept: ${String(pictures)}`;
+  }, `did not answer ${limit}`);
+  if (!state.startsWith('runs script')) return `page: ${state}`;
+  const encode = await ask(async () => {
+    const canvas = new OffscreenCanvas(64, 64);
+    canvas.getContext('2d', { willReadFrequently: true });
+    return `settled, ${String((await canvas.convertToBlob({ type: 'image/png' })).size)} bytes`;
+  }, `did not settle ${limit}`);
+  return `page: ${state}\nnew PNG encode: ${encode}`;
+};
+
 // Well under the test timeout, so a hung close fails with its own report instead of the bare test timeout.
 export const closeLimitMs = 20_000;
 
 /**
- * Closes the app and removes its profile. After a failed or timed-out test it first attaches the app's state.
+ * Closes the app and removes its profile. After a failed or timed-out test it first attaches the state of the app and its page.
  * A close that outlasts closeLimitMs attaches a report, stops the app's processes and throws.
  */
-export const close = async ({ app, userData }: Launched): Promise<void> => {
+export const close = async ({ app, page, userData }: Launched): Promise<void> => {
   const info = test.info();
   let removing = false;
   try {
     if (info.status === 'failed' || info.status === 'timedOut') {
       const { report } = await inspect(app, userData, `The test ended as ${info.status}; the app before its close`);
-      await attach(info, 'app at failure', report);
+      await attach(info, 'app at failure', `${report}\n${await pageState(page)}`);
     }
     const started = Date.now();
     const closing = app.close();
