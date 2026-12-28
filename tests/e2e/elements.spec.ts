@@ -599,10 +599,13 @@ for (const { name, args, area, content } of [
       await app.evaluate(({ BrowserWindow }, size) => {
         const [window] = BrowserWindow.getAllWindows();
         window?.setSize(1100, 700);
-        if (!size) return;
+        if (!window || !size) return;
+        const [width = 0, height = 0] = window.getSize();
+        const [pageWidth = 0, pageHeight = 0] = window.getContentSize();
         // The smallest window has a page of this size where the frame is wider than on this system.
-        window?.setMinimumSize(1, 1);
-        window?.setContentSize(size.width, size.height);
+        // As the minimum it also holds on a small screen, where macOS cuts any window to the work area but never below its minimum.
+        window.setMinimumSize(size.width + width - pageWidth, size.height + height - pageHeight);
+        window.setContentSize(size.width, size.height);
       }, content);
       if (content) await expect.poll(() => page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))).toEqual(content);
     }
