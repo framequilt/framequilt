@@ -1022,6 +1022,116 @@ test('scrolls the focused warnings list with the arrow keys without nudging the 
   await expect.poll(() => selectedPlace(page)).not.toEqual(place);
 });
 
+// Scrollbars that take width, as on Windows and Linux; macOS shows them so only with a mouse, or when told to for this one launch.
+const wideScrollbars = process.platform === 'darwin' ? ['-AppleShowScrollBars', 'Always'] : [];
+
+test('keeps the place in the scrolled warnings list when the slide is drawn again and when the window shrinks and grows back', async () => {
+  launched = await launch(wideScrollbars);
+  const { app, page } = launched;
+  await longWarnings(page, 30);
+  await page.getByRole('button', { name: '30 warnings' }).click();
+  const list = page.getByRole('list', { name: 'Warnings on this slide' });
+  const state = () => list.evaluate((node) => ({ height: node.clientHeight, scrollTop: node.scrollTop }));
+  await list.evaluate((node) => {
+    node.scrollTop = 300;
+  });
+  const { height } = await state();
+  const redraw = async (opacity: number) => {
+    const drawn = Number(await renders(page));
+    await patchTexts(page, { opacity });
+    await expect.poll(async () => Number(await renders(page))).toBeGreaterThan(drawn);
+    await settle(page);
+  };
+  await redraw(0.5);
+  expect(await state()).toEqual({ height, scrollTop: 300 });
+  const size = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  for (const [width, tall] of [[1100, 700], [size.width, size.height]] as const) {
+    await app.evaluate(({ BrowserWindow }, bounds) => {
+      BrowserWindow.getAllWindows()[0]?.setContentSize(bounds.width, bounds.tall);
+    }, { width, tall });
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
+  }
+  await expect.poll(state).toEqual({ height, scrollTop: 300 });
+  const left = () => list.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
+  await list.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await redraw(0.8);
+  expect(await left(), 'from the end of the list').toBeLessThan(1);
+});
+
+test('opens the warnings list at its top, also after a slide change, on the first opening on another slide and when opened again', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await longWarnings(page, 30);
+  const store = await editorStore(page);
+  const chip = page.getByRole('button', { name: '30 warnings' });
+  const list = page.getByRole('list', { name: 'Warnings on this slide' });
+  const slides = await store.evaluate((editor) => {
+    const [first] = editor.getState().project.slides;
+    if (first) editor.dispatch({ type: 'duplicateSlide', slideId: first.id, name: 'Slide 2' });
+    return editor.getState().project.slides.map((slide) => slide.id);
+  });
+  const show = async (index: number) => {
+    await store.evaluate((editor, id) => {
+      if (id !== undefined) editor.dispatch({ type: 'setCurrentSlide', slideId: id });
+    }, slides[index]);
+    await expect(chip).toBeVisible();
+    await settle(page);
+  };
+  const top = () => list.evaluate((node) => node.scrollTop);
+  const scroll = async () => {
+    await list.evaluate((node) => {
+      node.scrollTop = 300;
+    });
+    expect(await top()).toBe(300);
+  };
+  // Both slides are drawn once, so each has its warnings when it is shown again.
+  await show(1);
+  await show(0);
+  await chip.click();
+  await scroll();
+  await show(1);
+  expect(await top(), 'the slide changed under the open list').toBe(0);
+  await scroll();
+  await chip.click();
+  await expect(list).toBeHidden();
+  await chip.click();
+  expect(await top(), 'opened again').toBe(0);
+  await scroll();
+  await chip.click();
+  await show(0);
+  await chip.click();
+  expect(await top(), 'opened on another slide').toBe(0);
+});
+
+test('shows the whole warnings list without a scrollbar once there is room for it again, with scrollbars that take width', async () => {
+  launched = await launch(wideScrollbars);
+  const { app, page } = launched;
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1100, 700);
+  });
+  await longWarnings(page, 3);
+  const chip = page.getByRole('button', { name: '3 warnings' });
+  await chip.click();
+  const list = page.getByRole('list', { name: 'Warnings on this slide' });
+  const bar = () => list.evaluate((node) => (node as HTMLElement).offsetWidth - node.clientWidth - 2);
+  const canvas = await page.locator('.canvas').boundingBox();
+  if (!canvas) throw new Error('no canvas');
+  await page.mouse.move(canvas.x + 60, canvas.y + canvas.height / 2);
+  const bars: number[] = [];
+  for (let step = 0; step < 40; step += 1) {
+    const place = (await chip.boundingBox())?.y ?? 0;
+    if (place - canvas.y < 70) break;
+    await page.mouse.wheel(0, 40);
+    await expect.poll(async () => (await chip.boundingBox())?.y ?? 0).toBeLessThan(place);
+    bars.push(await bar());
+  }
+  expect(Math.max(...bars), 'the list was capped on the way').toBeGreaterThan(0);
+  expect(await bar()).toBe(0);
+  expect(await list.evaluate((node) => node.scrollHeight - node.clientHeight)).toBe(0);
+});
+
 const warningShots = join(root, 'test-results/warnings-shots');
 
 for (const count of [1, 3, 10]) {

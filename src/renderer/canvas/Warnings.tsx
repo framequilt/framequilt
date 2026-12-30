@@ -1,12 +1,12 @@
 import { TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { Layer } from '../../shared/model/types';
+import type { Id, Layer } from '../../shared/model/types';
 import type { RenderWarning } from '../engine/render';
 import { useEditorState } from '../editor';
 import { fontName, isolateName } from '../FontPicker';
 
-type Props = { warnings: RenderWarning[]; layers: readonly Layer[] };
+type Props = { slideId: Id; warnings: RenderWarning[]; layers: readonly Layer[] };
 
 // CSS px kept clear between the list and its chip, and between the list and the canvas edge or a bar over the canvas.
 const gap = 6;
@@ -15,11 +15,14 @@ const gap = 6;
 const place = (list: HTMLElement, chip: HTMLElement): void => {
   const canvas = chip.closest('.canvas');
   if (!canvas) return;
-  list.style.maxHeight = '';
+  const { scrollTop } = list;
   list.style.left = '';
+  // Measured as if no scrollbar took width, or a list once capped would stay too narrow to fit again. Lifting the cap instead
+  // would send a scrolled list to its top.
+  list.style.scrollbarWidth = 'none';
   const area = canvas.getBoundingClientRect();
   const button = chip.getBoundingClientRect();
-  const { width, height } = list.getBoundingClientRect();
+  const { width } = list.getBoundingClientRect();
   const left = Math.min(button.left, area.right - gap - width);
   let top = area.top;
   let bottom = area.bottom;
@@ -36,10 +39,13 @@ const place = (list: HTMLElement, chip: HTMLElement): void => {
   list.style.top = down ? `calc(100% + ${String(gap)}px)` : '';
   list.style.bottom = down ? '' : `calc(100% + ${String(gap)}px)`;
   list.style.left = `${String(left - button.left)}px`;
-  if (height > room) list.style.maxHeight = `${String(room)}px`;
+  list.style.maxHeight = `${String(room)}px`;
+  list.style.scrollbarWidth = '';
+  // The text wraps differently without the scrollbar, which can move the position. An equal value is not written, as that could stop a scroll.
+  if (list.scrollTop !== scrollTop) list.scrollTop = scrollTop;
 };
 
-export const Warnings = ({ warnings, layers }: Props) => {
+export const Warnings = ({ slideId, warnings, layers }: Props) => {
   const { t } = useTranslation();
   const { project } = useEditorState();
   const [open, setOpen] = useState(false);
@@ -47,6 +53,11 @@ export const Warnings = ({ warnings, layers }: Props) => {
   const chip = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const root = useRef<HTMLDivElement>(null);
+
+  // The browser keeps the position of a hidden list, and the slides share this one list.
+  useLayoutEffect(() => {
+    if (open && list.current) list.current.scrollTop = 0;
+  }, [open, slideId]);
 
   // Every render while open: a pan or zoom moves the chip, and the warnings can change.
   useLayoutEffect(() => {

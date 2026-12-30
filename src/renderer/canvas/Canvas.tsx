@@ -914,7 +914,7 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
             </button>
             {currentWarnings.length > 0 && currentSlide && (
               <div className="warnings-anchor" style={{ left: currentBox.x * view.zoom, top: currentBox.height * view.zoom + captionSpace - 12 }}>
-                <Warnings warnings={currentWarnings} layers={currentSlide.layers} />
+                <Warnings slideId={slideId} warnings={currentWarnings} layers={currentSlide.layers} />
               </div>
             )}
           </div>
