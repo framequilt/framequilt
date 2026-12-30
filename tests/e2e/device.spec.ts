@@ -293,10 +293,12 @@ for (const ratio of [1, 2])
   });
 
 test('draws a device as sharp while its tilt, glare or turn is dragged as once it is let go', async () => {
-  launched = await launch();
+  launched = await launch(['--force-device-scale-factor=1']);
   const { page } = launched;
   await openWithDevice(page);
   await button(page, 'Glare').click();
+  // At this size a device drawn as a draft would show, and it still has few enough pixels to be drawn in full during these drags.
+  await zoomTo(page, '1.5');
   for (const name of ['Tilt Y', 'Glare strength', 'Rotation']) {
     await holdSlider(page, name, 0.1);
     await settle(page);
