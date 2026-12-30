@@ -3442,16 +3442,35 @@ select {
   background: var(--accent);
   color: var(--accent-text);
 }
-.object-tint {
-  display: flex;
-  align-items: flex-end;
-  gap: 12px;
-}
-.object-tint .colour-control {
-  flex: 1;
-}
+/* Picture, name and every button share one line, which is why the picture is small and the name may be cut; the tooltip has it whole. */
 .object-actions .device-current {
-  grid-template-columns: 56px minmax(0, 1fr) auto auto;
+  grid-template-columns: 36px minmax(0, 1fr) auto auto auto;
+  column-gap: var(--space-half);
+}
+.object-actions .device-current-picture {
+  width: 36px;
+  height: 36px;
+}
+.object-actions .device-current-name {
+  display: -webkit-box;
+  font-size: var(--text-xs);
+  overflow: hidden;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.object-actions .action-button {
+  padding-inline: var(--space-1);
+}
+.object-actions .text-toggle {
+  height: 36px;
+  padding-inline: var(--space-1);
+}
+.object-actions .colour-control {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-1);
 }
 .save-element {
   align-self: flex-start;
@@ -3560,23 +3579,13 @@ select {
   pointer-events: none;
   animation: drop-in var(--motion-fast) var(--ease-out);
 }
-/* The bar may cover a quarter of the section, and in full it is about 206px high. The button beside it names the colour. */
+/* The bar may cover a quarter of the section. */
 .section-body:has(.object-actions) {
   container-type: size;
 }
 @container (max-height: 824px) {
   .object-actions {
     gap: var(--space-half);
-    padding-block: 6px var(--space-half);
-  }
-  .object-actions .device-current {
-    grid-template-columns: 36px minmax(0, 1fr) auto auto;
-  }
-  .object-actions .device-current-picture {
-    width: 36px;
-    height: 36px;
-  }
-  .object-actions .colour-control .field-label {
-    display: none;
+    padding-block: 6px;
   }
 }

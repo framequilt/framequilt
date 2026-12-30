@@ -1,4 +1,4 @@
-import { Replace, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatHex, parseColour } from '../shared/colour';
@@ -155,6 +155,7 @@ export const ObjectsTab = ({ add }: { add: AddLayer }) => {
   const found = useMemo(() => searchElements(objects, query), [query]);
   const [first] = shown;
   const current = first && shown.every((layer) => layer.packId === first.packId && layer.elementId === first.elementId) ? objectOf(first) : undefined;
+  const shownName = layers.length > 1 ? t('section.elements.selectedObject', { count: layers.length }) : (current?.name ?? layers[0]?.name);
   const tints = shown.flatMap((layer) => (layer.tint === undefined ? [] : [layer.tint]));
   const tint = shared(shown.map((layer) => layer.tint ?? ''));
   const tintOn = pressed(shown.map((layer) => layer.tint !== undefined));
@@ -234,7 +235,7 @@ export const ObjectsTab = ({ add }: { add: AddLayer }) => {
           <LockedNote count={locked} />
           <div className="device-current">
             <span className="device-current-picture">{current && <LayerPicture layer={{ ...newElementLayer(pictureDesign, current.packId, current), ...(tint ? { tint } : {}) }} pictureKey={`object ${current.packId} ${current.id} ${tint ?? ''}`} width={56} height={56} />}</span>
-            <span className="device-current-name">{layers.length > 1 ? t('section.elements.selectedObject', { count: layers.length }) : (current?.name ?? layers[0]?.name)}</span>
+            <span className="device-current-name" title={shownName}>{shownName}</span>
             <button
               type="button"
               className="action-button"
@@ -246,15 +247,9 @@ export const ObjectsTab = ({ add }: { add: AddLayer }) => {
                 if (!replacing) announce(t('section.elements.replaceHint'));
               }}
             >
-              <Replace size={16} strokeWidth={1.75} aria-hidden="true" />
               {t('section.elements.replace')}
             </button>
             <SaveElement compact />
-          </div>
-          <p id="object-replace-hint" className="section-hint">
-            {replacing ? t('section.elements.replaceHint') : ''}
-          </p>
-          <div className="object-tint">
             <Toggle
               label={t('section.elements.tint')}
               on={tintOn}
@@ -264,7 +259,12 @@ export const ObjectsTab = ({ add }: { add: AddLayer }) => {
                 else setTint((layer) => layer.tint ?? defaultTint);
               }}
             />
-            {tintOn === true && (
+          </div>
+          <p id="object-replace-hint" className="section-hint">
+            {replacing ? t('section.elements.replaceHint') : ''}
+          </p>
+          {tintOn === true && (
+            <>
               <ColourControl
                 label={t('section.elements.tintColour')}
                 value={shared(tints.map((tint) => withStrength(tint, 1)))}
@@ -273,18 +273,16 @@ export const ObjectsTab = ({ add }: { add: AddLayer }) => {
                   setTint((layer) => withStrength(colour, strengthOf(layer.tint ?? defaultTint)), gestureId);
                 }}
               />
-            )}
-          </div>
-          {tintOn === true && (
-            <PercentField
-              label={t('section.elements.tintStrength')}
-              field="opacity"
-              value={sharedValue(tints.map(strengthOf), 2) ?? 1}
-              disabled={disabled}
-              onChange={(strength, gestureId) => {
-                setTint((layer) => withStrength(layer.tint ?? defaultTint, strength), gestureId);
-              }}
-            />
+              <PercentField
+                label={t('section.elements.tintStrength')}
+                field="opacity"
+                value={sharedValue(tints.map(strengthOf), 2) ?? 1}
+                disabled={disabled}
+                onChange={(strength, gestureId) => {
+                  setTint((layer) => withStrength(layer.tint ?? defaultTint, strength), gestureId);
+                }}
+              />
+            </>
           )}
         </section>
       )}

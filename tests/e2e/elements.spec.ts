@@ -620,7 +620,11 @@ for (const { name, args, area, content } of [
       await open(page, section);
       await check(section);
       await button(page, tile).click();
-      if (section === 'Objects') await button(page, 'Tint').click();
+      if (section === 'Objects') {
+        const middle = async (name: string): Promise<number> => button(page, name).evaluate((node) => { const box = node.getBoundingClientRect(); return Math.round(box.top + box.height / 2); });
+        expect(Math.abs((await middle('Tint')) - (await middle('Replace'))), 'Tint on the line of Replace').toBeLessThanOrEqual(1);
+        await button(page, 'Tint').click();
+      }
       await check(`${section}, one selected`);
       if (section === 'Objects') await barLeavesRoom(page, 0.25);
     }
