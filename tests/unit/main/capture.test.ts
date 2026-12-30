@@ -40,7 +40,8 @@ const fakeSystem = (runs: ToolRun[], more: Partial<CaptureSystem> = {}) => {
 describe('capture from the Simulator', () => {
   let temp = '';
   beforeEach(() => {
-    temp = realpathSync(mkdtempSync(join(tmpdir(), 'framequilt-capture-test-')));
+    // native: Windows can give the temp folder a short name, which only the native call writes out in full, as the app does.
+    temp = realpathSync.native(mkdtempSync(join(tmpdir(), 'framequilt-capture-test-')));
     for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, temp);
   });
   afterEach(() => {

@@ -276,8 +276,8 @@ describe('createFolderWatch', () => {
   });
 
   it('skips a name that reads like a path, where a system allows one', async () => {
-    if (process.platform === 'win32') expect(() => { write('up\\..\\x.png'); }).toThrow();
-    else write('up\\..\\x.png');
+    // A backslash separates folders on Windows, so no file can have this name there.
+    if (process.platform !== 'win32') write('up\\..\\x.png');
     write('plain.png');
     expect(await settle()).toEqual(['plain.png']);
   });
