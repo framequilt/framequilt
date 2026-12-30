@@ -9,6 +9,17 @@ const isSettingsPatch = new Ajv().compile<SettingsPatch>(settingsSchema);
 
 export const isMissing = (error: unknown): boolean => error instanceof Error && 'code' in error && error.code === 'ENOENT';
 
+/** Resolves once `work`, which must not reject, has settled, or after limitMs, whichever comes first. */
+export const settledWithin = (work: Promise<unknown>, limitMs: number): Promise<void> => {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, limitMs);
+  });
+  return Promise.race([work.then(() => undefined), limit]).finally(() => {
+    clearTimeout(timer);
+  });
+};
+
 type Loaded = { settings: Settings; writable: boolean };
 
 const parse = (text: string): SettingsPatch | undefined => {
@@ -62,14 +73,6 @@ export const createSettingsStore = async (file: string): Promise<SettingsStore> 
       );
       return update;
     },
-    flush: (limitMs) => {
-      let timer: NodeJS.Timeout | undefined;
-      const limit = new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, limitMs);
-      });
-      return Promise.race([writes, limit]).finally(() => {
-        clearTimeout(timer);
-      });
-    },
+    flush: (limitMs) => settledWithin(writes, limitMs),
   };
 };

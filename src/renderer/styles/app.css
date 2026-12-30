@@ -3406,6 +3406,7 @@ select {
   padding-inline: 4px;
   overflow: hidden;
   overflow-wrap: normal;
+  text-overflow: ellipsis;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }

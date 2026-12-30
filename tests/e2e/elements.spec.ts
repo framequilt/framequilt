@@ -874,12 +874,12 @@ const save = async (page: Page, name: string): Promise<void> => {
   await expect(announcement(page)).toHaveText(`${name} saved to Stickers.`);
 };
 /** Starts the app on a new profile whose file of saved elements holds `content`. */
-const launchWith = async (content: string): Promise<{ page: Page; file: string }> => {
+const launchWith = async (content: string, args: string[] = []): Promise<{ page: Page; file: string }> => {
   const userData = await realpath(await mkdtemp(join(tmpdir(), 'framequilt-e2e-')));
   await mkdir(join(userData, 'elements'));
   const file = join(userData, 'elements', 'mine.json');
   await writeFile(file, content);
-  launched = await launch([], userData);
+  launched = await launch(args, userData);
   return { page: launched.page, file };
 };
 const savedStar = { id: '00000000-0000-4000-8000-000000000001', name: 'Star', type: 'shape', kind: 'star', fill: '#E8590C', x: 0, y: 0, w: 528, h: 502, rotation: 0, opacity: 1, locked: false, hidden: false };
@@ -1131,3 +1131,28 @@ test('says that Stickers is full when it holds the most elements it can', async 
   await open(page, 'Stickers');
   await expect(stickerNames(page)).toHaveCount(100);
 });
+
+for (const { name, args } of [
+  { name: 'as the system draws it', args: [] },
+  { name: 'at one pixel per point with scrollbars that take width', args: ['--force-device-scale-factor=1', ...wideScrollbars] },
+]) {
+  test(`ends a long one-word name in Stickers in an ellipsis and keeps it whole as the title, ${name}`, async () => {
+    const long = 'Donaudampfschifffahrtsgesellschaft';
+    // Enough to scroll.
+    const elements = Array.from({ length: 30 }, (_, index) => ({ ...savedStar, id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, name: index === 0 ? long : 'Star' }));
+    const { page } = await launchWith(JSON.stringify({ version: 1, elements }), args);
+    await open(page, 'Stickers');
+    await expect(sticker(page, long)).toHaveAttribute('title', long);
+    const label = stickerNames(page).first();
+    await expect(label).toHaveText(long);
+    await settle(page);
+    const [box, tile] = [await label.boundingBox(), await sticker(page, long).boundingBox()];
+    if (!box || !tile) throw new Error('no tile');
+    expect(box.x).toBeGreaterThanOrEqual(tile.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(tile.x + tile.width);
+    // Only the picture shows whether the ellipsis is drawn: without one it is the same as a name cut hard.
+    const drawn = await label.screenshot();
+    await label.evaluate((node) => { node.style.textOverflow = 'clip'; });
+    expect(drawn.equals(await label.screenshot())).toBe(false);
+  });
+}

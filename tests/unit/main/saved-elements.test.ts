@@ -117,6 +117,56 @@ describe('saved elements', () => {
     expect(await readdir(join(dir, 'elements'))).toEqual(['mine.json']);
   });
 
+  // Keys that are numbers, as only such an entry overflows the stack when it is written.
+  const nested = (depth: number): string => `${'{"1":'.repeat(depth)}0${'}'.repeat(depth)}`;
+  it('never writes to a file with an entry nested too deeply to be written back, and says that it cannot be read', async () => {
+    const content = `{"version":1,"elements":[${JSON.stringify(star)},${nested(150_000)}]}`;
+    await writeFile(file, content);
+    const store = createSavedElementStore(file);
+    expect(await store.save(badge)).toEqual({ unreadable: true });
+    expect(await store.remove(star.id)).toEqual({ unreadable: true });
+    expect(await store.list()).toEqual({ unreadable: true });
+    expect(await readFile(file, 'utf8')).toBe(content);
+  });
+
+  it('keeps an entry that is nested a little deeper than an element as any other bad one', async () => {
+    await writeFile(file, `{"version":1,"elements":[${JSON.stringify(star)},${nested(20)}]}`);
+    const store = createSavedElementStore(file);
+    expect(await store.save(badge)).toMatchObject({ skipped: 1 });
+    expect(await readFile(file, 'utf8')).toContain(nested(20));
+  });
+
+  it('lists no more elements than the count when the file holds more, and keeps the rest in the file', async () => {
+    const all = Array.from({ length: savedElementLimits.count + 1 }, (_, index) => ({ ...star, id: id(index) }));
+    await writeFile(file, fileOf(all));
+    const store = createSavedElementStore(file);
+    expect(await store.list()).toEqual({ elements: all.slice(0, -1), skipped: 1 });
+    expect(await store.remove(id(0))).toEqual({ elements: all.slice(1), skipped: 0 });
+  });
+
+  it.each<[string, (store: ReturnType<typeof createSavedElementStore>) => Promise<unknown>, string[]]>([
+    ['save', (store) => store.save(star), ['Star', 'Trophy', 'Rank']],
+    ['removal', (store) => store.remove(badge.id), ['Trophy']],
+  ])('waits for a %s still being written, up to the flush limit', async (_name, change, left) => {
+    await writeFile(file, fileOf([trophy, badge]));
+    const store = createSavedElementStore(file);
+    let finish = (): void => undefined;
+    const held = new Promise<void>((resolve) => { finish = resolve; });
+    const real = vi.mocked(writeFileAtomic).getMockImplementation();
+    vi.mocked(writeFileAtomic).mockImplementationOnce(async (target, data) => {
+      await held;
+      await real?.(target, data);
+    });
+    void change(store);
+    let flushed = false;
+    const flush = store.flush(60_000).then(() => { flushed = true; });
+    await store.flush(20);
+    expect(flushed).toBe(false);
+    finish();
+    await flush;
+    expect(await names()).toEqual(left);
+  });
+
   it('writes the file atomically, and goes on after a write that failed', async () => {
     const store = createSavedElementStore(file);
     await store.save(star);

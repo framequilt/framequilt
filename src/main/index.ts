@@ -109,12 +109,13 @@ const start = async (): Promise<void> => {
   const store = await createSettingsStore(join(app.getPath('userData'), 'settings.json'));
   nativeTheme.themeSource = store.get().appearance;
   installMenu();
+  const savedElements = createSavedElementStore(join(app.getPath('userData'), 'elements', 'mine.json'));
 
   let flushed = false;
   app.on('will-quit', (event) => {
     if (flushed) return;
     event.preventDefault();
-    void store.flush(quitFlushLimitMs).then(() => {
+    void Promise.all([store.flush(quitFlushLimitMs), savedElements.flush(quitFlushLimitMs)]).then(() => {
       flushed = true;
       app.quit();
     });
@@ -141,7 +142,6 @@ const start = async (): Promise<void> => {
   });
   registerHandler(ipcMain, isTrustedSender, 'svg:rasterise', rasteriseSvg);
   registerHandler(ipcMain, isTrustedSender, 'heic:decode', (bytes) => decodeHeic(bytes));
-  const savedElements = createSavedElementStore(join(app.getPath('userData'), 'elements', 'mine.json'));
   registerHandler(ipcMain, isTrustedSender, 'elements:list', savedElements.list);
   registerHandler(ipcMain, isTrustedSender, 'elements:save', savedElements.save);
   registerHandler(ipcMain, isTrustedSender, 'elements:remove', ({ id }) => savedElements.remove(id));
