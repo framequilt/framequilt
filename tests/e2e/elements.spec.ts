@@ -6,7 +6,7 @@ import type { BadgeLayer, ElementLayer, Layer, Project, ShapeLayer } from '../..
 import { pauseClock } from './clock';
 import { holdKey } from './keys';
 import { close, editorStore, launch, type Launched } from './launch';
-import { settle, zoomSettled } from './settle';
+import { expectPicture, settle, zoomSettled } from './settle';
 
 let launched: Launched | undefined;
 
@@ -57,7 +57,7 @@ const oneStep = async (page: Page, act: () => Promise<void>): Promise<void> => {
   await expect.poll(() => picture(page)).not.toBe(shown);
   await undo(page).click();
   expect(await project(page)).toEqual(before);
-  await expect.poll(() => picture(page)).toBe(shown);
+  await expectPicture(() => picture(page), shown, 'the undo brings back the slide picture from before the step');
   await redo(page).click();
   expect(await project(page)).toEqual(after);
 };
@@ -357,7 +357,7 @@ test('draws a layer that spans on the neighbouring slide too, and says why one i
   expect(await last(page, 'shape')).toMatchObject({ spanSlides: true });
   await expect.poll(() => picture(page, 1)).not.toBe(empty);
   await undo(page).click();
-  await expect.poll(() => picture(page, 1)).toBe(empty);
+  await expectPicture(() => picture(page, 1), empty, 'the undo brings back the empty picture of the second slide');
   await redo(page).click();
   expect(await last(page, 'shape')).toMatchObject({ spanSlides: true });
 
@@ -693,7 +693,7 @@ test('draws a tint softer while it is dragged, and as sharp as ever once it is l
   await undo(page).click();
   await expect.poll(() => picture(page)).not.toBe(released);
   await redo(page).click();
-  await expect.poll(() => picture(page)).toBe(released);
+  await expectPicture(() => picture(page), released, 'the redo draws the picture from after the drag again');
 });
 
 test('shows the selected object in its bar as the slide does, with its tint', async () => {
@@ -708,7 +708,7 @@ test('shows the selected object in its bar as the slide does, with its tint', as
   await expect.poll(shown).not.toBe(plain);
   await expect.poll(async () => (await shown()).length).toBeGreaterThan(1000);
   await button(page, 'Tint').click();
-  await expect.poll(shown).toBe(plain);
+  await expectPicture(shown, plain, 'the bar shows the object without its tint again');
 });
 
 test('leaves Escape to a dialog, a popover or a menu above the panel, and goes on waiting for a replacement', async () => {
@@ -926,7 +926,7 @@ test('keeps a shape, a badge and a tinted object across a restart, and each plac
     const copies = await layers(page);
     expect(copies).toEqual([{ ...originals[index], id: expect.any(String) as unknown }]);
     expect(copies[0]?.id).not.toBe(originals[index]?.id);
-    await expect.poll(() => picture(page), tile).toBe(pictures[index]);
+    await expectPicture(() => picture(page), pictures[index] ?? '', `${tile} placed again draws the picture from before it was saved`);
     await undo(page).click();
   }
 });

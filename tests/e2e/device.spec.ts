@@ -5,7 +5,7 @@ import { pauseClock } from './clock';
 import { addPictures, chooseDrawnFiles, drawFiles } from './images';
 import { holdKey } from './keys';
 import { close, editorStore, launch, type Launched } from './launch';
-import { settle, zoomSettled } from './settle';
+import { expectPicture, settle, zoomSettled } from './settle';
 
 let launched: Launched | undefined;
 
@@ -266,7 +266,7 @@ for (const ratio of [1, 2])
     await undo(page).click();
     await expect.poll(() => picture(page)).not.toBe(released);
     await redo(page).click();
-    await expect.poll(() => picture(page)).toBe(released);
+    await expectPicture(() => picture(page), released, 'the redo draws the picture from after the drag again');
   });
 
 test('draws a device as sharp while its tilt, glare or turn is dragged as once it is let go', async () => {

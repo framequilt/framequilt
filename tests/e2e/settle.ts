@@ -1,4 +1,5 @@
-import { expect, type Page } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
 
 /** Resolves after two animation frames, once the page has laid out and painted the last change. */
 export const settle = (page: Page) =>
@@ -24,6 +25,23 @@ export const zoomSettled = async (page: Page) => {
     });
   await expect.poll(drawnForZoom, { message: 'the current slide picture is drawn for the zoom shown' }).toBe(true);
   await settle(page);
+};
+
+/** Waits until the PNG data URL that `read` gives is exactly `wanted`. A failure attaches the last picture read and the wanted one. */
+export const expectPicture = async (read: () => Promise<string>, wanted: string, message: string): Promise<void> => {
+  let seen = '';
+  try {
+    // toBe on the URLs themselves builds a text diff at each early read, which can outlast the poll.
+    await expect.poll(async () => (seen = await read()) === wanted, { message }).toBe(true);
+  } catch (error) {
+    for (const [name, url] of [['last picture read', seen], ['wanted picture', wanted]] as const) {
+      // As a file, so the list reporter prints where it is; it does not name a picture attached as a body.
+      const path = test.info().outputPath(`${name}.png`);
+      await writeFile(path, Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'));
+      await test.info().attach(name, { path, contentType: 'image/png' });
+    }
+    throw error;
+  }
 };
 
 // Runs in the page, so it must not use anything from this module.
