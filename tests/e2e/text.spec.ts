@@ -1009,8 +1009,12 @@ test('scrolls the focused warnings list with the arrow keys without nudging the 
   await page.keyboard.press('Tab');
   const list = page.getByRole('list', { name: 'Warnings on this slide' });
   await expect(list).toBeFocused();
-  for (let press = 0; press < 5; press += 1) await page.keyboard.press('ArrowDown');
-  await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+  await settle(page);
+  // Chromium can drop a key's scroll, on any page, when no frame comes while it runs; the next press then scrolls.
+  await expect.poll(async () => {
+    await page.keyboard.press('ArrowDown');
+    return list.evaluate((node) => node.scrollTop);
+  }).toBeGreaterThan(0);
   await page.keyboard.press('Shift+ArrowDown');
   await page.keyboard.press('ArrowRight');
   await settle(page);
@@ -1132,6 +1136,27 @@ test('shows the whole warnings list without a scrollbar once there is room for i
   expect(await list.evaluate((node) => node.scrollHeight - node.clientHeight)).toBe(0);
 });
 
+test('scrolls the focused warnings list on the first press of a key', async () => {
+  // A scroll without animation, which no late frame can drop.
+  launched = await launch(['--disable-smooth-scrolling']);
+  const { page } = launched;
+  await longWarnings(page, 30);
+  const chip = page.getByRole('button', { name: '30 warnings' });
+  const list = page.getByRole('list', { name: 'Warnings on this slide' });
+  const press = async (key: string) => {
+    await chip.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await expect(list).toBeFocused();
+    await page.keyboard.press(key);
+  };
+  await press('ArrowDown');
+  await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+  await page.keyboard.press('Escape');
+  await press('End');
+  await expect.poll(() => list.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(1);
+});
+
 const warningShots = join(root, 'test-results/warnings-shots');
 
 for (const count of [1, 3, 10]) {
@@ -1166,13 +1191,21 @@ for (const count of [1, 3, 10]) {
       // Chromium drops a scroll key that comes after the last frame of a key's scroll and before its scrollend, on any page.
       const scroll = await list.evaluateHandle((node) => {
         const state = { rested: node.scrollHeight <= node.clientHeight };
-        node.addEventListener('scrollend', () => { state.rested = true; }, { once: true });
+        // A dropped scroll ends too, short of the end of the list.
+        node.addEventListener('scrollend', () => { state.rested ||= node.scrollHeight - node.clientHeight - node.scrollTop < 1; });
         return state;
       });
-      await page.keyboard.press('End');
+      // It can also drop a key's scroll when no frame comes while it runs; the next press then scrolls.
+      await expect.poll(async () => {
+        await page.keyboard.press('End');
+        return list.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
+      }).toBeLessThan(1);
       await expect(items.last()).toBeInViewport({ ratio: 1 });
       await expect.poll(() => scroll.evaluate(({ rested }) => rested), { message: 'the scroll to the end of the list has ended' }).toBe(true);
-      await page.keyboard.press('Home');
+      await expect.poll(async () => {
+        await page.keyboard.press('Home');
+        return list.evaluate((node) => node.scrollTop);
+      }).toBe(0);
       await expect(items.first()).toBeInViewport({ ratio: 1 });
       await page.keyboard.press('Escape');
       await expect(list).toBeHidden();
