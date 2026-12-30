@@ -58,6 +58,16 @@ export type WatchedFile = { name: string; bytes: Uint8Array<ArrayBuffer> | null 
 
 export type FolderUpdate = { folder: WatchedFolder | null; file: WatchedFile | null };
 
+export const captureSources = ['simulator', 'android'] as const;
+export type CaptureSource = (typeof captureSources)[number];
+
+const captureRefusals = ['no-tool', 'no-device', 'several-devices', 'not-allowed', 'too-slow', 'failed'] as const;
+/** Why there is no screenshot: the tool is not installed, there is not exactly one device, the device has not allowed this computer, the
+ * time limit, or anything else. */
+export type CaptureRefusal = (typeof captureRefusals)[number];
+
+export type Capture = { png: Uint8Array<ArrayBuffer> } | { refused: CaptureRefusal };
+
 export type IpcErrorCode = 'invalid-payload' | 'internal';
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: { code: IpcErrorCode; message: string } };
@@ -80,6 +90,8 @@ export type IpcContract = {
   /** Looks at the folder again; `nothingNew` is true when no new or changed file was seen. */
   'folder:refresh': { request: null; response: { nothingNew: boolean } };
   'folder:stop': { request: null; response: null };
+  /** Takes one screenshot of the one booted simulator or connected device. */
+  'capture:take': { request: CaptureSource; response: Capture };
 };
 
 export type InvokeChannel = keyof IpcContract;
@@ -151,6 +163,7 @@ export const payloadSchemas = {
   'folder:next': noPayload,
   'folder:refresh': noPayload,
   'folder:stop': noPayload,
+  'capture:take': { enum: captureSources },
 } as const satisfies Record<InvokeChannel, SchemaObject>;
 
 /** The base name of a file that is not hidden; a name with a separator of any system is none. */
@@ -163,7 +176,7 @@ const watchedFolderSchema = {
   properties: { id: { type: 'integer' }, name: { type: 'string', pattern: '^[^/\\\\]*$' }, state: { enum: ['watching', 'gone', 'too-many'] } },
 } as const satisfies SchemaObject;
 
-/** Answers that must never carry a path to the page; main checks them before they leave. */
+/** Answers that must never carry a path, or the words of a tool, to the page; main checks them before they leave. */
 export const answerSchemas: Partial<Record<InvokeChannel, SchemaObject>> = {
   'folder:choose': { anyOf: [{ type: 'null' }, watchedFolderSchema] },
   'folder:next': {
@@ -179,6 +192,12 @@ export const answerSchemas: Partial<Record<InvokeChannel, SchemaObject>> = {
         ],
       },
     },
+  },
+  'capture:take': {
+    anyOf: [
+      { type: 'object', additionalProperties: false, required: ['png'], properties: { png: { uint8Array: true } } },
+      { type: 'object', additionalProperties: false, required: ['refused'], properties: { refused: { enum: captureRefusals } } },
+    ],
   },
 };
 
@@ -200,6 +219,7 @@ export type FramequiltApi = {
   nextFolderFile: Invoke<'folder:next'>;
   refreshFolder: Invoke<'folder:refresh'>;
   stopFolder: Invoke<'folder:stop'>;
+  takeCapture: Invoke<'capture:take'>;
   /** Returns a function that removes the listener. */
   onFolderNews: (listener: () => void) => () => void;
   /** Returns a function that removes the listener. */

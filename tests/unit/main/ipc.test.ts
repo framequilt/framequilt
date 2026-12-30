@@ -1,5 +1,5 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createHandler, registerHandler } from '../../../src/main/ipc';
 
 describe('createHandler', () => {
@@ -136,6 +136,17 @@ describe('createHandler', () => {
   ])('sends no answer with %s', async (_name, folder) => {
     expect(await createHandler('folder:choose', () => folder)(null)).toMatchObject({ ok: false, error: { code: 'internal' } });
     expect(await createHandler('folder:next', () => ({ folder, file: null }))(null)).toMatchObject({ ok: false, error: { code: 'internal' } });
+  });
+
+  it.each([['another word', 'watch'], ['a list of arguments', ['simulator', '--display=1']], ['an object', { source: 'android', path: '/bin/sh' }], ['nothing', null]])('starts no capture for %s', async (_name, payload) => {
+    const captured = vi.fn(() => ({ refused: 'failed' as const }));
+    expect(await createHandler('capture:take', captured)(payload)).toMatchObject({ ok: false, error: { code: 'invalid-payload' } });
+    expect(captured).not.toHaveBeenCalled();
+  });
+
+  it('sends the page no words of a capture tool', async () => {
+    const answer = { refused: 'failed' as const, errors: '/Users/me/adb: closed' };
+    expect(await createHandler('capture:take', () => answer)('android')).toMatchObject({ ok: false, error: { code: 'internal' } });
   });
 
   it('turns a thrown error into an internal error without its details', async () => {

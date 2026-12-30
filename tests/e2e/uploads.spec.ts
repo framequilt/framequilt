@@ -961,6 +961,241 @@ test('draws only the tiles near the visible part, so 150 pictures of 1000 by 100
   await expect(named).toHaveText(selectedName);
 });
 
+test.describe('a capture', () => {
+  type Answer = { output?: string; code?: number; errors?: string };
+  type Call = { path: string; args: string[]; shell: boolean; env: string[] };
+  type ToolsWindow = { captureTools: { calls: Call[]; requests: number; answers: Answer[]; waiting: unknown[]; release: (answer: Answer) => void } };
+  const adbName = process.platform === 'win32' ? 'adb.exe' : 'adb';
+  let sdk = '';
+  test.beforeEach(async () => {
+    sdk = await mkdtemp(join(tmpdir(), 'framequilt-sdk-'));
+    await mkdir(join(sdk, 'platform-tools'));
+    await writeFile(join(sdk, 'platform-tools', adbName), '', { mode: 0o755 });
+  });
+  test.afterEach(async () => {
+    await rm(sdk, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  const launchWithTools = async (args: string[] = []) => {
+    launched = await launch(args, undefined, { preload: join(import.meta.dirname, 'capture-tools.js'), env: { ANDROID_HOME: sdk } });
+    await uploadsTab(launched.page).click();
+    return launched;
+  };
+  const answerTools = ({ app }: Launched, ...answers: Answer[]) =>
+    app.evaluate((_electron, next) => {
+      (globalThis as unknown as ToolsWindow).captureTools.answers.push(...next);
+    }, answers);
+  const releaseTool = ({ app }: Launched, answer: Answer) =>
+    app.evaluate((_electron, next) => {
+      (globalThis as unknown as ToolsWindow).captureTools.release(next);
+    }, answer);
+  const calls = ({ app }: Launched) => app.evaluate(() => (globalThis as unknown as ToolsWindow).captureTools.calls);
+  const waiting = ({ app }: Launched) => app.evaluate(() => (globalThis as unknown as ToolsWindow).captureTools.waiting.length);
+  const screenshot = async (page: Page, colour?: string): Promise<Answer> => {
+    const [file] = await pngFiles(page, [phone('any.png', colour)]);
+    return { output: file?.buffer.toString('base64') ?? '' };
+  };
+  const row = (page: Page) => page.getByRole('group', { name: 'Capture from' });
+  const fromAndroid = (page: Page) => row(page).getByRole('button', { name: 'Capture from Android device', exact: true });
+  const fromSimulator = (page: Page) => row(page).getByRole('button', { name: 'Capture from Simulator', exact: true });
+  const announcement = (page: Page) => page.getByTestId('announcement');
+  const booted = (count: number): Answer => ({ output: Buffer.from(JSON.stringify({ devices: { iOS: Array.from({ length: count }, () => ({ state: 'Booted' })) } })).toString('base64') });
+  const noDevice: Answer = { code: 1, errors: 'adb: no devices/emulators found at /Users/pat' };
+  const noDeviceText = 'No Android device is connected. Connect one with USB debugging turned on, or start an emulator, and capture again.';
+
+  test('offers the Simulator on macOS only, and runs no tool before a press', async () => {
+    const app = await launchWithTools();
+    await expect(row(app.page).getByRole('button')).toHaveText(onMac ? ['Simulator', 'Android device'] : ['Android device']);
+    await expect(fromSimulator(app.page)).toHaveCount(onMac ? 1 : 0);
+    await settle(app.page);
+    expect(await calls(app)).toEqual([]);
+  });
+
+  for (const { system, agent, names } of [
+    { system: 'macOS', agent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', names: ['Capture from Simulator', 'Capture from Android device'] },
+    { system: 'Windows', agent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', names: ['Capture from Android device'] },
+    { system: 'Linux', agent: 'Mozilla/5.0 (X11; Linux x86_64)', names: ['Capture from Android device'] },
+  ]) {
+    test(`offers ${String(names.length)} of the two captures to a page on ${system}`, async () => {
+      const { page } = await launchWithTools();
+      await page.addInitScript((value) => {
+        Object.defineProperty(navigator, 'userAgent', { get: () => value });
+      }, agent);
+      await page.reload();
+      await uploadsTab(page).click();
+      expect(await page.evaluate(() => navigator.userAgent)).toBe(agent);
+      const buttons = row(page).getByRole('button');
+      await expect(buttons).toHaveCount(names.length);
+      for (const [index, name] of names.entries()) await expect(buttons.nth(index)).toHaveAccessibleName(name);
+    });
+  }
+
+  test('ends a tool that still runs when the app quits', async () => {
+    test.skip(process.platform === 'win32', 'A script cannot stand in for a program there');
+    const pidFile = join(sdk, 'pid');
+    // It ends by itself within a minute, so a test that fails leaves nothing for long.
+    await writeFile(join(sdk, 'platform-tools', adbName), `#!/bin/sh\necho $$ > '${pidFile}'\nexec /bin/sleep 60\n`, { mode: 0o755 });
+    const app = await launch([], undefined, { env: { ANDROID_HOME: sdk } });
+    launched = app;
+    await uploadsTab(app.page).click();
+    await fromAndroid(app.page).click();
+    const readPid = () => readFile(pidFile, 'utf8').then(Number, () => 0);
+    await expect.poll(readPid).toBeGreaterThan(0);
+    const pid = await readPid();
+    const runs = () => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    expect(runs()).toBe(true);
+    launched = undefined;
+    await close(app);
+    await expect.poll(runs).toBe(false);
+  });
+
+  test('brings the picture of an Android device into the library as one undo step, and knows the same picture again', async () => {
+    const app = await launchWithTools();
+    const { page } = app;
+    const picture = await screenshot(page);
+    await answerTools(app, picture, picture, await screenshot(page, '#00AA55'));
+    await fromAndroid(page).click();
+    await expect(tiles(page)).toHaveCount(1);
+    await expect(announcement(page)).toHaveText('1 image added');
+    await expect(undo(page)).toHaveAccessibleName('Undo Add image');
+    const [call] = await calls(app);
+    expect(call).toMatchObject({ path: join(sdk, 'platform-tools', adbName), args: ['exec-out', 'screencap', '-p'], shell: false });
+    await fromAndroid(page).click();
+    await expect(announcement(page)).toHaveText('1 image was already in the project');
+    await fromAndroid(page).click();
+    await expect(tiles(page)).toHaveCount(2);
+    expect((await project(page)).assets.map(({ name }) => name)).toEqual(['Android capture.png', 'Android capture.png']);
+    await undo(page).click();
+    await expect(tiles(page)).toHaveCount(1);
+  });
+
+  test('brings the picture of the one booted simulator into the library, and asks for one when several are booted', async () => {
+    test.skip(!onMac, 'Only macOS has the Simulator');
+    const app = await launchWithTools();
+    const { page } = app;
+    await answerTools(app, booted(2), booted(1), await screenshot(page));
+    await fromSimulator(page).click();
+    await expect(row(page)).toContainText('Several simulators are running.');
+    await fromSimulator(page).click();
+    await expect(tiles(page)).toHaveCount(1);
+    await expect(row(page)).not.toContainText('Several simulators');
+    expect((await project(page)).assets.map(({ name }) => name)).toEqual(['Simulator capture.png']);
+    expect((await calls(app)).map(({ path, shell }) => ({ path, shell }))).toEqual([1, 2, 3].map(() => ({ path: '/usr/bin/xcrun', shell: false })));
+  });
+
+  test('is busy while a capture runs, keeps the focus, and starts nothing on a second press or a held key', async () => {
+    const app = await launchWithTools();
+    const { page } = app;
+    await fromAndroid(page).focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => waiting(app)).toBe(1);
+    await expect(fromAndroid(page)).toHaveAttribute('aria-busy', 'true');
+    await expect(fromAndroid(page)).toBeFocused();
+    await expect(announcement(page)).toHaveText('Capturing from the Android device');
+    await page.keyboard.press('Enter');
+    await fromAndroid(page).dispatchEvent('click');
+    await page.keyboard.down('Enter');
+    await releaseTool(app, await screenshot(page));
+    await expect(tiles(page)).toHaveCount(1);
+    await expect(fromAndroid(page)).toHaveAttribute('aria-busy', 'false');
+    // A key that is still down repeats.
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await settle(page);
+    expect(await calls(app)).toHaveLength(1);
+    // Main would share one run between two requests, so the page's own guard shows only here.
+    expect(await app.app.evaluate(() => (globalThis as unknown as ToolsWindow).captureTools.requests)).toBe(1);
+    await expect(fromAndroid(page)).toBeFocused();
+  });
+
+  test('shows and says why there is no picture, without the words of the tool, and stays usable', async () => {
+    const app = await launchWithTools();
+    const { page } = app;
+    await answerTools(app, noDevice, { output: Buffer.from('screencap: not found').toString('base64') }, await screenshot(page));
+    await fromAndroid(page).click();
+    await expect(row(page)).toContainText(noDeviceText);
+    await expect(announcement(page)).toHaveText(noDeviceText);
+    expect(await page.content()).not.toContain('/Users/pat');
+    // Still there after a look at another section.
+    await page.getByRole('tab', { name: 'Layers' }).click();
+    await uploadsTab(page).click();
+    await expect(row(page)).toContainText(noDeviceText);
+    await fromAndroid(page).click();
+    await expect(row(page)).toContainText('The Android device gave no screenshot.');
+    await fromAndroid(page).click();
+    await expect(tiles(page)).toHaveCount(1);
+    await expect(row(page).locator('.background-note')).toHaveCount(0);
+  });
+
+  test('takes no program, argument, path or device from the page', async () => {
+    const app = await launchWithTools();
+    const tried = await app.page.evaluate(() => {
+      const { takeCapture } = (window as unknown as { framequilt: { takeCapture: (request: unknown) => Promise<{ ok: boolean }> } }).framequilt;
+      return Promise.all(['/bin/sh', ['android', '-s', 'other'], { source: 'android', path: '/bin/sh' }, null].map(takeCapture));
+    });
+    expect(tried.map(({ ok }) => ok)).toEqual([false, false, false, false]);
+    expect(await calls(app)).toEqual([]);
+  });
+
+  const wideBars = onMac ? ['-AppleShowScrollBars', 'Always'] : [];
+  const plain = ['--force-device-scale-factor=1', ...wideBars];
+  for (const { name, args, size } of [
+    { name: '1100 by 668', args: [], size: [1100, 668] },
+    { name: '1100 by 668 at scale factor 1', args: plain, size: [1100, 668] },
+    { name: '1084 by 655 at scale factor 1', args: plain, size: [1084, 655] },
+    { name: '1280 by 873 at scale factor 1', args: plain, size: [1280, 873] },
+  ] as const) {
+    test(`shows its controls and message whole on a page of ${name}, in dark and light`, async () => {
+      const app = await launchWithTools([...args]);
+      const { page } = app;
+      await app.app.evaluate(({ BrowserWindow }, [width, height]) => {
+        const [window] = BrowserWindow.getAllWindows();
+        // The frame of a window takes more or less of its least size on each system.
+        window?.setMinimumSize(1, 1);
+        window?.setContentSize(width, height);
+      }, size);
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(size[0]);
+      const check = async (state: string) => {
+        for (const colorScheme of ['dark', 'light'] as const) {
+          await page.emulateMedia({ colorScheme });
+          await settle(page);
+          const cut = await row(page).evaluate((node) => {
+            const body = node.closest('.section-body');
+            const edge = (body?.getBoundingClientRect().left ?? 0) + (body?.clientWidth ?? 0);
+            return [node, ...node.querySelectorAll<HTMLElement>('button, p, span')]
+              .filter((part) => part.getBoundingClientRect().right > edge || (part.scrollWidth > part.clientWidth + 1 && part.clientWidth > 0))
+              .map((part) => part.outerHTML);
+          });
+          expect(cut).toEqual([]);
+          await page.screenshot({ path: join(root, 'test-results/capture-shots', `${name.replaceAll(' ', '-')}-${state}-${colorScheme}.png`) });
+        }
+      };
+      await check('idle');
+      // The controls share one line.
+      const tops = await row(page).locator('button').evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().top));
+      expect(new Set(tops).size).toBe(1);
+      await fromAndroid(page).click();
+      await expect.poll(() => waiting(app)).toBe(1);
+      await check('busy');
+      await releaseTool(app, noDevice);
+      await expect(row(page)).toContainText(noDeviceText);
+      await check('refused');
+      await fromAndroid(page).focus();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      await expect(fromAndroid(page)).toBeFocused();
+      expect(await fromAndroid(page).evaluate((node) => getComputedStyle(node).outlineStyle)).not.toBe('none');
+      await check('focused');
+    });
+  }
+});
+
 test.describe('a watched folder', () => {
   let parent = '';
   let folder = '';

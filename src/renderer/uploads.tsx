@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { WatchedFolder } from '../shared/ipc';
 import type { Asset } from '../shared/model/types';
 import { announce } from './announce';
+import { useCaptures, type Captures } from './capture';
 import { useAssetStore, useEditorStore } from './editor';
 import { assetDragType, assetName, readImages, transferredFiles, type Refusal } from './import-files';
 import { isTextField } from './text-field';
@@ -26,6 +27,7 @@ type Uploads = {
   /** The folder the user watches, or whose watch ended by itself. */
   folder: WatchedFolder | null;
   folderControls: FolderControls;
+  captures: Captures;
 };
 
 const UploadsContext = createContext<Uploads | null>(null);
@@ -52,7 +54,7 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
   const pasteLayers = useRef(onPasteLayers);
   pasteLayers.current = onPasteLayers;
 
-  const { inTurn, uploads } = useMemo(() => {
+  const { inTurn, uploads, intoLibrary } = useMemo(() => {
     const inTurn = <T,>(run: () => Promise<T>): Promise<T> => {
       const result = queue.current.then(run);
       queue.current = result.catch(() => undefined);
@@ -75,7 +77,7 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
       if (parts.length > 0) announce(parts.join('. '));
       return result.assets;
     };
-    const uploads: Omit<Uploads, 'status' | 'folder' | 'folderControls'> = {
+    const uploads: Omit<Uploads, 'status' | 'folder' | 'folderControls' | 'captures'> = {
       read: (files) => {
         if (files.length === 0) return Promise.resolve([]);
         return inTurn(() => readBatch(files));
@@ -90,7 +92,17 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
       },
       setDropHint: setHint,
     };
-    return { inTurn, uploads };
+    // Nothing reaches the project when a step fails, so the files are listed as not added and can be added again.
+    const intoLibrary = (files: File[]): Promise<void> =>
+      uploads
+        .read(files)
+        .then((added) => {
+          addToLibrary(store, added);
+        })
+        .catch(() => {
+          uploads.refuseAll(files);
+        });
+    return { inTurn, uploads, intoLibrary };
   }, [assets, store, t]);
 
   // A file of the watched folder comes unasked, so it shows no progress and leaves the list of refused files as it is but for its own line.
@@ -103,7 +115,8 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
     [t],
   );
   const { folder, controls } = useWatchedFolder(readQuietly, refuse);
-  const value = useMemo(() => ({ ...uploads, status, folder, folderControls: controls }), [uploads, status, folder, controls]);
+  const captures = useCaptures(intoLibrary);
+  const value = useMemo(() => ({ ...uploads, status, folder, folderControls: controls, captures }), [uploads, status, folder, controls, captures]);
 
   useEffect(() => {
     const kindOf = (data: DataTransfer | null): 'files' | 'asset' | null =>
@@ -128,20 +141,9 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
       setDragging(null);
       setHint(null);
     };
-    // Nothing reaches the project when a step fails, so the files are listed as not added and can be added again.
-    const intoLibrary = (files: File[]): void => {
-      void uploads
-        .read(files)
-        .then((added) => {
-          addToLibrary(store, added);
-        })
-        .catch(() => {
-          uploads.refuseAll(files);
-        });
-    };
     const onDrop = (event: DragEvent): void => {
       event.preventDefault();
-      intoLibrary(transferredFiles(event.dataTransfer));
+      void intoLibrary(transferredFiles(event.dataTransfer));
     };
     const onPaste = (event: ClipboardEvent): void => {
       if (isTextField(document.activeElement) || modalOpen()) return;
@@ -151,7 +153,7 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
         pasteLayers.current();
         return;
       }
-      intoLibrary(files);
+      void intoLibrary(files);
     };
     window.addEventListener('dragover', onDragOver);
     window.addEventListener('dragenter', onDragEnter);
@@ -169,7 +171,7 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
       window.removeEventListener('drop', onDrop);
       document.removeEventListener('paste', onPaste);
     };
-  }, [uploads, store, t]);
+  }, [intoLibrary]);
 
   const shown = dragging !== null && hint !== null ? hint : null;
   useEffect(() => {

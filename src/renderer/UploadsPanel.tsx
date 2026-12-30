@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import type { Device } from '../shared/devices/devices';
 import type { Asset, AssetHash } from '../shared/model/types';
 import { announce } from './announce';
+import { CaptureRow } from './CaptureRow';
 import { DeleteAssetDialog } from './DeleteAssetDialog';
 import { fittingDevice } from './device-fit';
 import { useAssetStore, useEditorState, useEditorStore } from './editor';
@@ -20,6 +21,7 @@ import { WatchedFolderRow } from './WatchedFolderRow';
 const accepted = `${acceptedImages},image/svg+xml`;
 // Only macOS has a decoder for HEIC. The picker offers such files everywhere, so the refusal can say what to do instead.
 const onMac = navigator.userAgent.includes('Macintosh');
+const captureSources = onMac ? (['simulator', 'android'] as const) : (['android'] as const);
 const formats = onMac ? 'section.uploads.formatsMac' : 'section.uploads.formats';
 // Tiles per row of the library grid; the up and down arrows move by this many.
 const columns = 3;
@@ -301,6 +303,8 @@ export const UploadsPanel = () => {
       </div>
 
       <WatchedFolderRow folder={uploads.folder} controls={uploads.folderControls} />
+
+      <CaptureRow sources={captureSources} captures={uploads.captures} />
 
       {reading && (
         <div className="uploads-progress">

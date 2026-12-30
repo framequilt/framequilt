@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session, type IpcMainInvokeEvent } from 'electron';
 import { folderNewsChannel, menuActionChannel } from '../shared/ipc';
 import { menuActions, pageShortcut, type MenuActionId } from '../shared/menu';
+import { capture } from './capture';
 import { decodeHeic, removeStaleFoldersTwice } from './heic';
 import { t } from './i18n';
 import { registerHandler } from './ipc';
@@ -168,6 +169,8 @@ const start = async (): Promise<void> => {
     folderWatch.stop();
     return null;
   });
+
+  registerHandler(ipcMain, isTrustedSender, 'capture:take', (source) => capture(source));
 
   createWindow(store);
   removeStaleFoldersTwice();

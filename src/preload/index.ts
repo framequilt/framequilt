@@ -17,6 +17,7 @@ const api: FramequiltApi = {
   nextFolderFile: () => ipcRenderer.invoke('folder:next'),
   refreshFolder: () => ipcRenderer.invoke('folder:refresh'),
   stopFolder: () => ipcRenderer.invoke('folder:stop'),
+  takeCapture: (source) => ipcRenderer.invoke('capture:take', source),
   onFolderNews: (listener) => {
     const forward = (): void => {
       listener();

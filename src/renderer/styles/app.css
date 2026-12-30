@@ -2071,6 +2071,54 @@ select {
   white-space: nowrap;
 }
 
+.capture-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.capture-label {
+  flex-basis: 100%;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.capture-row .action-button {
+  flex: 1 0 auto;
+  justify-content: center;
+  padding-inline: 10px;
+}
+
+.capture-row .action-button:not(:hover) {
+  background: transparent;
+}
+
+.capture-row .action-button[aria-disabled='true'] {
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 1;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .capture-row [aria-busy='true'] svg {
+    animation: turn 1s linear infinite;
+  }
+}
+
+.capture-row .background-note {
+  flex-basis: 100%;
+  font-size: var(--text-xs);
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
 .uploads-progress {
   display: flex;
   flex-direction: column;
