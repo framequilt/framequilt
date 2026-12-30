@@ -6,11 +6,8 @@ import { remapIds } from './tree';
 /** `deviceId` is the device a slide without one gets for this screenshot. */
 export type Screenshot = { asset: AssetHash; deviceId: string };
 
-/**
- * Puts screenshot i on slide i of the size group: on the slide's first device, or on a new device added in the middle of a slide that
- * has none. Each screenshot past the last slide goes on a copy of that slide, named from `slideNames` and placed after it, while the
- * project stays within `slideLimit` slides; screenshots past that are not placed.
- */
+/** Puts screenshot i on slide i, on its first device or a new one in the middle. Those past the last slide go on copies of that slide,
+ * named from `slideNames`; those past `slideLimit` slides are not placed. */
 export const placeScreenshots = (project: Project, groupId: Id, screenshots: readonly Screenshot[], slideNames: readonly string[], newId: () => Id, slideLimit: number): Project => {
   const design = project.sizeGroups.find((group) => group.id === groupId)?.designSpace;
   const slides = project.slides.filter((slide) => slide.groupId === groupId);

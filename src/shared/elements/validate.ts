@@ -90,11 +90,8 @@ const packProblems = (pack: Record<string, unknown>): string[] => {
 
 type GivenPack = Omit<ElementPack, 'elements'> & { elements: (Pick<Element, 'id' | 'file'> & Partial<Element>)[] };
 
-/**
- * Checks parsed JSON against the element pack format and fills in what it leaves out: an element's name is its id, its category
- * `other`. Written without a schema library, which compiles code at run time and so cannot run under the page's security policy.
- * The image files need `validateElementFiles` too.
- */
+/** Written without a schema library, which compiles code at run time and so cannot run under the page's security policy.
+ * Fills in what the pack leaves out. The image files need `validateElementFiles` too. */
 export const validateElementPack = (raw: unknown): ElementPackResult => {
   if (!isObject(raw)) return { ok: false, errors: ['the pack is not an object'] };
   const errors = packProblems(raw);

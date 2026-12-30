@@ -14,10 +14,8 @@ const cellPixels = 32;
 const minCells = 8;
 const maxCells = 512;
 
-/**
- * Maps a point of a flat image to where the image tilted about its centre shows it, in the same pixel frame; `z` is pixels behind the image.
- * Degrees: positive x tips the top edge away, positive y turns the right edge away.
- */
+/** Maps a point of a flat image to where the image tilted about its centre shows it, in the same pixel frame; `z` is pixels behind it.
+ * Degrees: positive x tips the top edge away, positive y turns the right edge away. */
 export const projectTilt = (size: Size, tilt: Point): ((point: Point, z?: number) => Point) => {
   const ax = (tilt.x * Math.PI) / 180;
   const ay = (tilt.y * Math.PI) / 180;

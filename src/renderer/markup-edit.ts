@@ -38,10 +38,8 @@ export const unclosedMarks = (text: string): { index: number; mark: Mark }[] => 
   return found;
 };
 
-/**
- * Wraps the selection from `start` to `end` in `mark`, or removes the marks when it is already wrapped by them; the result selects the
- * text inside the marks. Spaces at the edges stay outside, and an escape is never split, so the marks always parse.
- */
+/** Wraps the selection in `mark`, or removes the marks that already wrap it; the result selects the text inside.
+ * Spaces at the edges stay outside, and an escape is never split, so the marks always parse. */
 export const toggleMark = (text: string, start: number, end: number, mark: Mark): Edited => {
   if (start >= 1 && isMark(text, start - 1, mark) && text[end] === mark && !isEscaped(text, end)) {
     return { text: text.slice(0, start - 1) + text.slice(start, end) + text.slice(end + 1), start: start - 1, end: end - 1 };

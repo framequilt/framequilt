@@ -82,11 +82,8 @@ const matches = (accelerator: string, input: ShortcutInput, isMac: boolean): boo
 // File, View, Export and Settings keys stay with the menu; the page handles the editing keys, so it can leave text fields alone.
 const menuOnly = new Set<MenuName>(['app', 'file', 'view', 'export']);
 
-/**
- * The action of a key the page handles itself, so main tells the menu to ignore it and a press acts once. While a text field
- * has focus the clipboard keys go to the menu instead, which runs the field's own cut, copy and paste. Paste always goes to the
- * menu: only the page's native paste gives it the paste event that carries a copied picture.
- */
+/** The action of a key the page handles itself, so main tells the menu to ignore it. In a text field the clipboard keys go to the menu,
+ * and Paste always does: only a native paste gives the page the paste event that carries a copied picture. */
 export const pageShortcut = (input: ShortcutInput, isMac: boolean, textFocus = false): MenuActionId | null =>
   menuActions.find(
     (action: MenuAction) =>

@@ -1,15 +1,11 @@
 import type { DeviceLayer, Point } from '../shared/model/types';
 
-/**
- * Where one device of a preset goes. `along` and `across` move its centre, in its own frame sizes; `along` runs down the slide
- * instead of across it when the frames are much wider than the slide, so a pair of them is stacked.
- */
+/** `along` and `across` move the centre, in the device's own frame sizes. `along` runs down the slide instead of across it when the frames
+ * are much wider than the slide, so a pair of them is stacked. */
 export type PresetSlot = { along: number; across: number; scale: number; rotation: number; style: DeviceLayer['style']; tilt: Point };
 
-/**
- * `area` is the part of the slide the devices fill, as fractions of it. Slots run from the back to the front. With `cut`, that share
- * of the devices' height hangs below the area.
- */
+/** `area` is the part of the slide the devices fill, as fractions of it. Slots run from the back to the front.
+ * With `cut`, that share of the devices' height hangs below the area. */
 export type DevicePreset = {
   id: string;
   name: `section.device.preset.${'centre' | 'angledPair' | 'croppedBottom' | 'floating' | 'duo'}`;

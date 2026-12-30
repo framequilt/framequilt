@@ -40,10 +40,8 @@ const unrotatedReach = (layer: Layer, box: Rect): Rect => {
   return box;
 };
 
-/**
- * Design-unit bounds of everything a layer can paint: its rotated box grown by stroke, outline or tilt, its shadow (offsets are not
- * rotated), and for a group the painted bounds of its visible children mirrored and turned with the group.
- */
+/** Design-unit bounds of everything a layer can paint, with stroke, outline, tilt and shadow; shadow offsets are not rotated.
+ * For a group, the painted bounds of its visible children, mirrored and turned with it. */
 export const paintedBounds = (layer: Layer, layers: readonly Layer[], open: ReadonlySet<Id> = new Set()): Rect => {
   const box = { x: layer.x, y: layer.y, width: layer.w, height: layer.h };
   let painted = rotatedBounds(unrotatedReach(layer, box), layer.rotation);

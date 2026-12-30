@@ -84,10 +84,8 @@ export type EditCommand =
   | { type: 'removeAsset'; sha256: AssetHash }
   /** Adds the asset if the project lacks it and shows it wherever `sha256` was shown. `sha256` stays in the library. */
   | { type: 'replaceAsset'; sha256: AssetHash; asset: Asset }
-  /**
-   * Adds the assets the project lacks and puts screenshot i on slide i of the current size group (see placeScreenshots); `slideNames`
-   * name the slides added for screenshots past the last one. The bytes must already be in the asset store.
-   */
+  /** Puts screenshot i on slide i of the current size group; `slideNames` name the slides added for screenshots past the last one.
+   * The bytes must already be in the asset store. */
   | { type: 'importScreenshots'; screenshots: { asset: Asset; deviceId: string }[]; slideNames: string[] };
 
 export type ViewCommand =
@@ -467,11 +465,8 @@ const withReplacedAsset = (project: Project, from: AssetHash, to: AssetHash): Pr
 
 const isMember = (slide: Slide, panoramaId: Id): boolean => slide.background.type === 'panorama' && slide.background.panoramaId === panoramaId;
 
-/**
- * Keeps every panorama a run of neighbouring slides of one size group. A panorama split by a move keeps its longest run (the first of
- * equals); every other run of two or more gets a new panorama with the same fill, and a lone slide gets the fill as its own background.
- * A panorama no slide uses is dropped.
- */
+/** Keeps every panorama a run of neighbouring slides of one size group. A split one keeps its longest run (the first of equals); other
+ * runs become panoramas of their own, and a lone slide gets the fill as its own background. */
 const tidyPanoramas = (project: Project, newId: () => Id): Project => {
   if (project.panoramas.length === 0) return project;
   const place = new Map<Id, number>();

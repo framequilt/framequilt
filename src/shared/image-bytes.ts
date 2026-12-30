@@ -107,10 +107,8 @@ const heifSize = (bytes: Uint8Array): PixelSize | null => {
   return largest ?? null;
 };
 
-/**
- * True if the index of a HEIF file (meta > iloc) can be read and places every piece of every item inside the file. A file cut short fails
- * this on every system, whatever its decoder makes of it; damage that keeps the length passes.
- */
+/** True if the index of a HEIF file (meta > iloc) places every piece of every item inside the file. A file cut short fails this on every
+ * system, whatever its decoder makes of it; damage that keeps the length passes. */
 export const heifIsWhole = (bytes: Uint8Array): boolean => {
   const meta = boxes(bytes, 0, bytes.length).find((box) => box.type === 'meta');
   const inMeta = meta ? boxes(bytes, meta.start + 4, meta.end) : [];

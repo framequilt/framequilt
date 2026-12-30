@@ -116,10 +116,8 @@ const targetsOf = (devices: readonly DeviceLayer[], preset: DevicePreset, first:
 
 const modelsOf = (layers: readonly DeviceLayer[]): Device[] => layers.flatMap((layer) => shownDevice(layer) ?? []);
 
-/**
- * Places the slide's devices as the preset says, in one undo step; a preset for two adds a copy of a lone device without its
- * screenshot. Returns how many devices it left where they were.
- */
+/** Places the slide's devices as the preset says, in one undo step; a preset for two copies a lone device without its screenshot.
+ * Returns how many devices it left where they were. */
 export const applyPreset = (store: EditorStore, preset: DevicePreset): number => {
   const { design } = current(store);
   const { selection } = store.getState();

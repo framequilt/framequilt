@@ -20,11 +20,8 @@ const focusable = 'input:not([disabled]), button:not([disabled]):not([tabindex="
 const tabStops = (node: HTMLElement): HTMLElement[] =>
   [...node.querySelectorAll<HTMLElement>(focusable)].filter((stop) => !(stop instanceof HTMLInputElement && stop.type === 'radio' && !stop.checked) && stop.getClientRects().length > 0);
 
-/**
- * A non-modal panel under its button, or above it when there is more room there, kept inside the window and scrolling inside itself
- * when neither side has room. Focus moves in on open; Escape, Tab past either end, a press outside or focus leaving closes it, and focus
- * returns to the button.
- */
+/** A non-modal panel under its button, or above it when there is more room there, kept inside the window. Focus moves in on open;
+ * Escape, Tab past either end, a press outside or focus leaving closes it, and focus returns to the button. */
 export const Popover = ({ anchor, label, className, onClose, children }: PopoverProps) => {
   const box = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);

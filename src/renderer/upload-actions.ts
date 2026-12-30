@@ -17,10 +17,8 @@ export const addToLibrary = (store: EditorStore, assets: readonly Asset[]): void
   addAssets(store, assets, crypto.randomUUID(), assets.length > 1 ? 'history.addImages' : 'history.addAsset');
 };
 
-/**
- * Adds a picture of the watched folder; files of one `gestureId` share an undo step. `versions` are the pictures the file held before,
- * oldest first: the newest one still in use gives way to this one everywhere, as a step of its own.
- */
+/** Files of one `gestureId` share an undo step. `versions` are the pictures the file held before, oldest first: the newest one still in
+ * use gives way to this one everywhere, as a step of its own. */
 export const addFromFolder = (store: EditorStore, asset: Asset, versions: readonly AssetHash[], gestureId: string): 'updated' | 'added' | 'known' => {
   const { project } = store.getState();
   const old = versions.findLast((hash) => hash !== asset.sha256 && assetUses(project, hash).length > 0);

@@ -30,10 +30,8 @@ export const byName = (a: { name: string }, b: { name: string }): number => coll
 
 type Read<E extends string> = { ok: true; asset: Asset } | { ok: false; error: E };
 
-/**
- * Adds each file through `add`, in order, and calls `onRead` with the count done after each one. A file over `maxBytes` is refused
- * before it is read; the same bytes twice give one asset under the first name.
- */
+/** Adds each file through `add`, in order; `onRead` gets the count done. A file over `maxBytes` is refused before it is read, and the
+ * same bytes twice give one asset under the first name. */
 export const readFiles = async <E extends string>(
   files: readonly File[],
   add: (bytes: Uint8Array<ArrayBuffer>) => Promise<Read<E>>,

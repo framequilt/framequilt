@@ -76,10 +76,8 @@ export const drawingWindow = ({ width, height }: PixelSize): DrawingWindow => {
 
 type Frame = { getSize: () => PixelSize; crop: (area: PixelSize & { x: number; y: number }) => { toBitmap: () => Uint8Array } };
 
-/**
- * Why a painted frame is not taken for the drawing, or null if it is: its last corner is the mark, black and opaque, and the top of its last
- * column, past the picture and above the mark, is fully clear. No frame of a single colour has both.
- */
+/** Why a painted frame is not taken for the drawing, or null if it is: its last corner is black and opaque, and the top of its last column clear.
+ * No frame of a single colour has both. */
 export const frameFault = (frame: Frame, view: DrawingWindow): string | null => {
   const { width, height } = frame.getSize();
   const lastColumn = (y: number): string => frame.crop({ x: width - 1, y, width: 1, height: 1 }).toBitmap().join();

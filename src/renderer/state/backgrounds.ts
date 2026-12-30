@@ -72,10 +72,8 @@ const fresh = (style: Exclude<BackgroundStyle, 'image'>, colour: Colour): Panora
   }
 };
 
-/**
- * The fill after switching to `style`. A style used earlier in the visit comes back as it was (`remembered`); otherwise it starts from the
- * current first colour. The grain always carries over. Null for an image with no image to show.
- */
+/** The fill after switching to `style`: as it was when used earlier in the visit (`remembered`), else from the current first colour.
+ * The grain always carries over. Null for an image with no image to show. */
 export const switchStyle = (current: PanoramaFill, style: BackgroundStyle, remembered: PanoramaFill | undefined): PanoramaFill | null => {
   const base = remembered?.type === style ? remembered : style === 'image' ? null : fresh(style, firstColour(current));
   if (!base) return null;

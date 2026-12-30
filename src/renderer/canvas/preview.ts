@@ -19,13 +19,8 @@ export type Preview = {
   setDraft: (draft: Draft | undefined) => void;
 };
 
-/**
- * Draws slides off screen with the same CPU-backed canvas kind as export, then copies the pixels to the visible canvas.
- * Requests made within one animation frame are drawn once, from the next frame, and only for slides in view. Slides are drawn one
- * at a time, so only one slide's full-size images need to be decoded at once.
- * `onIdle` runs after each draw, when no draw holds an image from the providers, and once more after a quiet spell with no draw,
- * so images the last draws asked for can go once the slides keep them as cached pictures.
- */
+/** Draws slides on the same CPU-backed canvas kind as export, one at a time, so only one slide's full-size images are decoded at once.
+ * `onIdle` runs when no draw holds an image, and again after a quiet spell, when the slides keep the last images as cached pictures. */
 // Long enough that the frames of a drag never leave this much time between draws.
 const quietMs = 300;
 

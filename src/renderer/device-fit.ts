@@ -16,10 +16,8 @@ const isStoreSize = (width: number, height: number, size: { w: number; h: number
 // Store sizes share shapes (1179 by 2556 is within 0.1 percent of 1290 by 2796), so they are matched by pixels, not by shape.
 const byShapeCandidates = devicePack.devices.filter((device) => !device.screenshotSizes && (device.kind === 'phone' || device.kind === 'tablet'));
 
-/**
- * A picture of a store size a device stands for picks that device, in either orientation; any other picture picks the plain phone or
- * tablet whose screen shape is closest, if one is within the tolerance.
- */
+/** A picture of a store size picks the device that stands for it, in either orientation; any other the plain phone or tablet whose screen
+ * shape is closest, if one is within the tolerance. */
 export const fittingDevice = ({ width, height }: { width: number; height: number }): Device | undefined => {
   const sized = devicePack.devices.find((device) => device.screenshotSizes?.some((size) => isStoreSize(width, height, size)));
   if (sized) return sized;

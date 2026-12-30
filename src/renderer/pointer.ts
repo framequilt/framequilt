@@ -5,10 +5,8 @@ type Follow = {
   end: (event: PointerEvent, released: boolean) => void;
 };
 
-/**
- * Follows one pressed pointer on the window until release or cancel; the returned function stops it without calling `end`.
- * A move with no button pressed is skipped, and it releases the capture, so a release at a new place first counts as a move.
- */
+/** Follows one pressed pointer on the window until release or cancel; the returned function stops it without calling `end`.
+ * A move with no button pressed is skipped but releases the capture, so a release at a new place first counts as a move. */
 export const followPointer = ({ pointerId, clientX, clientY }: Press, { move, end }: Follow): (() => void) => {
   let last = { clientX, clientY };
   const moveTo = (event: PointerEvent): void => {

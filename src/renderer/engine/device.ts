@@ -910,10 +910,8 @@ export const startSlide = (slideId: string): void => {
 
 // Most pixels in one sheet of a frame: a little over three times a 1320 by 2868 slide each way, and far enough inside the browser's 16384 by 16384 for a turned frame.
 const maxFramePixels = 35_000_000;
-/**
- * Softens devices for the frames of a drag: one that has to be painted and has more than `sharpPixels` in a sheet gets at most
- * `sheetPixels` in it. Its box and shadow stay in place.
- */
+/** Softens devices for the frames of a drag: one that has to be painted and has more than `sharpPixels` in a sheet gets at most
+ * `sheetPixels` in it. Its box and shadow stay in place. */
 export type Draft = { sharpPixels: number; sheetPixels: number };
 
 // A frame this small beside a pixel shows nothing, and dividing by its size would overflow.
@@ -1029,10 +1027,8 @@ const drawFrame = (ctx: Context2D, layer: DeviceLayer, scale: number, screenshot
   return problems;
 };
 
-/**
- * Draws the device fitted (contain) into the layer box on `ctx`, whose transform maps design units; `scale` is target pixels per design unit.
- * The frame is drawn flat in target pixels first, then projected when tilted, so every clip happens on an axis-aligned offscreen canvas.
- */
+/** Draws the device fitted (contain) into the layer box; the transform of `ctx` must map design units, `scale` is target pixels per unit.
+ * The frame is drawn flat first and then projected when tilted, so every clip happens on an axis-aligned canvas. */
 export const drawDevice = (ctx: Context2D, layer: DeviceLayer, scale: number, screenshot: ImageBitmap | undefined, draft?: Draft): DeviceProblem[] => {
   try {
     return drawFrame(ctx, layer, scale, screenshot, draft);

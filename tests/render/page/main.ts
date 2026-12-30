@@ -39,10 +39,8 @@ export type Harness = {
   applyDeviceLayout: (project: Project, slideId: string, presetId: string) => Project;
   /** Every shape and every badge as the elements panel adds it to a slide of this size, each with its name as its id. */
   panelLayers: (design: { width: number; height: number }) => { shapes: ShapeLayer[]; badges: BadgeLayer[] };
-  /**
-   * Draws the devices on canvases that are counted, and resolves with how many still hold pixels after them, and their bytes. The draw is stopped
-   * by an error when it asks for canvas number `failAt`, or when it copies the screenshot with `closedScreenshot`.
-   */
+  /** Resolves with how many canvases still hold pixels after drawing the devices, and their bytes. The draw fails when it asks for canvas
+   * number `failAt`, or when it copies the screenshot with `closedScreenshot`. */
   canvasesLeft: (layers: DeviceLayer[], stop: { failAt?: number; closedScreenshot?: boolean }) => { left: number; bytes: number; made: number; threw: boolean };
   /** Draws the slides in turn, all with one screenshot, and resolves with how many canvases hold pixels after each. */
   canvasesAfterSlides: (project: Project, slideIds: string[]) => Promise<number[]>;

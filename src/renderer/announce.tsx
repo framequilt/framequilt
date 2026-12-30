@@ -49,10 +49,8 @@ export const listenToAnnouncements = (listener: (text: string) => void): (() => 
   };
 };
 
-/**
- * Queues a text that is built only when its turn comes; nothing is said if it then gives undefined.
- * Waiting texts of earlier actions are dropped, and of this action's only the first is kept, so new news waits at most two gaps.
- */
+/** Queues a text that is built only when its turn comes; nothing is said if it then gives undefined.
+ * Waiting texts of earlier actions are dropped, and of this action's only the first is kept, so new news waits at most two gaps. */
 export const announceWhenDue = (read: () => string | undefined): void => {
   const entry = { read, action: currentAction() };
   const first = queue.find((waiting) => waiting.action === entry.action);

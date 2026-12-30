@@ -6,11 +6,8 @@ const words = (text: string): string[] => fold(text).split(/[^\p{L}\p{M}\p{N}]+/
 // English endings; the names and tags are English.
 const plurals = (word: string): string[] => [`${word}s`, `${word}es`, word.replace(/y$/u, 'ies')];
 
-/**
- * The elements where every word of the query starts a word of the name, the category or a tag, or is its plural; words written as
- * one match too. Case and accents are ignored. Those whose name alone matches come first, each part in pack order. An empty query
- * gives all, category by category in pack order.
- */
+/** Every word of the query must start a word of the name, the category or a tag, or be its plural; words written as one match too.
+ * Matches by name alone come first, each part in pack order. */
 export const searchElements = <E extends Pick<Element, 'name' | 'category' | 'tags'>>(elements: readonly E[], query: string): E[] => {
   if (query.trim() === '') return [...Map.groupBy(elements, ({ category }) => category).values()].flat();
   const wanted = words(query);

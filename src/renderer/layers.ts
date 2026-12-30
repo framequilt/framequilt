@@ -12,10 +12,8 @@ const placeholderId = '00000000-0000-4000-8000-000000000000';
 
 type Insets = { top: number; right: number; bottom: number; left: number };
 
-/**
- * A text box centred in the part of the slide inside `insets`, the safe area, in design units. While a box in `taken` sits at the
- * same place, it steps down by 8 % of the safe height, starting again at the top of the safe area when it would leave it.
- */
+/** A text box centred inside `insets`, the safe area, in design units. While a box in `taken` sits at the same place, it steps down by 8 %
+ * of the safe height, and starts again at the top when it would leave the area. */
 export const newTextLayer = (
   project: Project,
   design: Design,
@@ -167,10 +165,8 @@ export const newDeviceLayer = (design: Design, device: Device, screenshotAsset: 
   };
 };
 
-/**
- * A picture centred on `at` (the slide's centre without it), fitted inside the slide with its aspect kept and never larger than its
- * own pixel size, then moved as little as needed to stay on the slide.
- */
+/** A picture centred on `at` (the slide's centre without it), fitted inside the slide and never larger than its own pixel size, then
+ * moved as little as needed to stay on the slide. */
 export const newImageLayer = (design: Design, asset: Asset, name: string, at: Point = { x: design.width / 2, y: design.height / 2 }): ImageLayer => {
   const { w, h } = fitted(design, asset.width ?? design.width, asset.height ?? design.height, 1);
   const place = (centre: number, size: number, room: number): number => Math.round(Math.min(Math.max(centre - size / 2, 0), room - size));

@@ -482,10 +482,8 @@ for (const grain of [0, 0.08]) {
   });
 }
 
-/**
- * Types 90 characters into the focused wording field, one per frame, and returns the main-thread work each one costs: the input
- * handling plus the slide draw, which starts with the frame after the key and ends when the slide canvas counts a new render.
- */
+/** Types 90 characters into the focused wording field, one per frame, and returns the main-thread work of each: the input handling plus
+ * the slide draw, which ends when the slide canvas counts a new render. */
 const typingWork = (page: Page): Promise<number[]> =>
   page.evaluate(async () => {
     const field = document.getElementById('text-wording');

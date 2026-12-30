@@ -61,10 +61,8 @@ const countRedraws = (): void => {
   }).observe(document, { subtree: true, attributeFilter: ['data-renders'] });
 };
 
-/**
- * Counts, from now on and again from the start of the page after a reload, the slide draws that keep the picture size of the draw before.
- * Only the project asks for those: a draw for a new window size, which can come at any time, always changes the size.
- */
+/** Counts, from now on and after a reload, the slide draws that keep the picture size of the draw before. Only the project asks for
+ * those: a draw for a new window size, which can come at any time, always changes the size. */
 export const recordRedraws = async (page: Page): Promise<() => Promise<number>> => {
   await page.clock.install();
   await page.addInitScript(countRedraws);

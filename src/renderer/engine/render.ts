@@ -39,10 +39,8 @@ export type { Context2D } from './canvas';
 export type ImageProvider = (hash: AssetHash) => Promise<ImageBitmap | null>;
 /** Makes the font usable by canvas under the CSS family name equal to `fontId`; resolves false when it cannot. */
 export type FontProvider = (fontId: string, weight: number) => Promise<boolean>;
-/**
- * Resolves to the decoded element image of a pack, or null when the pack or element is not available. CPU-backed, as for `ImageProvider`.
- * With `recolour` it resolves to what `apply` makes of that image, so a provider can keep the result between draws.
- */
+/** The decoded element image, CPU-backed as for `ImageProvider`, or null when the pack or element is not available.
+ * With `recolour` it resolves to what `apply` makes of that image, so a provider can keep the result between draws. */
 export type ElementProvider = (packId: string, elementId: string, recolour?: Recolour<ImageBitmap>) => Promise<ImageBitmap | null>;
 export type Providers = { image: ImageProvider; font: FontProvider; element: ElementProvider };
 

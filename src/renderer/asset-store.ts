@@ -80,36 +80,28 @@ type Entry<B> = Picture<B> & {
 };
 
 export type AssetStore<B extends Bitmap> = {
-  /**
-   * Checks, hashes and decodes the bytes of a PNG, JPEG, WebP or AVIF image; the same bytes give the same asset. An SVG or a HEIC
-   * picture is never read here: the rasteriser or the HEIC decoder turns it into a PNG, which is added in its place.
-   */
+  /** Adds a PNG, JPEG, WebP or AVIF image; the same bytes give the same asset. An SVG or a HEIC picture is never decoded here: the PNG
+   * made of it outside the page is added in its place. */
   add: (bytes: Uint8Array<ArrayBuffer>) => Promise<Added>;
   /** Registers the image of an element that ships with the app or an installed pack. It counts as asked for: add it when a draw needs it. */
   addElement: (packId: string, elementId: string, bytes: Uint8Array<ArrayBuffer>) => Promise<Added>;
   image: (hash: AssetHash) => Promise<B | null>;
-  /**
-   * A copy at most `thumbnailSide` pixels on its longer side. Kept with others under `thumbnailCacheBytes`, least recently asked for
-   * closed first, so a caller draws it at once and asks again later.
-   */
+  /** A copy at most `thumbnailSide` pixels on its longer side. The store closes it when `thumbnailCacheBytes` runs out, so draw it at once
+   * and ask again later. */
   thumbnail: (hash: AssetHash) => Promise<B | null>;
   /** With `recolour`, the picture that makes of the element, kept in the same cache as the decoded bitmaps. */
   element: (packId: string, elementId: string, recolour?: Recolour<B>) => Promise<B | null>;
   /** Closes bitmaps not asked for since the last trim, least recently used first, while the decoded total is past the cache size. */
   trim: () => void;
-  /**
-   * Frees what the project no longer draws: the bitmap of an image missing from `present`, and the bytes too when `kept` (the images
-   * undo or redo can bring back) lacks it as well. An image that was added but has not yet appeared in either set is kept.
-   */
+  /** Frees the bitmap of an image missing from `present`, and its bytes too when `kept` (what undo or redo can bring back) lacks it.
+   * An image that was added but has not yet appeared in either set is kept. */
   retain: (present: ReadonlySet<AssetHash>, kept: ReadonlySet<AssetHash>) => void;
   /** Encoded size of an image in bytes; 0 when the store does not hold it. */
   fileBytes: (hash: AssetHash) => number;
 };
 
-/**
- * Keeps the encoded bytes of every image of the open project, so undo can bring a removed one back, and a cache of decoded bitmaps
- * that drops cold images on trim and decodes them again when they are next drawn.
- */
+/** Keeps the encoded bytes of every image of the open project, so undo can bring a removed one back, and a cache of decoded bitmaps
+ * that drops cold images on trim. */
 export const createAssetStore = <B extends Bitmap>(
   decode: Decoder<B>,
   cacheBytes = defaultCacheBytes,
