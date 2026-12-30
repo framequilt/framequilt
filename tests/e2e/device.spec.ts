@@ -585,7 +585,7 @@ const editBlur = async (page: Page): Promise<void> => {
   await field(page, 'Shadow blur').press('Enter');
 };
 
-test('says once that the soft shadow is back, keeps the focus in the section and the keys off the slide', async () => {
+test('says once that the soft shadow is back, moves the focus to the shadow colour and keeps the keys off the slide', async () => {
   launched = await launch();
   const { page } = launched;
   await openWithDevice(page);
@@ -599,13 +599,12 @@ test('says once that the soft shadow is back, keeps the focus in the section and
   await button(page, 'Use the soft shadow').focus();
   await holdKey(page, 'Enter');
   expect((await device(page)).shadow).toBeUndefined();
-  await expect(panel(page)).toBeFocused();
+  await expect(button(page, /^Shadow colour/)).toBeFocused();
   await expect(announcement(page)).toHaveText('Soft shadow in use.');
   await slideIgnoresKeys(page);
   expect(await page.evaluate(() => (window as unknown as { said: string[] }).said.filter((text) => text.startsWith('Soft shadow')))).toHaveLength(1);
-  // The section holds the place in the tab order.
   await page.keyboard.press('Tab');
-  await expect(button(page, 'Change model')).toBeFocused();
+  await expect(field(page, 'Shadow blur')).toBeFocused();
 });
 
 test('moves the focus to Add image once for a held key that removes the screenshot, and keeps the keys off the slide', async () => {

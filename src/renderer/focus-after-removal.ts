@@ -58,13 +58,8 @@ const holdCanvasKeys = (home: HTMLElement): void => {
   };
 };
 
-/**
- * Notes where the focus is, before a change is drawn. The function it returns, called once the change is drawn, focuses what takes the
- * place of the list item `item`: the next item left in its list, else the previous one, else the control its section marks with
- * `data-focus-home` (or, if that went too, the one whose id the mark names), else the section. Without `item` it acts only if the
- * focused element is lost. Its popover takes the focus if still open; else its item, or the one named by `data-focus-item` around it, is
- * followed the same way; any other control leaves the focus to its section, never to another control.
- */
+/** Call before a change is drawn, the returned function after it: focus goes to its popover if still open, else from `item` to the control it names, a
+ * neighbour or the section's home. Without `item` only a lost focus moves: a list item or its `data-focus-item` control likewise, others to the section. */
 export const followFocus = (item?: HTMLElement | null): (() => void) => {
   const active = document.activeElement;
   const from = item ?? active?.closest(listItem) ?? document.getElementById(active?.closest<HTMLElement>('[data-focus-item]')?.dataset['focusItem'] ?? '');
@@ -74,6 +69,7 @@ export const followFocus = (item?: HTMLElement | null): (() => void) => {
   const add = from && section?.querySelector<HTMLElement>('[data-focus-home]');
   const siblings = [...(from?.parentElement?.children ?? [])];
   const at = from ? siblings.indexOf(from) : -1;
+  const named = item?.dataset['focusHome'] ?? '';
   return () => {
     if (!section || (!item && !isLost())) return;
     spendHeldKey();
@@ -81,14 +77,15 @@ export const followFocus = (item?: HTMLElement | null): (() => void) => {
       popover.focus();
       return;
     }
+    const next = document.getElementById(named);
     // An item drawn by its index keeps its element when it goes: the element then shows the next item.
-    const left = from && [from, ...siblings.slice(at + 1), ...siblings.slice(0, at).reverse()].find((node) => node.isConnected);
+    const left = !next && from && [from, ...siblings.slice(at + 1), ...siblings.slice(0, at).reverse()].find((node) => node.isConnected);
     if (left instanceof HTMLElement) {
       // A plain list item holds its buttons and takes no focus itself.
       (left.matches('li:not([tabindex])') ? (left.querySelector('button') ?? left) : left).focus();
       return;
     }
-    const home = (add?.isConnected ? add : document.getElementById(add?.dataset['focusHome'] ?? '')) ?? section;
+    const home = next ?? (add?.isConnected ? add : document.getElementById(add?.dataset['focusHome'] ?? '')) ?? section;
     home.focus();
     holdCanvasKeys(home);
   };

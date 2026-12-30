@@ -11,6 +11,8 @@ import { useRecents } from './recents';
 import { unavailableWhen } from './unavailable';
 
 type ColourControlProps = {
+  /** Id of the button, for a control that hands its focus over to it. */
+  triggerId?: string;
   label: string;
   /** Null when the selected layers differ; the first change then sets it on all of them. */
   value: Colour | null;
@@ -110,7 +112,7 @@ const SwatchGrid = ({ label, colours, current, onPick }: SwatchGridProps) => {
 };
 
 /** A swatch button showing the colour; it opens a popover with swatches, hex, RGB or HSL sliders, alpha, an eyedropper, recent and brand colours. */
-export const ColourControl = ({ label, value, allowAlpha = false, disabled = false, unavailableHint, onChange }: ColourControlProps) => {
+export const ColourControl = ({ triggerId, label, value, allowAlpha = false, disabled = false, unavailableHint, onChange }: ColourControlProps) => {
   const { t } = useTranslation();
   const id = useId();
   const recents = useRecents();
@@ -253,6 +255,7 @@ export const ColourControl = ({ label, value, allowAlpha = false, disabled = fal
       </span>
       <button
         ref={anchor}
+        id={triggerId}
         type="button"
         className="colour-trigger"
         aria-label={t('colour.trigger', { name: label, value: shownValue })}

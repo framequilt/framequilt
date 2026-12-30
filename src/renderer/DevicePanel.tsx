@@ -71,6 +71,7 @@ const useDraftWhilePressed = (): ((press: Parameters<typeof followPointer>[0], d
 };
 
 const addImageId = 'device-add-image';
+const shadowColourId = 'device-shadow-colour';
 const turn: NumberRange = { min: -180, max: 180, step: ranges.deviceRotation.step, precision: 0, wrap: normaliseRotation };
 
 const softShadow = (layer: DeviceLayer): Shadow => {
@@ -514,6 +515,7 @@ export const DevicePanel = () => {
         {shadowOn === true && (
           <div className="background-controls">
             <ColourControl
+              triggerId={shadowColourId}
               label={t('section.text.shadowColour')}
               value={shared(shown.map((layer) => shadowOf(layer).colour.toUpperCase()))}
               allowAlpha
@@ -556,8 +558,11 @@ export const DevicePanel = () => {
                 type="button"
                 className="action-button device-reset"
                 disabled={disabled}
-                onClick={() => {
-                  store.dispatch({ type: 'setLayerProps', layerIds: ids, patch: { type: 'device' }, unset: ['shadow'], label: 'history.shadow' });
+                data-focus-home={shadowColourId}
+                onClick={(event) => {
+                  focusAfterRemoval(() => {
+                    store.dispatch({ type: 'setLayerProps', layerIds: ids, patch: { type: 'device' }, unset: ['shadow'], label: 'history.shadow' });
+                  }, event.currentTarget);
                   announce(t('announce.softShadow'));
                 }}
               >
