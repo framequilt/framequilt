@@ -34,9 +34,9 @@ export const svgLimits = {
   waiting: 16,
 } as const;
 
-/** Why a HEIC picture was not decoded: a limit of every image, damage, no decoder on this system, over the time limit, or a PNG over the
- * file size cap. */
-export type HeicRefusal = 'file-too-large' | 'too-many-pixels' | 'unreadable' | 'no-decoder' | 'too-slow' | 'png-too-large';
+/** Why a HEIC picture was not decoded: a limit of every image, damage, no decoder on this system, over the time limit, a PNG over the
+ * file size cap, or too many pictures already waiting. */
+export type HeicRefusal = 'file-too-large' | 'too-many-pixels' | 'unreadable' | 'no-decoder' | 'too-slow' | 'png-too-large' | 'busy';
 
 /** The picture as an upright sRGB PNG without the notes of the file (place, date, device), or the reason there is none. */
 export type HeicPicture = { png: Uint8Array<ArrayBuffer> } | { refused: HeicRefusal };

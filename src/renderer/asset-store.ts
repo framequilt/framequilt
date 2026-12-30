@@ -15,6 +15,7 @@ export const assetErrors = [
   'heic-no-decoder',
   'heic-too-slow',
   'heic-too-large',
+  'heic-busy',
   'unreadable',
 ] as const;
 /** Each has a catalog message under `asset-error.<error>`. */
@@ -46,6 +47,7 @@ const heicErrors: Record<HeicRefusal, AssetError> = {
   'no-decoder': 'heic-no-decoder',
   'too-slow': 'heic-too-slow',
   'png-too-large': 'heic-too-large',
+  busy: 'heic-busy',
 };
 
 const mimeTypes: Record<ImageFormat, string> = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', avif: 'image/avif' };

@@ -33,11 +33,8 @@ export const systemTool: HeicTool | null =
     ? {
         path: '/usr/bin/sips',
         steps: async function* ({ source, check, small, picture }) {
-          // Where sips draws the picture, for a colour match, a turn or a BMP of a turned one, damaged data comes out black and it reports
-          // success. A PNG of the pixels as they lie fails instead.
-          // shortcut: seen on macOS 26 and 27; on a version that reports success here, only files that were cut are still refused.
-          // shortcut: damaged data that still decodes gives a wrong picture, as the format has no checksum; a false stated size does too, though
-          // the size inside the video stream could tell. Compare the two if users report stretched or cropped pictures.
+          // sips draws damaged data black and reports success, but fails on this plain PNG (seen on macOS 26 and 27).
+          // shortcut: damage that still decodes, or a false stated size, gives a wrong picture; check against the video stream if users report it.
           yield ['-s', 'format', 'png', source, '--out', check];
           // sips leaves the pixels as they lie and prints no orientation, but writes it into a PNG; one pixel is enough for that.
           yield ['-s', 'format', 'png', '-z', '1', '1', source, '--out', small];
@@ -171,7 +168,10 @@ const convert = async (bytes: Uint8Array<ArrayBuffer>, { path, steps, limitMs }:
   }
 };
 
+/** Most files that wait while one is decoded; each can hold as much as the file size cap. */
+export const heicWaiting = 16;
 let queue: Promise<unknown> = Promise.resolve();
+let pending = 0;
 
 /** Decodes a HEIC or HEIF file into a PNG, one at a time, or says why not. The bytes decide what the file is; its name never reaches main. */
 export const decodeHeic = async (bytes: Uint8Array<ArrayBuffer>, tool = systemTool): Promise<HeicPicture> => {
@@ -182,7 +182,11 @@ export const decodeHeic = async (bytes: Uint8Array<ArrayBuffer>, tool = systemTo
   // A decoder can draw a cut file black and report success.
   if (!heifIsWhole(bytes)) return { refused: 'unreadable' };
   if (!tool) return { refused: 'no-decoder' };
-  const turn = queue.then(() => convert(bytes, tool));
+  if (pending > heicWaiting) return { refused: 'busy' };
+  pending += 1;
+  const turn = queue.then(() => convert(bytes, tool)).finally(() => {
+    pending -= 1;
+  });
   // The queue must not hold the answer: a PNG kept alive here stays in memory until the next file.
   queue = turn.then(
     () => undefined,

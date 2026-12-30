@@ -210,6 +210,7 @@ describe('asset store', () => {
       ['damaged', { ok: true, value: { refused: 'unreadable' } }, 'unreadable'],
       ['impossible to decode on this system', { ok: true, value: { refused: 'no-decoder' } }, 'heic-no-decoder'],
       ['too slow', { ok: true, value: { refused: 'too-slow' } }, 'heic-too-slow'],
+      ['busy with other pictures', { ok: true, value: { refused: 'busy' } }, 'heic-busy'],
       ['too large as a PNG', { ok: true, value: { refused: 'png-too-large' } }, 'heic-too-large'],
       ['refused by the main process', { ok: false, error: { code: 'internal', message: 'no' } }, 'unreadable'],
       ['answered with a HEIC file instead of a PNG', { ok: true, value: { png: heic(40, 30) } }, 'unreadable'],

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { decodeHeic, removeStaleFolders, removeStaleFoldersTwice, systemTool, type HeicTool } from '../../../src/main/heic';
+import { decodeHeic, heicWaiting, removeStaleFolders, removeStaleFoldersTwice, systemTool, type HeicTool } from '../../../src/main/heic';
 import { encodePng } from '../../../src/main/png';
 import { assetLimits, imageSize, sniffFormat } from '../../../src/shared/image-bytes';
 import type { HeicPicture } from '../../../src/shared/ipc';
@@ -441,6 +441,18 @@ describe('decodeHeic', () => {
     };
     await Promise.all([decodeHeic(quarters, tool), decodeHeic(quarters, tool), decodeHeic(quarters, tool)]);
     expect(most).toEqual([1, 1, 1]);
+  });
+
+  it('refuses a file at once as busy while as many wait as may, and takes files again once they are done', async () => {
+    const tool: HeicTool = { ...scripted(''), steps: () => [] };
+    const asked = Array.from({ length: heicWaiting + 1 }, () => decodeHeic(quarters, tool));
+    let done = 0;
+    for (const turn of asked) void turn.then(() => { done += 1; });
+    expect(await decodeHeic(quarters, tool)).toEqual({ refused: 'busy' });
+    expect(done).toBe(0);
+    // The tool writes no picture, so a file that had its turn is unreadable.
+    expect(await Promise.all(asked)).toEqual(asked.map(() => ({ refused: 'unreadable' })));
+    expect(await decodeHeic(quarters, tool)).toEqual({ refused: 'unreadable' });
   });
 
   it('gives the tool nothing of the environment of the app', async () => {
