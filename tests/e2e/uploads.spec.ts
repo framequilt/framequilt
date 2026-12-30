@@ -781,6 +781,34 @@ test('says once what an import of screenshots did, with the files that were not 
   expect(await said.jsonValue()).toEqual([placed, none]);
 });
 
+test('keeps the size of an image on one line and gives its name two, at one pixel per point with scrollbars that take width', async () => {
+  launched = await launch(['--force-device-scale-factor=1', ...(process.platform === 'darwin' ? ['-AppleShowScrollBars', 'Always'] : [])]);
+  const { app, page } = launched;
+  await uploadsTab(page).click();
+  const long = 'Onboarding screen with the weekly plan and the reminders.png';
+  // The second one has the most digits that a size within the pixel cap can have.
+  await chooseFiles(page, 'Choose images', await pngFiles(page, [phone(long), { name: 'IMG_20260104_101500.png', width: 16384, height: 1000, colour: '#FF8800', detail: 0 }]));
+  await expect(tiles(page)).toHaveCount(2);
+  for (const [width, height] of [[1100, 700], [1440, 900]] as const) {
+    await app.evaluate(({ BrowserWindow }, size) => {
+      BrowserWindow.getAllWindows()[0]?.setSize(size.width, size.height);
+    }, { width, height });
+    await settle(page);
+    const lines = (selector: string) =>
+      page.locator(selector).evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return { rows: new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size, cut: node.scrollWidth > node.clientWidth, height: Math.round(node.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(node).lineHeight)) };
+        }),
+      );
+    expect(await lines('.asset-size'), `sizes at ${String(width)}`).toEqual([1, 2].map(() => ({ rows: 1, cut: false, height: 1 })));
+    expect((await lines('.asset-name')).map((name) => name.height), `names at ${String(width)}`).toEqual([2, 2]);
+  }
+  await expect(tiles(page).first()).toHaveAccessibleName(new RegExp(`^${long}, `));
+  await expect(tiles(page).first().locator('.asset-name')).toHaveAttribute('title', long);
+});
+
 test('fits the section without overflow at the smallest window, in dark and light, with the first row of images and the selected image clear of the actions', async () => {
   launched = await launch();
   const { app, page } = launched;

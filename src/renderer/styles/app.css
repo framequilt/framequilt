@@ -2292,7 +2292,7 @@ select {
   display: grid;
   place-items: center;
   aspect-ratio: 1;
-  margin-block-end: 6px;
+  margin-block-end: 4px;
   padding: 6px;
   border-radius: 8px;
   background:
@@ -2319,19 +2319,27 @@ select {
 }
 
 .asset-name {
-  display: block;
+  display: -webkit-box;
   overflow: hidden;
   font-size: var(--text-xs);
   font-weight: 600;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
+/* The largest size, 16384 by 2441, fits one line of the narrowest tile only when set tight and with the tile's end padding; some system fonts are wide. */
 .asset-size {
   display: block;
   margin-block-start: 2px;
+  margin-inline-end: -5px;
   font-size: var(--text-xs);
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+  word-spacing: -0.2em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   color: var(--text-muted);
 }
 
