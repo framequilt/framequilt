@@ -108,6 +108,10 @@ describe('panoramaRun', () => {
     expect(panoramaRun(order, ['b'])).toEqual({ ok: false, reason: 'few' });
   });
 
+  it('refuses the only slide of the strip for a reason of its own', () => {
+    expect(panoramaRun(['a'], ['a'])).toEqual({ ok: false, reason: 'single' });
+  });
+
   it('refuses a selection with a gap', () => {
     expect(panoramaRun(order, ['a', 'c'])).toEqual({ ok: false, reason: 'gap' });
   });

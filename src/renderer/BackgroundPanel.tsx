@@ -18,7 +18,8 @@ const styleIcons: Record<BackgroundStyle, LucideIcon> = { solid: PaintBucket, gr
 const presetColumns = 4;
 const presetPicture = { width: 60, height: 80 };
 export const accepted = acceptedImages;
-type Target = 'slide' | 'all' | 'panorama';
+const targets = ['slide', 'all', 'panorama'] as const;
+type Target = (typeof targets)[number];
 type Remembered = Partial<Record<BackgroundStyle, PanoramaFill>>;
 
 const sameFill = (a: PanoramaFill | undefined, b: PanoramaFill | undefined): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -92,6 +93,66 @@ const PresetGrid = ({ presets, current, onApply }: PresetGridProps) => {
   );
 };
 
+type TargetChoiceProps = { current: Target; labelOf: (target: Target) => string; onChoose: (target: Target) => void };
+
+/** Radio buttons as in a toolbar: a choice changes slides, so the arrow keys, Home and End only move the focus and Enter or Space chooses. */
+const TargetChoice = ({ current, labelOf, onChoose }: TargetChoiceProps) => {
+  const { t } = useTranslation();
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const [active, setActive] = useState<Target | null>(null);
+  const stop = active ?? current;
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    // Each repeat of a held Enter would click the button again.
+    if (event.key === 'Enter' && event.repeat) {
+      event.preventDefault();
+      return;
+    }
+    const at = targets.indexOf(stop);
+    const last = targets.length - 1;
+    const next = at === last ? 0 : at + 1;
+    const previous = at === 0 ? last : at - 1;
+    const steps: Partial<Record<string, number>> = { ArrowRight: next, ArrowDown: next, ArrowLeft: previous, ArrowUp: previous, Home: 0, End: last };
+    const step = steps[event.key];
+    if (step === undefined) return;
+    event.preventDefault();
+    buttons.current[step]?.focus();
+  };
+  return (
+    <div role="toolbar" aria-labelledby="background-target-label" onKeyDown={onKeyDown}>
+      <div className="segmented" role="radiogroup" aria-label={t('section.background.targets')} aria-describedby="background-target-hint background-target-note">
+        {targets.map((target, index) => (
+          <button
+            key={target}
+            ref={(node) => {
+              buttons.current[index] = node;
+            }}
+            type="button"
+            role="radio"
+            className="segment-button"
+            aria-checked={target === current}
+            tabIndex={target === stop ? 0 : -1}
+            onFocus={() => {
+              setActive(target);
+            }}
+            onBlur={() => {
+              setActive(null);
+            }}
+            onClick={() => {
+              // Choosing the slide target again changes no slide; it takes a refusal away.
+              if (target !== current || target === 'slide') onChoose(target);
+            }}
+          >
+            {labelOf(target)}
+          </button>
+        ))}
+      </div>
+      <p id="background-target-hint" className="visually-hidden">
+        {t('section.background.targetHint')}
+      </p>
+    </div>
+  );
+};
+
 export const BackgroundPanel = () => {
   const { t } = useTranslation();
   const store = useEditorStore();
@@ -101,7 +162,7 @@ export const BackgroundPanel = () => {
   const [picked] = useSlidePick();
   const [query, setQuery] = useState('');
   const [target, setTarget] = useState<Target>('slide');
-  const [refusal, setRefusal] = useState<'few' | 'gap' | null>(null);
+  const [refused, setRefused] = useState(false);
   // Fills left by a style switch, for each slide or panorama, so a switch back within the visit brings that background's own values.
   const [memory, setMemory] = useState<Partial<Record<Id, Remembered>>>({});
   const [choosingImage, setChoosingImage] = useState(false);
@@ -111,6 +172,9 @@ export const BackgroundPanel = () => {
 
   const order = project.slides.filter((slide) => slide.groupId === sizeGroupId).map((slide) => slide.id);
   const chosen = chosenSlides(order, picked, slideId);
+  const run = panoramaRun(order, chosen);
+  // The reason follows the picked slides, so its steps stay true while the user takes them.
+  const refusal = refused && !run.ok ? run.reason : null;
   const fillOf = (id: Id): PanoramaFill | undefined => {
     const background = project.slides.find((slide) => slide.id === id)?.background;
     return background?.type === 'panorama' ? project.panoramas.find((panorama) => panorama.id === background.panoramaId)?.background : background;
@@ -154,7 +218,10 @@ export const BackgroundPanel = () => {
   }, [store]);
 
   useEffect(() => {
-    setRefusal(null);
+    setRefused(false);
+  }, [run.ok, project.id]);
+
+  useEffect(() => {
     setChoosingImage(false);
   }, [slideId, picked]);
 
@@ -233,11 +300,10 @@ export const BackgroundPanel = () => {
 
   const chooseTarget = (next: Target): void => {
     if (!fill) return;
-    setRefusal(null);
+    setRefused(false);
     if (next === 'panorama') {
-      const run = panoramaRun(order, chosen);
       if (!run.ok) {
-        setRefusal(run.reason);
+        setRefused(true);
         announce(t(`section.background.panorama.${run.reason}`));
         return;
       }
@@ -270,25 +336,11 @@ export const BackgroundPanel = () => {
   if (!fill) return null;
   return (
     <div className="background-panel">
-      <section className="background-group" aria-labelledby="background-target-label">
+      <section className="background-group">
         <h3 id="background-target-label" className="section-subhead">
           {t('section.background.applyTo')}
         </h3>
-        <div className="segmented background-target" role="radiogroup" aria-labelledby="background-target-label" aria-describedby="background-target-note">
-          {(['slide', 'all', 'panorama'] as const).map((option) => (
-            <label key={option} className="segment">
-              <input
-                type="radio"
-                name="background-target"
-                checked={shownTarget === option}
-                onChange={() => {
-                  chooseTarget(option);
-                }}
-              />
-              <span>{targetLabel(option)}</span>
-            </label>
-          ))}
-        </div>
+        <TargetChoice current={shownTarget} labelOf={targetLabel} onChoose={chooseTarget} />
         <div id="background-target-note">
           {panoramaId !== null ? (
             <div className="background-note" data-kind="panorama">

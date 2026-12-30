@@ -808,7 +808,8 @@ select {
   cursor: pointer;
 }
 
-.segment span {
+.segment span,
+.segment-button {
   display: block;
   padding: 6px var(--space-1);
   border: 1px solid transparent;
@@ -821,7 +822,13 @@ select {
     color var(--motion-fast) var(--ease-out);
 }
 
-.segment input:checked + span {
+.segment-button {
+  background: none;
+  cursor: pointer;
+}
+
+.segment input:checked + span,
+.segment-button[aria-checked='true'] {
   border-color: var(--control-border);
   background: var(--accent);
   color: var(--accent-text);

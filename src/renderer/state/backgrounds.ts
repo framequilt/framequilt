@@ -145,11 +145,11 @@ export const addGlow = (glows: readonly MeshGlow[]): MeshGlow[] | null => {
 export const removeGlow = (glows: readonly MeshGlow[], index: number): MeshGlow[] | null =>
   index < 0 || index >= glows.length ? null : glows.filter((_, i) => i !== index);
 
-export type PanoramaRun = { ok: true; slideIds: Id[] } | { ok: false; reason: 'few' | 'gap' };
+export type PanoramaRun = { ok: true; slideIds: Id[] } | { ok: false; reason: 'single' | 'few' | 'gap' };
 
 /** Whether the chosen slides can share a panorama: two or more, side by side in `order` (the size group's strip). */
 export const panoramaRun = (order: readonly Id[], chosen: readonly Id[]): PanoramaRun => {
-  if (new Set(chosen).size < 2) return { ok: false, reason: 'few' };
+  if (new Set(chosen).size < 2) return { ok: false, reason: order.length < 2 ? 'single' : 'few' };
   const at = chosen.map((id) => order.indexOf(id));
   if (at.includes(-1)) return { ok: false, reason: 'gap' };
   const first = Math.min(...at);

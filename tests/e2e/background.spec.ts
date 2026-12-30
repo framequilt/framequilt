@@ -745,6 +745,175 @@ test('makes a panorama across three picked slides that joins at the seams, edits
   expect((await project(page)).panoramas).toEqual([]);
 });
 
+test('changes no slide while the arrow keys move through the targets, and acts once on Enter or Space', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addSlides(page, 3);
+  await (await editorStore(page)).evaluate((store) => {
+    store.getState().project.slides.forEach(({ id }, index) => {
+      store.dispatch({ type: 'setSlideBackground', slideId: id, background: { type: 'solid', colour: ['#AA0000', '#00AA00', '#0000AA', '#AAAA00'][index] ?? '' } });
+    });
+  });
+  await open(page);
+  const captions = page.getByTestId('slide-caption');
+  await captions.nth(1).click();
+  await captions.nth(2).click({ modifiers: ['Shift'] });
+  const target = (name: string) => panel(page).getByRole('toolbar', { name: 'Apply to' }).getByRole('radio', { name });
+  const before = await project(page);
+  const said = await recordSpoken(page);
+
+  // One tab stop, on the target in force.
+  await panel(page).getByRole('searchbox', { name: 'Search presets' }).focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(target('2 slides')).toBeFocused();
+  for (const [key, reached] of [['ArrowRight', 'All slides'], ['ArrowRight', 'Panorama'], ['ArrowRight', '2 slides'], ['ArrowLeft', 'Panorama'], ['ArrowUp', 'All slides'], ['ArrowDown', 'Panorama'], ['Home', '2 slides'], ['End', 'Panorama']] as const) {
+    await page.keyboard.press(key);
+    await expect(target(reached), key).toBeFocused();
+    expect(await project(page), key).toEqual(before);
+    await expect(target('2 slides'), key).toBeChecked();
+  }
+  await page.keyboard.press('Tab');
+  await expect(panel(page).getByRole('searchbox', { name: 'Search presets' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(target('2 slides')).toBeFocused();
+  await settle(page);
+  expect(await said()).toEqual([]);
+
+  await page.keyboard.press('End');
+  await holdKey(page, 'Enter');
+  await expect(target('Panorama')).toBeChecked();
+  await expect(target('Panorama')).toBeFocused();
+  await expect(announcement(page)).toHaveText('Panorama made across 2 slides.');
+  expect((await backgrounds(page)).map(({ type }) => type)).toEqual(['solid', 'panorama', 'panorama', 'solid']);
+  await undo(page).click();
+  expect(await project(page)).toEqual(before);
+
+  await target('2 slides').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Space');
+  await expect(target('All slides')).toBeChecked();
+  await expect(announcement(page)).toHaveText('Background applied to all 4 slides.');
+  expect(new Set((await backgrounds(page)).map((background) => JSON.stringify(background))).size).toBe(1);
+  await undo(page).click();
+  expect(await project(page)).toEqual(before);
+  expect((await said()).filter((text) => text.startsWith('Panorama') || text.startsWith('Background applied'))).toHaveLength(2);
+});
+
+// What the refusal tells a keyboard user to press in the strip, from states where part of it alone would do nothing or do harm.
+for (const { state, current, also, layer, reason, keys, joined } of [
+  { state: 'the last slide current', current: 3, also: null, layer: false, reason: 'A panorama needs two or more slides', keys: ['Escape', 'Shift+ArrowRight', 'Shift+ArrowLeft'], joined: [2, 3] },
+  { state: 'a layer selected', current: 1, also: null, layer: true, reason: 'A panorama needs two or more slides', keys: ['Escape', 'Shift+ArrowRight'], joined: [1, 2] },
+  { state: 'a gap between the picked slides', current: 0, also: 2, layer: false, reason: 'The picked slides have a gap', keys: ['Escape', 'ArrowRight', 'Shift+ArrowLeft'], joined: [2, 3] },
+  { state: 'a gap between the picked slides and a layer selected', current: 0, also: 2, layer: true, reason: 'The picked slides have a gap', keys: ['Escape', 'ArrowLeft', 'Shift+ArrowLeft'], joined: [0, 1] },
+])
+  test(`makes a panorama by the keys that its refusal names, with ${state}`, async () => {
+    launched = await launch();
+    const { page } = launched;
+    await addSlides(page, 3);
+    // Small enough that the names of all four slides are in view on every window.
+    for (let step = 0; step < 10; step += 1) await page.getByRole('button', { name: 'Zoom out' }).click();
+    const captions = page.getByTestId('slide-caption');
+    await captions.nth(current).click();
+    if (also !== null) await captions.nth(also).click({ modifiers: ['ControlOrMeta'] });
+    if (layer) await addRectangle(page);
+    await open(page);
+    const before = await project(page);
+    const target = (name: string) => panel(page).getByRole('radio', { name });
+    const tabTo = async (key: 'Tab' | 'Shift+Tab', reached: () => Promise<boolean>): Promise<void> => {
+      for (let press = 0; press < 60 && !(await reached()); press += 1) await page.keyboard.press(key);
+      expect(await reached(), key).toBe(true);
+    };
+
+    await target('Panorama').focus();
+    await page.keyboard.press('Enter');
+    await expect(announcement(page)).toContainText(reason);
+    const text = (await announcement(page).textContent()) ?? '';
+    expect(text).toContain('Shift-click');
+    for (const name of ['Escape', 'Shift+Left', 'Shift+Right Arrow']) expect(text).toContain(name);
+
+    await tabTo('Tab', () => page.evaluate(() => document.activeElement?.matches('[role="listbox"] [role="option"]:has(.slide-caption)') ?? false));
+    const note = panel(page).locator('[data-kind="refused"]');
+    for (const key of keys) {
+      // The steps stay in view until the picked slides can make a panorama.
+      await expect(note, `before ${key}`).toContainText('Shift+Left or Shift+Right Arrow');
+      await page.keyboard.press(key);
+    }
+    await expect(note).toBeHidden();
+    expect(await project(page)).toEqual(before);
+    await tabTo('Shift+Tab', () => target('2 slides').evaluate((node) => node === document.activeElement));
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await expect(announcement(page)).toHaveText('Panorama made across 2 slides.');
+    expect((await backgrounds(page)).flatMap(({ type }, index) => (type === 'panorama' ? [index] : []))).toEqual(joined);
+    expect((await project(page)).slides.map(({ layers }) => layers)).toEqual(before.slides.map(({ layers }) => layers));
+  });
+
+test('asks for a second slide when a panorama is refused with one slide only, then says how to pick both', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  const note = panel(page).locator('[data-kind="refused"]');
+  await panel(page).getByRole('radio', { name: 'Panorama' }).click();
+  const text = 'A panorama needs two or more slides. Add a slide first.';
+  await expect(announcement(page)).toHaveText(text);
+  await expect(note).toHaveText(text);
+  await addSlides(page, 1);
+  await expect(note).toContainText('Shift+Left or Shift+Right Arrow');
+});
+
+test('takes the refusal of a panorama away when another target is chosen, the present one is chosen again or the section is left', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addSlides(page, 1);
+  await open(page);
+  const target = (name: string) => panel(page).getByRole('radio', { name });
+  const note = panel(page).locator('[data-kind="refused"]');
+  const leave = async (): Promise<void> => {
+    await page.getByRole('tab', { name: 'Elements' }).click();
+    await open(page);
+  };
+  for (const clear of [() => target('This slide').click(), () => target('All slides').click(), leave]) {
+    await target('Panorama').click();
+    await expect(note).toBeVisible();
+    await clear();
+    await expect(note).toBeHidden();
+  }
+});
+
+test('says a refused panorama once for one press of Enter, however long it is held', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await pauseClock(page);
+  await addSlides(page, 1);
+  await open(page);
+  await page.clock.runFor(1000);
+  const panorama = panel(page).getByRole('radio', { name: 'Panorama' });
+  await panorama.focus();
+  const said = await recordSpoken(page);
+  await page.keyboard.down('Enter');
+  // Each repeat comes after the text before it was written, so none is dropped from the queue.
+  for (let repeat = 0; repeat < 3; repeat += 1) {
+    await page.clock.runFor(1000);
+    await page.keyboard.down('Enter');
+  }
+  await page.keyboard.up('Enter');
+  await page.clock.runFor(1000);
+  expect(await said()).toHaveLength(1);
+  await page.keyboard.press('Enter');
+  await page.clock.runFor(1000);
+  expect(await said()).toHaveLength(2);
+});
+
+test('names the toolbar by its visible label and the choices in it by what they are, with the keys that work', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await expect(page.getByRole('region', { name: 'Apply to' })).toHaveCount(0);
+  const choice = panel(page).getByRole('toolbar', { name: 'Apply to', exact: true }).getByRole('radiogroup', { name: 'Slides to change', exact: true });
+  await expect(choice).toHaveAccessibleDescription('Arrow keys move between the choices. Enter or Space chooses one.');
+  await expect(choice.getByRole('radio')).toHaveText(['This slide', 'All slides', 'Panorama']);
+});
+
 test('says once that a chosen file is the background, or that it was not added', async () => {
   launched = await launch();
   const { page } = launched;
