@@ -255,6 +255,26 @@ test('removes at start the folder that a conversion left when the app was ended 
   }
 });
 
+test('removes a while after the start the folder that the conversion of an app ended by force still wrote to', async () => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), 'framequilt-e2e-heic-')));
+  try {
+    const stale = join(temp, 'framequilt-heic-aB3dE6');
+    await mkdir(stale);
+    launched = await launch([], undefined, { preload: join(import.meta.dirname, 'long-timers.js'), env: { TMPDIR: temp, TEMP: temp, TMP: temp } });
+    expect(await readdir(temp)).toContain('framequilt-heic-aB3dE6');
+    const old = new Date(Date.now() - 120_000);
+    await utimes(stale, old, old);
+    await launched.app.evaluate(() => {
+      for (const { run } of (globalThis as unknown as { longTimers: { run: () => void }[] }).longTimers) run();
+    });
+    expect(await readdir(temp)).not.toContain('framequilt-heic-aB3dE6');
+  } finally {
+    if (launched) await close(launched);
+    launched = undefined;
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
 const orange = '#E8590C';
 
 // The throwaway windows are every window but the editor, whose page is a file. Their processes are noted while they run.

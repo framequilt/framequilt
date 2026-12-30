@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, ipcMain, Menu, nativeTheme, screen, session, type IpcMainInvokeEvent } from 'electron';
 import { menuActionChannel } from '../shared/ipc';
 import { menuActions, pageShortcut, type MenuActionId } from '../shared/menu';
-import { decodeHeic, removeStaleFolders, staleFolderMs } from './heic';
+import { decodeHeic, removeStaleFoldersTwice } from './heic';
 import { t } from './i18n';
 import { registerHandler } from './ipc';
 import { buildMenuTemplate } from './menu';
@@ -147,9 +147,7 @@ const start = async (): Promise<void> => {
   registerHandler(ipcMain, isTrustedSender, 'elements:remove', ({ id }) => savedElements.remove(id));
 
   createWindow(store);
-  removeStaleFolders();
-  // Again once a folder left right before this start is old enough.
-  setTimeout(removeStaleFolders, staleFolderMs + 1000).unref();
+  removeStaleFoldersTwice();
   // Not a count of windows: a hidden window drawing an SVG may be open while the editor is closed.
   app.on('activate', () => {
     if (!mainWindow) createWindow(store);

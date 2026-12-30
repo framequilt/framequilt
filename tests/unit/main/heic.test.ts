@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { decodeHeic, removeStaleFolders, systemTool, type HeicTool } from '../../../src/main/heic';
+import { decodeHeic, removeStaleFolders, removeStaleFoldersTwice, systemTool, type HeicTool } from '../../../src/main/heic';
 import { encodePng } from '../../../src/main/png';
 import { assetLimits, imageSize, sniffFormat } from '../../../src/shared/image-bytes';
 import type { HeicPicture } from '../../../src/shared/ipc';
@@ -122,6 +122,24 @@ describe('decodeHeic with the decoder of the system, where only macOS has one', 
     expect(readdirSync(folder)).toEqual([]);
   });
 
+  it('answers a cut file that gets past the check of its index with a refusal or a picture, and leaves no file behind', async () => {
+    if (!systemTool) {
+      expect(await decodeHeic(quarters)).toEqual({ refused: 'no-decoder' });
+      return;
+    }
+    const tool = systemTool;
+    const before = hiddenFiles();
+    const cut = quarters.slice(0, (pictureData(quarters) + quarters.length) / 2);
+    const steps: HeicTool['steps'] = async function* (files) {
+      writeFileSync(files.source, cut);
+      yield* tool.steps(files);
+    };
+    // Versions of macOS differ in what they make of it.
+    expect(['unreadable', 'png 120x80']).toContain(answer(await decodeHeic(quarters, { ...tool, steps })));
+    expect(readdirSync(folder)).toEqual([]);
+    await noneNewSince(before);
+  });
+
   it('leaves no hidden file of a decoder that fails', async () => {
     const before = hiddenFiles();
     expect(answer(await decodeHeic(quarters.slice().fill(0, pictureData(quarters))))).toBe(onMac ? 'unreadable' : 'no-decoder');
@@ -142,7 +160,9 @@ describe('decodeHeic with the decoder of the system, where only macOS has one', 
   });
 });
 
-describe('the hidden files of the decoder in the temporary folder of the user, on macOS', () => {
+describe('the hidden files of the decoder in the temporary folder', () => {
+  // Off macOS the app has no decoder that writes such files, so a tool that does so there keeps them.
+  const place = (): string => (onMac ? userTemp : folder);
   // The script writes a file as the decoder does, does `extra`, and ends in one of the two ways that leave the file there.
   const make = `
     const [folder, name, outside] = JSON.parse(process.argv[1]);
@@ -156,30 +176,45 @@ describe('the hidden files of the decoder in the temporary folder of the user, o
   // What is left of the files with the name of the run; `older` is one from before it.
   const leftBy = async (extra: string, end: string, refused: string, older?: string): Promise<string[]> => {
     const name = randomUUID().toUpperCase();
-    const left = (): string[] => readdirSync(userTemp).filter((file) => file.includes(name)).toSorted();
+    const left = (): string[] => readdirSync(place()).filter((file) => file.includes(name)).toSorted();
     writeFileSync(join(folder, 'outside'), 'kept');
     if (older !== undefined) {
-      const path = join(userTemp, `.${name}-${older}`);
+      const path = join(place(), `.${name}-${older}`);
       writeFileSync(path, 'from an earlier time');
       // On this file system an earlier change time moves the time of birth back too.
       utimesSync(path, 1_500_000_000, 1_500_000_000);
     }
     try {
-      const tool: HeicTool = { path: process.execPath, steps: () => [['-e', make + extra + end, JSON.stringify([userTemp, name, join(folder, 'outside')])]], limitMs: 1500 };
+      const tool: HeicTool = { path: process.execPath, steps: () => [['-e', make + extra + end, JSON.stringify([place(), name, join(folder, 'outside')])]], limitMs: 1500 };
       expect(await decodeHeic(quarters, tool)).toEqual({ refused });
       expect(readFileSync(join(folder, 'outside'), 'utf8')).toBe('kept');
       return left().map((file) => file.replace(name, 'NAME'));
     } finally {
       for (const file of left()) {
-        const path = join(userTemp, file);
-        execFileSync('/usr/bin/chflags', ['-h', 'nouchg', path]);
+        const path = join(place(), file);
+        if (onMac) execFileSync('/usr/bin/chflags', ['-h', 'nouchg', path]);
         rmSync(path, { recursive: true, force: true });
       }
     }
   };
 
-  describe.each(ends)('when it %s', (_name, end, refused) => {
-    // Off macOS the app has no decoder and never looks for such files.
+  if (!onMac) {
+    it.each(ends)('stay on this system when a tool %s, as the app looks for them on macOS only', async (_name, end, refused) => {
+      expect(await leftBy('', end, refused)).toEqual(['.NAME-aB3dE6']);
+    });
+    return;
+  }
+
+  it.each([
+    ['in other words', `'Could not save ' + folder + '/' + name + ' (error 13)'`],
+    ['with the dot of its name', `'Error: Unable to write image to file ' + folder + '/.' + name`],
+    ['with its whole name', `'Error: Unable to write image to file ' + path('aB3dE6')`],
+    ['by its full path', `'Error: Unable to write image to file /private' + folder + '/' + name`],
+  ])('its file goes when the tool names it %s', async (_case, text) => {
+    expect(await leftBy('', `console.error(${text}); process.exit(13);`, 'unreadable')).toEqual([]);
+  });
+
+  describe.each(ends)('when it %s, on macOS', (_name, end, refused) => {
     it.each<[string, string, string[], string?]>([
       ['its file goes', '', []],
       ['its file goes under a name with a shorter end', `fs.writeFileSync(path('aB3d'), '');`, []],
@@ -195,15 +230,10 @@ describe('the hidden files of the decoder in the temporary folder of the user, o
         ['.NAME-locked'],
       ],
     ])('%s', async (_case, extra, expected, older) => {
-      if (onMac) expect(await leftBy(extra, end, refused, older)).toEqual(expected);
-      else expect(systemTool).toBeNull();
+      expect(await leftBy(extra, end, refused, older)).toEqual(expected);
     });
 
     it('a file of another user stays', async () => {
-      if (!onMac) {
-        expect(systemTool).toBeNull();
-        return;
-      }
       vi.spyOn(process, 'getuid').mockReturnValue((process.getuid?.() ?? 0) + 1);
       expect(await leftBy('', end, refused)).toEqual(['.NAME-aB3dE6']);
     });
@@ -275,17 +305,59 @@ describe('removeStaleFolders', () => {
     expect(kept).toHaveLength(1);
   });
 
-  it('leaves a folder of another user', () => {
-    if (!process.getuid) {
-      // Windows has no such numbers; its temporary folder belongs to the user.
-      expect(process.platform).toBe('win32');
-      return;
+  // One folder can have two paths: other letter case on macOS and Windows, and a short name on Windows.
+  const otherPath = (): string => join(dirname(folder), basename(folder).toUpperCase());
+  it(existsSync(join(import.meta.dirname, 'HEIC.TEST.TS')) ? 'leaves the folder of a conversion of this app under another path of the same place' : 'finds nothing under another letter case, which is another place on this system', async () => {
+    let kept: string[] = [];
+    const tool: HeicTool = {
+      ...scripted(''),
+      steps: () => {
+        const own = readdirSync(folder);
+        for (const name of own) age(name, 120);
+        for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, otherPath());
+        removeStaleFolders();
+        kept = readdirSync(folder);
+        expect(kept).toEqual(own);
+        return [];
+      },
+    };
+    await decodeHeic(quarters, tool);
+    expect(kept).toHaveLength(1);
+  });
+
+  it('looks a second time once the tool of an app ended by force has surely ended and its folder is old enough', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'], now: Date.now() });
+    try {
+      mkdirSync(join(folder, stale));
+      removeStaleFoldersTwice();
+      // The last change such a tool can make, at the end of its time limit.
+      vi.advanceTimersByTime(30_000);
+      age(stale, 0);
+      vi.advanceTimersByTime(59_000);
+      expect(readdirSync(folder)).toEqual([stale]);
+      vi.advanceTimersByTime(5000);
+      expect(readdirSync(folder)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
     }
-    vi.spyOn(process, 'getuid').mockReturnValue(process.getuid() + 1);
-    mkdirSync(join(folder, stale));
-    age(stale, 120);
+  });
+
+  it('leaves a folder of another user', () => {
+    // Windows gives every file the number 0 and has no such call, so a stand-in puts the rule to the test there too.
+    const own = Object.getOwnPropertyDescriptor(process, 'getuid');
+    const other = (process.getuid?.() ?? 0) + 1;
+    Object.defineProperty(process, 'getuid', { value: () => other, configurable: true, writable: true });
+    try {
+      mkdirSync(join(folder, stale));
+      age(stale, 120);
+      removeStaleFolders();
+      expect(readdirSync(folder)).toEqual([stale]);
+    } finally {
+      if (own) Object.defineProperty(process, 'getuid', own);
+      else Reflect.deleteProperty(process, 'getuid');
+    }
     removeStaleFolders();
-    expect(readdirSync(folder)).toEqual([stale]);
+    expect(readdirSync(folder)).toEqual([]);
   });
 
   it('does nothing when there is no temporary folder', () => {

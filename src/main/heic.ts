@@ -12,6 +12,7 @@ type Files = { source: string; check: string; small: string; picture: string };
 /** A program that decodes `source` into the PNG `picture`; `steps` gives the arguments of each run when the one before has ended well. */
 export type HeicTool = { path: string; steps: (files: Files) => Iterable<string[]> | AsyncIterable<string[]>; limitMs: number };
 
+const conversionLimitMs = 30_000;
 const sRgbProfile = '/System/Library/ColorSync/Profiles/sRGB Profile.icc';
 
 // What makes a picture of each EXIF orientation upright.
@@ -35,7 +36,8 @@ export const systemTool: HeicTool | null =
           // Where sips draws the picture, for a colour match, a turn or a BMP of a turned one, damaged data comes out black and it reports
           // success. A PNG of the pixels as they lie fails instead.
           // shortcut: seen on macOS 26 and 27; on a version that reports success here, only files that were cut are still refused.
-          // shortcut: data that still decodes, or a false stated size, gives a wrong picture; only a checksum in the format could tell.
+          // shortcut: damaged data that still decodes gives a wrong picture, as the format has no checksum; a false stated size does too, though
+          // the size inside the video stream could tell. Compare the two if users report stretched or cropped pictures.
           yield ['-s', 'format', 'png', source, '--out', check];
           // sips leaves the pixels as they lie and prints no orientation, but writes it into a PNG; one pixel is enough for that.
           yield ['-s', 'format', 'png', '-z', '1', '1', source, '--out', small];
@@ -43,7 +45,7 @@ export const systemTool: HeicTool | null =
           if (pixel) yield ['-s', 'format', 'png', '-m', sRgbProfile, ...(upright[exifOrientation(pixel)] ?? []), source, '--out', picture];
         },
         // The three runs of a picture of noise at the pixel cap take about 10 s together, 17 s with ten bits a channel.
-        limitMs: 30_000,
+        limitMs: conversionLimitMs,
       }
     : null;
 
@@ -90,8 +92,8 @@ const removeFailed = (errors: string, since: number): void => {
 
 const folderStart = 'framequilt-heic-';
 const folderName = /^framequilt-heic-[0-9A-Za-z]{6}$/;
-/** Age at which a conversion folder can be no other running app's: twice the time limit of a conversion. */
-export const staleFolderMs = 60_000;
+// Age at which a conversion folder can be no other running app's: twice the time limit of a conversion.
+const staleFolderMs = 2 * conversionLimitMs;
 // The name of the folder of the conversion that runs now. Not its path: Windows can give one folder a long and a short path.
 let current: string | null = null;
 
@@ -103,6 +105,12 @@ export const removeStaleFolders = (): void => {
   } catch {
     // Without a readable temporary folder there is nothing to remove.
   }
+};
+
+/** Removes them now and once more. The tool of an app ended by force right before runs on, and its last change to the folder starts the age again. */
+export const removeStaleFoldersTwice = (): void => {
+  removeStaleFolders();
+  setTimeout(removeStaleFolders, staleFolderMs + conversionLimitMs + 1000).unref();
 };
 
 const removeStale = (path: string): void => {

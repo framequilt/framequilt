@@ -27,7 +27,7 @@ type Box = { type: string; start: number; end: number };
 const maxBoxes = 1024;
 const maxBrands = 64;
 const maxSegments = 4096;
-// Items and pieces of a HEIF file together: a picture at the pixel cap in the smallest usual tiles, 64 pixels wide, has under 10,000.
+// Items and pieces of a HEIF file together: a picture at the pixel cap in the smallest usual tiles, 64 pixels wide, has about 19,500.
 const maxPieces = 65_536;
 
 // ISO base media boxes between `from` and `to`, up to the first that does not fit.
@@ -143,7 +143,7 @@ export const heifIsWhole = (bytes: Uint8Array): boolean => {
     for (let piece = 0; piece < count; piece += 1) {
       next(indexSize);
       const start = base + next(offsetSize);
-      // Without a length a piece runs to the end, so it holds at least one byte.
+      // Left out or zero, the length stands for all that follows, never for an empty piece, so one byte at least must be there.
       const length = Math.max(1, next(lengthSize));
       // Method 0 counts from the start of the file and 1 from the start of `idat`; 2 counts inside other items, which are checked themselves.
       const end = method === 0 ? bytes.length : method === 1 && data ? data.end - data.start : 0;
