@@ -13,12 +13,14 @@ export type FilesWindow = { testFiles: File[] };
 
 /** Draws each picture in the page as a PNG file, named `picture-<n>.png` unless it has a name, and keeps them in the page as `window.testFiles`. */
 export const drawFiles = (page: Page, pictures: Picture[]): Promise<void> =>
-  page.evaluate(async (list) => {
+  page.evaluate((list) => {
     const files: File[] = [];
+    const encoder = document.createElement('canvas');
+    const slot = encoder.getContext('bitmaprenderer');
     for (const [index, picture] of list.entries()) {
       // On the CPU, so drawing the test pictures leaves no textures in the GPU process to count against the app.
       const context = new OffscreenCanvas(picture.width, picture.height).getContext('2d', { willReadFrequently: true });
-      if (!context) throw new Error('no 2D context');
+      if (!context || !slot) throw new Error('no canvas context');
       context.fillStyle = picture.colour;
       context.fillRect(0, 0, picture.width, picture.height);
       for (let k = 0; k < picture.detail; k += 1) {
@@ -39,8 +41,13 @@ export const drawFiles = (page: Page, pictures: Picture[]): Promise<void> =>
         }
         context.putImageData(band, 0, 0);
       }
-      const blob = await context.canvas.convertToBlob({ type: 'image/png' });
-      files.push(new File([blob], picture.name ?? `picture-${String(index + 1)}.png`, { type: 'image/png' }));
+      const name = picture.name ?? `picture-${String(index + 1)}.png`;
+      // `convertToBlob` waits for idle time, a second or more a picture in a page whose frames are late. This encodes at once, and
+      // without the GPU process, which a 2D canvas element would wait for.
+      slot.transferFromImageBitmap(context.canvas.transferToImageBitmap());
+      const [, base64] = encoder.toDataURL('image/png').split(',');
+      if (!base64) throw new Error(`no PNG of ${name}`);
+      files.push(new File([Uint8Array.fromBase64(base64)], name, { type: 'image/png' }));
     }
     (window as unknown as FilesWindow).testFiles = files;
   }, pictures);

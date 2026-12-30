@@ -265,8 +265,8 @@ const attach = async (info: TestInfo, name: string, body: string): Promise<void>
 
 const pageLimitMs = 3000;
 
-// Narrows down a stalled await in the page. The test pictures are kept only once all are encoded, and emptied once added:
-// while drawing them stalls, none or 0 means that an encode never settled, and a count means that the page finished and its answer was lost.
+// Narrows down a stalled await in the page. The test pictures are kept only once all are encoded, and emptied once added.
+// The browser encodes a PNG in idle time, or after 1 s without any: an encode that takes that long means that the page gets no idle time.
 // A blocked main process silences the page too; the output lines above then hold its uncaught error, if there was one.
 const pageState = async (page: Page): Promise<string> => {
   if (page.isClosed()) return 'page: gone';
@@ -281,7 +281,9 @@ const pageState = async (page: Page): Promise<string> => {
   const encode = await ask(async () => {
     const canvas = new OffscreenCanvas(64, 64);
     canvas.getContext('2d', { willReadFrequently: true });
-    return `settled, ${String((await canvas.convertToBlob({ type: 'image/png' })).size)} bytes`;
+    const started = performance.now();
+    const { size } = await canvas.convertToBlob({ type: 'image/png' });
+    return `settled after ${String(Math.round(performance.now() - started))} ms, ${String(size)} bytes`;
   }, `did not settle ${limit}`);
   return `page: ${state}\nnew PNG encode: ${encode}`;
 };
