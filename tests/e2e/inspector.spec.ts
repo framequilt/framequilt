@@ -166,6 +166,24 @@ test('starts no slider drag from a press with the right button', async () => {
   await expect(field(page, 'Opacity')).toHaveValue('100');
 });
 
+test('keeps an arrow key right after a slider drag as an undo step of its own', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  const { right, middle, y } = await opacitySlider(page);
+  await page.mouse.move(right - 8, y);
+  await page.mouse.down();
+  await page.mouse.move(middle, y, { steps: 5 });
+  await page.mouse.up();
+  await expect(field(page, 'Opacity')).toHaveValue('50');
+  await page.keyboard.press('ArrowRight');
+  await expect(field(page, 'Opacity')).toHaveValue('51');
+  await undo(page).click();
+  await expect(field(page, 'Opacity')).toHaveValue('50');
+  await undo(page).click();
+  await expect(field(page, 'Opacity')).toHaveValue('100');
+});
+
 test('ends a slider drag when the left button is let go while the right one is still down', async () => {
   launched = await launch();
   const { page } = launched;
