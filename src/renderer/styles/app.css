@@ -2016,6 +2016,61 @@ select {
   font-size: var(--text-xs);
 }
 
+.watched-folder {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.watched-folder > .action-button {
+  grid-column: 1 / -1;
+  justify-content: center;
+}
+
+.watched-folder > .action-button:not(:hover) {
+  background: transparent;
+}
+
+.watched-folder .section-hint,
+.watched-folder .background-note {
+  grid-column: 1 / -1;
+  font-size: var(--text-xs);
+}
+
+.watched-folder .background-note {
+  overflow-wrap: anywhere;
+}
+
+.watched-folder[data-watching] {
+  padding: 4px 4px var(--space-1) 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.watched-folder-name {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.watched-folder-buttons {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
+  padding-inline-end: var(--space-1);
+}
+
+.watched-folder-buttons .action-button {
+  justify-content: center;
+  height: 32px;
+  padding-inline: var(--space-half);
+  white-space: nowrap;
+}
+
 .uploads-progress {
   display: flex;
   flex-direction: column;

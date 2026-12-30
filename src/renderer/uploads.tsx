@@ -1,11 +1,13 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { WatchedFolder } from '../shared/ipc';
 import type { Asset } from '../shared/model/types';
 import { announce } from './announce';
 import { useAssetStore, useEditorStore } from './editor';
 import { assetDragType, assetName, readImages, transferredFiles, type Refusal } from './import-files';
 import { isTextField } from './text-field';
 import { addToLibrary } from './upload-actions';
+import { useWatchedFolder, type FolderControls } from './watched-folder';
 
 /** Where a drop under the pointer would go. */
 export type DropHint = 'library' | 'slide' | 'device';
@@ -21,6 +23,9 @@ type Uploads = {
   refuseAll: (files: readonly File[]) => void;
   /** What the drop overlay says while a drag is over a part of the window that handles its own drops. */
   setDropHint: (hint: DropHint | null) => void;
+  /** The folder the user watches, or whose watch ended by itself. */
+  folder: WatchedFolder | null;
+  folderControls: FolderControls;
 };
 
 const UploadsContext = createContext<Uploads | null>(null);
@@ -47,7 +52,12 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
   const pasteLayers = useRef(onPasteLayers);
   pasteLayers.current = onPasteLayers;
 
-  const uploads = useMemo<Omit<Uploads, 'status'>>(() => {
+  const { inTurn, uploads } = useMemo(() => {
+    const inTurn = <T,>(run: () => Promise<T>): Promise<T> => {
+      const result = queue.current.then(run);
+      queue.current = result.catch(() => undefined);
+      return result;
+    };
     const readBatch = async (files: readonly File[]): Promise<Asset[]> => {
       setStatus((current) => ({ ...current, reading: { done: 0, total: files.length } }));
       const result = await readImages(files, assets.add, (done) => {
@@ -65,12 +75,10 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
       if (parts.length > 0) announce(parts.join('. '));
       return result.assets;
     };
-    return {
+    const uploads: Omit<Uploads, 'status' | 'folder' | 'folderControls'> = {
       read: (files) => {
         if (files.length === 0) return Promise.resolve([]);
-        const batch = queue.current.then(() => readBatch(files));
-        queue.current = batch.catch(() => undefined);
-        return batch;
+        return inTurn(() => readBatch(files));
       },
       dismissRefused: () => {
         setStatus((current) => ({ ...current, refused: [] }));
@@ -82,8 +90,20 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
       },
       setDropHint: setHint,
     };
+    return { inTurn, uploads };
   }, [assets, store, t]);
-  const value = useMemo(() => ({ ...uploads, status }), [uploads, status]);
+
+  // A file of the watched folder comes unasked, so it shows no progress and leaves the list of refused files as it is but for its own line.
+  const readQuietly = useCallback((file: File) => inTurn(() => readImages([file], assets.add, () => undefined)), [assets, inTurn]);
+  const refuse = useCallback(
+    (refusal: Refusal): void => {
+      setStatus((current) => ({ ...current, refused: [...current.refused, refusal] }));
+      announce(t('announce.fileRefused', { name: refusal.name }));
+    },
+    [t],
+  );
+  const { folder, controls } = useWatchedFolder(readQuietly, refuse);
+  const value = useMemo(() => ({ ...uploads, status, folder, folderControls: controls }), [uploads, status, folder, controls]);
 
   useEffect(() => {
     const kindOf = (data: DataTransfer | null): 'files' | 'asset' | null =>

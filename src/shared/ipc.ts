@@ -50,6 +50,14 @@ export type SavedElements = { elements: SavedElement[]; skipped: number } | { un
 /** Nothing was written: the list holds the most elements it can, or its file would be too large. */
 export type ElementsRefusal = { refused: 'full' | 'too-large' };
 
+/** What the page knows of the folder the user watches: a name to show, never a path. `gone` and `too-many` say why the watch ended by itself. */
+export type WatchedFolder = { id: number; name: string; state: 'watching' | 'gone' | 'too-many' };
+
+/** A new or changed picture of the watched folder, under its base name; without bytes it is over the file size cap. */
+export type WatchedFile = { name: string; bytes: Uint8Array<ArrayBuffer> | null };
+
+export type FolderUpdate = { folder: WatchedFolder | null; file: WatchedFile | null };
+
 export type IpcErrorCode = 'invalid-payload' | 'internal';
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: { code: IpcErrorCode; message: string } };
@@ -65,11 +73,20 @@ export type IpcContract = {
   /** The element is stored under a new id. */
   'elements:save': { request: SavedElement; response: SavedElements | ElementsRefusal };
   'elements:remove': { request: { id: string }; response: SavedElements | ElementsRefusal };
+  /** Main opens the folder dialog; a cancelled one leaves the watch as it was and answers null, as does a choice that a stop or a later choice overtook. */
+  'folder:choose': { request: null; response: WatchedFolder | null };
+  /** The next file that waits. The page asks after each `folderNewsChannel` event until none is left, so one file at a time is in memory. */
+  'folder:next': { request: null; response: FolderUpdate };
+  /** Looks at the folder again; `nothingNew` is true when no new or changed file was seen. */
+  'folder:refresh': { request: null; response: { nothingNew: boolean } };
+  'folder:stop': { request: null; response: null };
 };
 
 export type InvokeChannel = keyof IpcContract;
 
 export const menuActionChannel = 'menu:action';
+/** Sent without a payload when the watched folder has files for the page, or its watch has ended. */
+export const folderNewsChannel = 'folder:news';
 
 // Every key is optional so the same schema checks both a stored file and a partial update.
 export const settingsSchema = {
@@ -130,7 +147,40 @@ export const payloadSchemas = {
   'elements:list': noPayload,
   'elements:save': savedElementSchema,
   'elements:remove': { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { $ref: `${projectRules}/id` } } },
+  'folder:choose': noPayload,
+  'folder:next': noPayload,
+  'folder:refresh': noPayload,
+  'folder:stop': noPayload,
 } as const satisfies Record<InvokeChannel, SchemaObject>;
+
+/** The base name of a file that is not hidden; a name with a separator of any system is none. */
+export const fileNameSchema = { type: 'string', pattern: '^[^./\\\\][^/\\\\]*$' } as const satisfies SchemaObject;
+
+const watchedFolderSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['id', 'name', 'state'],
+  properties: { id: { type: 'integer' }, name: { type: 'string', pattern: '^[^/\\\\]*$' }, state: { enum: ['watching', 'gone', 'too-many'] } },
+} as const satisfies SchemaObject;
+
+/** Answers that must never carry a path to the page; main checks them before they leave. */
+export const answerSchemas: Partial<Record<InvokeChannel, SchemaObject>> = {
+  'folder:choose': { anyOf: [{ type: 'null' }, watchedFolderSchema] },
+  'folder:next': {
+    type: 'object',
+    additionalProperties: false,
+    required: ['folder', 'file'],
+    properties: {
+      folder: { anyOf: [{ type: 'null' }, watchedFolderSchema] },
+      file: {
+        anyOf: [
+          { type: 'null' },
+          { type: 'object', additionalProperties: false, required: ['name', 'bytes'], properties: { name: fileNameSchema, bytes: { anyOf: [{ type: 'null' }, { uint8Array: true }] } } },
+        ],
+      },
+    },
+  },
+};
 
 type Invoke<C extends InvokeChannel> = (
   ...payload: IpcContract[C]['request'] extends null ? [] : [IpcContract[C]['request']]
@@ -146,6 +196,12 @@ export type FramequiltApi = {
   listElements: Invoke<'elements:list'>;
   saveElement: Invoke<'elements:save'>;
   removeElement: Invoke<'elements:remove'>;
+  chooseFolder: Invoke<'folder:choose'>;
+  nextFolderFile: Invoke<'folder:next'>;
+  refreshFolder: Invoke<'folder:refresh'>;
+  stopFolder: Invoke<'folder:stop'>;
+  /** Returns a function that removes the listener. */
+  onFolderNews: (listener: () => void) => () => void;
   /** Returns a function that removes the listener. */
   onMenuAction: (listener: (id: MenuActionId) => void) => () => void;
 };

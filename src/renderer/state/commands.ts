@@ -82,6 +82,8 @@ export type EditCommand =
   | { type: 'addAsset'; asset: Asset }
   /** Removes the asset and every use of it: image layers go, device screenshots empty, image backgrounds turn white. */
   | { type: 'removeAsset'; sha256: AssetHash }
+  /** Adds the asset if the project lacks it and shows it wherever `sha256` was shown. `sha256` stays in the library. */
+  | { type: 'replaceAsset'; sha256: AssetHash; asset: Asset }
   /**
    * Adds the assets the project lacks and puts screenshot i on slide i of the current size group (see placeScreenshots); `slideNames`
    * name the slides added for screenshots past the last one. The bytes must already be in the asset store.
@@ -133,6 +135,7 @@ export const historyLabels: Record<EditCommand['type'], string> = {
   setSlideOrder: 'history.reorderSlide',
   addAsset: 'history.addAsset',
   removeAsset: 'history.removeAsset',
+  replaceAsset: 'history.replaceAsset',
   importScreenshots: 'history.importScreenshots',
 };
 
@@ -444,6 +447,24 @@ const withoutAsset = (project: Project, hash: AssetHash): Project => {
   };
 };
 
+const withReplacedAsset = (project: Project, from: AssetHash, to: AssetHash): Project => {
+  const swapFill = <B extends Background>(fill: B): B => (fill.type === 'image' && fill.asset === from ? { ...fill, asset: to } : fill);
+  const swapLayer = (layer: Layer): Layer => {
+    if (layer.type === 'image' && layer.asset === from) return { ...layer, asset: to };
+    return layer.type === 'device' && layer.screenshotAsset === from ? { ...layer, screenshotAsset: to } : layer;
+  };
+  return {
+    ...project,
+    ...(project.brand?.icon === from ? { brand: { ...project.brand, icon: to } } : {}),
+    slides: project.slides.map((slide) => {
+      const background = swapFill(slide.background);
+      const layers = slide.layers.map(swapLayer);
+      return background === slide.background && layers.every((layer, index) => layer === slide.layers[index]) ? slide : { ...slide, background, layers };
+    }),
+    panoramas: project.panoramas.map((panorama) => ({ ...panorama, background: swapFill(panorama.background) })),
+  };
+};
+
 const isMember = (slide: Slide, panoramaId: Id): boolean => slide.background.type === 'panorama' && slide.background.panoramaId === panoramaId;
 
 /**
@@ -628,6 +649,10 @@ const applyEdit = (state: EditorState, command: EditCommand, deps: EditorDeps): 
       return { project: { ...project, assets: [...project.assets, { ...command.asset }] } };
     case 'removeAsset':
       return project.assets.some((asset) => asset.sha256 === command.sha256) ? { project: withoutAsset(project, command.sha256) } : null;
+    case 'replaceAsset': {
+      const added = withAssets(project, [command.asset]);
+      return added && command.sha256 !== command.asset.sha256 ? { project: withReplacedAsset(added, command.sha256, command.asset.sha256) } : null;
+    }
     case 'importScreenshots': {
       const { screenshots } = command;
       const groupId = slideOf(project, slideId)?.groupId;

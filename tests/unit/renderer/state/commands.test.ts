@@ -925,6 +925,29 @@ describe('asset commands', () => {
     expect(after.project.brand).toEqual({ name: 'Brand', palette: [], fontIds: [] });
   });
 
+  it('replaces an asset wherever it is shown, locked and grouped layers too, and keeps it in the library', () => {
+    const fill = { type: 'image', asset: photo, blur: 4, darken: 0.2, position: { x: 0.2, y: 0.5 }, scale: 1.5 } as const;
+    const start = withAssets(stateWith([imageLayer('photo', photo, { locked: true }), group('g', ['inside']), imageLayer('inside', photo), deviceLayer('phone', photo), imageLayer('other', screen)], [], [shape('plain')]), photo, screen);
+    const project: Project = {
+      ...start.project,
+      brand: { name: 'Brand', icon: photo, palette: [], fontIds: [] },
+      slides: start.project.slides.map((slide, index) => (index === 1 ? { ...slide, background: fill } : slide)),
+      panoramas: [{ id: 'pano', background: fill }],
+    };
+    const fresh = asset('c'.repeat(64));
+    const after = run({ ...start, project }, { type: 'replaceAsset', sha256: photo, asset: fresh }).project;
+    expect(after.assets).toEqual([asset(photo), asset(screen), fresh]);
+    const swapped = JSON.parse(JSON.stringify({ ...project, assets: [] }).replaceAll(photo, fresh.sha256)) as Project;
+    expect({ ...after, assets: [] }).toEqual(swapped);
+    expect(after.slides[2]).toBe(project.slides[2]);
+  });
+
+  it('refuses to replace an asset by itself or by one the editor cannot draw', () => {
+    const start = withAssets(stateWith([imageLayer('photo', photo)]), photo);
+    unchanged(start, { type: 'replaceAsset', sha256: photo, asset: asset(photo) });
+    unchanged(start, { type: 'replaceAsset', sha256: photo, asset: { ...asset(screen), ext: 'svg' } });
+  });
+
   it('keeps the slides that do not use a removed asset as they were', () => {
     const start = withAssets(stateWith([imageLayer('photo', photo)], [shape('plain')]), photo);
     const after = run(start, { type: 'removeAsset', sha256: photo });

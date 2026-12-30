@@ -1,11 +1,11 @@
-import { readFile } from 'node:fs/promises';
-import { loadavg } from 'node:os';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, readFile, rename, rm, truncate, writeFile } from 'node:fs/promises';
+import { loadavg, tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { DeviceLayer, ImageLayer, Project } from '../../src/shared/model/types';
 import { pauseClock } from './clock';
 import { holdKey } from './keys';
-import { close, editorStore, launch, type Launched } from './launch';
+import { close, editorStore, launch, root, type Bridge, type Launched } from './launch';
 import { perfLimit } from './limits';
 import { addPictures, chooseDrawnFiles, drawFiles, type FilesWindow, type Picture } from './images';
 import { settle } from './settle';
@@ -959,4 +959,523 @@ test('draws only the tiles near the visible part, so 150 pictures of 1000 by 100
     node.scrollTop = 0;
   });
   await expect(named).toHaveText(selectedName);
+});
+
+test.describe('a watched folder', () => {
+  let parent = '';
+  let folder = '';
+  test.beforeEach(async () => {
+    parent = await mkdtemp(join(tmpdir(), 'framequilt-watched-'));
+    folder = join(parent, 'Screenshots of the app in every language');
+    await mkdir(folder);
+  });
+  test.afterEach(async () => {
+    await rm(parent, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  const row = (page: Page) => page.getByRole('group', { name: 'Watched folder' });
+  const watching = 'Watching “Screenshots of the app in every language”';
+  const announcement = (page: Page) => page.getByTestId('announcement');
+  // Stands in for the system's folder dialog, which a test cannot press; null cancels it.
+  const answerDialog = ({ app }: Launched, path: string | null) =>
+    app.evaluate(({ dialog }, chosen) => {
+      dialog.showOpenDialog = () => Promise.resolve({ canceled: chosen === null, filePaths: chosen === null ? [] : [chosen] });
+    }, path);
+  const startWatching = async (app: Launched) => {
+    await uploadsTab(app.page).click();
+    await answerDialog(app, folder);
+    await row(app.page).getByRole('button', { name: 'Watch a folder' }).click();
+    await expect(row(app.page)).toContainText(watching);
+  };
+  const picture = async (page: Page, colour: string) => {
+    const [file] = await pngFiles(page, [phone('any.png', colour)]);
+    if (!file) throw new Error('no picture');
+    return file.buffer;
+  };
+  const save = (name: string, bytes: Buffer | string) => writeFile(join(folder, name), bytes);
+  // As a tool does that never shows a half-written file.
+  const saveByRename = async (name: string, bytes: Buffer) => {
+    await writeFile(join(folder, `${name}.part`), bytes);
+    await rename(join(folder, `${name}.part`), join(folder, name));
+  };
+  const names = async (page: Page) => (await project(page)).assets.map((asset) => asset.name);
+  type Channel = 'folder:choose' | 'folder:next';
+  type HolderWindow = { answerHolder: { hold: (channel: Channel) => void; waiting: (channel: Channel) => number; release: (channel: Channel) => void } };
+  const holdAnswers = ({ app }: Launched, channel: Channel) =>
+    app.evaluate((_electron, name) => {
+      (globalThis as unknown as HolderWindow).answerHolder.hold(name);
+    }, channel);
+  const answerWaits = ({ app }: Launched, channel: Channel) =>
+    expect.poll(() => app.evaluate((_electron, name) => (globalThis as unknown as HolderWindow).answerHolder.waiting(name), channel)).toBe(1);
+  const releaseAnswers = ({ app }: Launched, channel: Channel) =>
+    app.evaluate((_electron, name) => {
+      (globalThis as unknown as HolderWindow).answerHolder.release(name);
+    }, channel);
+  const launchWithHolder = () => launch([], undefined, { preload: join(import.meta.dirname, 'answer-holder.js') });
+  type FileCall = 'realpath' | 'open';
+  type SlowWindow = { slowCalls?: Partial<Record<FileCall, { started: boolean; go: () => void }>> };
+  // Holds the app's next call of this kind for a path in the test's folder, as a slow disk does.
+  const holdCall = ({ app }: Launched, call: FileCall) =>
+    app.evaluate((_electron, { name, inside }) => {
+      const files = process.getBuiltinModule('node:fs/promises') as unknown as Record<FileCall, (path: unknown, ...rest: unknown[]) => Promise<unknown>>;
+      const { syncBuiltinESMExports } = process.getBuiltinModule('node:module');
+      const real = files[name];
+      const { promise, resolve } = Promise.withResolvers<undefined>();
+      const slow = { started: false, go: () => { resolve(undefined); } };
+      const all = globalThis as unknown as SlowWindow;
+      all.slowCalls = { ...all.slowCalls, [name]: slow };
+      files[name] = async (path, ...rest) => {
+        if (!String(path).includes(inside)) return real(path, ...rest);
+        files[name] = real;
+        syncBuiltinESMExports();
+        slow.started = true;
+        await promise;
+        return real(path, ...rest);
+      };
+      syncBuiltinESMExports();
+    }, { name: call, inside: basename(parent) });
+  const callWaits = ({ app }: Launched, call: FileCall) =>
+    expect.poll(() => app.evaluate((_electron, name) => (globalThis as unknown as SlowWindow).slowCalls?.[name]?.started, call)).toBe(true);
+  const releaseCall = ({ app }: Launched, call: FileCall) =>
+    app.evaluate((_electron, name) => {
+      (globalThis as unknown as SlowWindow).slowCalls?.[name]?.go();
+    }, call);
+  const stopWatching = (page: Page) => row(page).getByRole('button', { name: 'Stop watching' }).click();
+  const expectNoWatch = async (page: Page) => {
+    expect(await page.evaluate(() => (window as unknown as Bridge).framequilt.nextFolderFile())).toEqual({ ok: true, value: { folder: null, file: null } });
+    await settle(page);
+    await expect(row(page).getByRole('button')).toHaveText(['Watch a folder']);
+    await expect(row(page)).not.toContainText('Watching');
+  };
+
+  test('brings in new pictures by themselves, leaves the older files, and skips other files without a word', async () => {
+    launched = await launch();
+    const { page } = launched;
+    await save('Before.png', await picture(page, '#112233'));
+    await startWatching(launched);
+    await expect(announcement(page)).toHaveText(watching);
+    await save('notes.txt', 'not a picture');
+    await save('Home.png', await picture(page, '#3D5AFE'));
+    await expect(tiles(page)).toHaveCount(1);
+    await expect(announcement(page)).toHaveText('Home.png added');
+    // From another section too.
+    await page.getByRole('tab', { name: 'Layers' }).click();
+    await saveByRename('Second.png', await picture(page, '#E8590C'));
+    await expect.poll(() => names(page)).toEqual(['Home.png', 'Second.png']);
+    await uploadsTab(page).click();
+    await expect(page.getByRole('region', { name: /not added/ })).toHaveCount(0);
+    await expect(undo(page)).toHaveAccessibleName('Undo Add from folder');
+  });
+
+  test('puts a changed picture in the devices that show it as one undo step, and undo brings the old one back', async () => {
+    launched = await launch();
+    const { page } = launched;
+    await startWatching(launched);
+    await save('Home.png', await picture(page, '#3D5AFE'));
+    await expect(tiles(page)).toHaveCount(1);
+    const [old] = (await project(page)).assets;
+    if (!old) throw new Error('no picture');
+    await (await editorStore(page)).evaluate((store, asset) => {
+      store.dispatch({ type: 'importScreenshots', screenshots: [{ asset, deviceId: 'generic-phone' }], slideNames: [] });
+    }, old);
+    const shown = async () => (await layersOf(page)).map((layer) => (layer.type === 'device' ? layer.screenshotAsset : null));
+    expect(await shown()).toEqual([old.sha256]);
+    const drawn = () => page.locator('canvas.slide-canvas').first().getAttribute('data-renders');
+    const before = Number(await drawn());
+    await saveByRename('Home.png', await picture(page, '#00AA55'));
+    await expect(page.getByTestId('notice')).toHaveText('Home.png updated');
+    await expect(announcement(page)).toHaveText('Home.png updated');
+    const fresh = (await project(page)).assets[1]?.sha256;
+    expect(fresh).not.toBe(old.sha256);
+    expect(await shown()).toEqual([fresh]);
+    await expect.poll(async () => Number(await drawn())).toBeGreaterThan(before);
+    await expect(undo(page)).toHaveAccessibleName('Undo Refresh image');
+    await undo(page).click();
+    expect(await shown()).toEqual([old.sha256]);
+    await expect(undo(page)).toHaveAccessibleName('Undo Import screenshots');
+  });
+
+  test('lists a damaged picture once, and takes it when it is written again', async () => {
+    launched = await launch();
+    const { page } = launched;
+    await startWatching(launched);
+    const whole = await picture(page, '#3D5AFE');
+    const good = await picture(page, '#E8590C');
+    await save('Broken.png', whole.subarray(0, 200));
+    const refused = page.getByRole('region', { name: '1 file was not added' });
+    await expect(refused).toContainText('Broken.png');
+    await expect(announcement(page)).toHaveText('Broken.png was not added');
+    await refused.getByRole('button', { name: 'Dismiss' }).click();
+    await save('Good.png', good);
+    await expect(tiles(page)).toHaveCount(1);
+    await expect(page.getByRole('region', { name: /not added/ })).toHaveCount(0);
+    await save('Broken.png', whole);
+    await expect.poll(() => names(page)).toEqual(['Good.png', 'Broken.png']);
+  });
+
+  test('names a picture over the size limit with the reason', async () => {
+    launched = await launch();
+    const { page } = launched;
+    await startWatching(launched);
+    await save('Huge.png', await picture(page, '#3D5AFE'));
+    await truncate(join(folder, 'Huge.png'), 50 * 1024 * 1024 + 1);
+    const refused = page.getByRole('region', { name: '1 file was not added' });
+    await expect(refused.getByRole('listitem')).toHaveText(['Huge.pngThis file is larger than 50 MB. Save it smaller and add it again.']);
+    await expect(tiles(page)).toHaveCount(0);
+  });
+
+  test('leaves out a picture that the page still reads when the watch is stopped', async () => {
+    launched = await launch();
+    const { page } = launched;
+    const [home, chosen] = await pngFiles(page, [phone('Home.png'), phone('Chosen.png', '#E8590C')]);
+    if (!home || !chosen) throw new Error('no picture');
+    await startWatching(launched);
+    type ReadWindow = { testRead: { started: boolean; go: () => void } };
+    await page.evaluate(() => {
+      const read = Object.getOwnPropertyDescriptor(Blob.prototype, 'arrayBuffer')?.value as (this: Blob) => Promise<ArrayBuffer>;
+      const { promise, resolve } = Promise.withResolvers<undefined>();
+      const held = { started: false, go: () => { resolve(undefined); } };
+      (window as unknown as ReadWindow).testRead = held;
+      Blob.prototype.arrayBuffer = async function () {
+        held.started = true;
+        await promise;
+        return read.call(this);
+      };
+    });
+    await save('Home.png', home.buffer);
+    await expect.poll(() => page.evaluate(() => (window as unknown as ReadWindow).testRead.started)).toBe(true);
+    await stopWatching(page);
+    await page.evaluate(() => {
+      (window as unknown as ReadWindow).testRead.go();
+    });
+    // Files are read one after the other, so the late one is settled once this one is in.
+    await chooseFiles(page, 'Choose images', [chosen]);
+    await expect.poll(() => names(page)).toEqual(['Chosen.png']);
+    await expectNoWatch(page);
+  });
+
+  test('stays stopped when a file or the next folder was on its way to the page', async () => {
+    launched = await launchWithHolder();
+    const { page } = launched;
+    const home = await picture(page, '#3D5AFE');
+    await startWatching(launched);
+    await holdAnswers(launched, 'folder:next');
+    await save('Home.png', home);
+    await answerWaits(launched, 'folder:next');
+    await stopWatching(page);
+    await releaseAnswers(launched, 'folder:next');
+    await expectNoWatch(page);
+    expect(await names(page)).toEqual([]);
+
+    await startWatching(launched);
+    await holdAnswers(launched, 'folder:choose');
+    await row(page).getByRole('button', { name: 'Watch another folder' }).click();
+    await answerWaits(launched, 'folder:choose');
+    await stopWatching(page);
+    await releaseAnswers(launched, 'folder:choose');
+    await expectNoWatch(page);
+  });
+
+  test('takes another choice while a slow folder still opens, and watches that one', async () => {
+    launched = await launch();
+    const { page } = launched;
+    await uploadsTab(page).click();
+    const other = join(parent, 'Second');
+    await mkdir(other);
+    await holdCall(launched, 'realpath');
+    const choose = row(page).getByRole('button', { name: 'Watch a folder' });
+    await answerDialog(launched, folder);
+    await choose.click();
+    await callWaits(launched, 'realpath');
+    // A cancelled dialog does not claim that the slow folder is watched already.
+    await answerDialog(launched, null);
+    await choose.click();
+    await settle(page);
+    await expect(row(page)).not.toContainText('Watching');
+    await answerDialog(launched, other);
+    await choose.click();
+    await expect(row(page)).toContainText('Watching “Second”');
+    await releaseCall(launched, 'realpath');
+    const picked = await page.evaluate(() => (window as unknown as Bridge).framequilt.nextFolderFile());
+    expect(picked).toMatchObject({ ok: true, value: { folder: { name: 'Second', state: 'watching' } } });
+    await settle(page);
+    await expect(row(page)).toContainText('Watching “Second”');
+  });
+
+  test('watches the folder of a dialog that is answered after the watch before it was stopped', async () => {
+    launched = await launch();
+    const { app, page } = launched;
+    await startWatching(launched);
+    const other = join(parent, 'Second');
+    await mkdir(other);
+    type DialogWindow = { answerLate: () => void };
+    await app.evaluate(({ dialog }, path) => {
+      const { promise, resolve } = Promise.withResolvers<Electron.OpenDialogReturnValue>();
+      dialog.showOpenDialog = () => promise;
+      (globalThis as unknown as DialogWindow).answerLate = () => { resolve({ canceled: false, filePaths: [path] }); };
+    }, other);
+    await row(page).getByRole('button', { name: 'Watch another folder' }).click();
+    await stopWatching(page);
+    await expectNoWatch(page);
+    await app.evaluate(() => {
+      (globalThis as unknown as DialogWindow).answerLate();
+    });
+    await expect(row(page)).toContainText('Watching “Second”');
+  });
+
+  test('keeps saying that a folder is gone when the answer to its choice comes after its end', async () => {
+    launched = await launchWithHolder();
+    const { page } = launched;
+    await uploadsTab(page).click();
+    await answerDialog(launched, folder);
+    await holdAnswers(launched, 'folder:choose');
+    await row(page).getByRole('button', { name: 'Watch a folder' }).click();
+    await answerWaits(launched, 'folder:choose');
+    await rm(folder, { recursive: true });
+    await expect(row(page)).toContainText('no longer watched');
+    await releaseAnswers(launched, 'folder:choose');
+    // This call goes out after the late answer, so it comes back after it too.
+    await page.evaluate(() => (window as unknown as Bridge).framequilt.nextFolderFile());
+    await settle(page);
+    await expect(row(page)).toContainText('no longer watched');
+    await expect(row(page)).not.toContainText('Watching');
+  });
+
+  type InFlight = { name: string; choose: string; then?: 'stop' | 'choose another'; state?: 'watching' | 'gone' | 'too-many'; text: string };
+  const first = 'Screenshots of the app in every language';
+  const inFlight: InFlight[] = [
+    { name: 'the next folder opens', choose: 'Second', state: 'watching', text: 'Watching “Second”' },
+    { name: 'the next folder is gone', choose: 'Missing', state: 'gone', text: '“Missing” was moved' },
+    { name: 'the next folder has too many files', choose: 'Full', state: 'too-many', text: '“Full” holds too many files' },
+    { name: 'the same folder is chosen again', choose: first, state: 'watching', text: `Watching “${first}”` },
+    { name: 'the watch is stopped while the next folder opens', choose: 'Second', then: 'stop', text: 'Watch a folder' },
+    { name: 'a third folder is chosen while the next one opens', choose: 'Second', then: 'choose another', state: 'watching', text: 'Watching “Third”' },
+  ];
+  for (const { name, choose, then, state, text } of inFlight) {
+    test(`shows what the app watches when a file was on its way and ${name}`, async () => {
+      launched = await launchWithHolder();
+      const { page } = launched;
+      for (const other of ['Second', 'Third', 'Full']) await mkdir(join(parent, other));
+      if (choose === 'Full') for (let index = 0; index <= 5000; index += 1) await writeFile(join(parent, 'Full', `${String(index)}.txt`), '');
+      const home = await picture(page, '#3D5AFE');
+      await startWatching(launched);
+      await holdCall(launched, 'open');
+      await holdAnswers(launched, 'folder:next');
+      await saveByRename('Home.png', home);
+      await callWaits(launched, 'open');
+
+      const another = row(page).getByRole('button', { name: 'Watch another folder' });
+      await holdCall(launched, 'realpath');
+      await answerDialog(launched, join(parent, choose));
+      await another.click();
+      await callWaits(launched, 'realpath');
+      if (then === 'stop') await stopWatching(page);
+      if (then === 'choose another') {
+        await answerDialog(launched, join(parent, 'Third'));
+        await another.click();
+        await expect(row(page)).toContainText(text);
+      }
+      // The page gets the answer about the file before the next folder is open.
+      await releaseCall(launched, 'open');
+      await answerWaits(launched, 'folder:next');
+      await releaseAnswers(launched, 'folder:next');
+      await settle(page);
+      await releaseCall(launched, 'realpath');
+
+      await expect(row(page)).toContainText(text);
+      const seen = await page.evaluate(() => (window as unknown as Bridge).framequilt.nextFolderFile());
+      expect(seen).toMatchObject({ ok: true, value: { folder: state ? { state } : null, file: null } });
+      await settle(page);
+      await expect(row(page)).toContainText(text);
+      await expect(row(page).getByText('Watching “')).toHaveCount(state === 'watching' ? 1 : 0);
+      if (state) await expect(announcement(page)).toContainText(text);
+      expect(await names(page)).toEqual([]);
+    });
+  }
+
+  test('says the name before the buttons that act on it, and the end of a watch before the next choice', async () => {
+    launched = await launch();
+    const { page } = launched;
+    await startWatching(launched);
+    await expect(row(page)).toMatchAriaSnapshot(`
+      - group "Watched folder":
+        - text: Watching “Screenshots of the app in every language”
+        - button "Watch another folder"
+        - button "Refresh now"
+        - button "Stop watching"
+    `);
+    // The focus is on a button that goes with the watch.
+    await row(page).getByRole('button', { name: 'Refresh now' }).focus();
+    await rm(folder, { recursive: true });
+    await expect(row(page)).toMatchAriaSnapshot(`
+      - group "Watched folder":
+        - paragraph: /no longer watched/
+        - button "Watch a folder"
+        - paragraph: Brings in new and changed pictures.
+    `);
+    await expect(page.getByRole('tabpanel', { name: 'Uploads' })).toBeFocused();
+  });
+
+  test('opens no folder dialog when the key that stopped the watch is held down', async () => {
+    launched = await launch();
+    const { app, page } = launched;
+    await startWatching(launched);
+    await app.evaluate(({ dialog }) => {
+      const count = globalThis as unknown as { dialogs: number };
+      count.dialogs = 0;
+      dialog.showOpenDialog = () => {
+        count.dialogs += 1;
+        return Promise.resolve({ canceled: true, filePaths: [] });
+      };
+    });
+    await row(page).getByRole('button', { name: 'Stop watching' }).focus();
+    await holdKey(page, 'Enter');
+    await expectNoWatch(page);
+    expect(await app.evaluate(() => (globalThis as unknown as { dialogs: number }).dialogs)).toBe(0);
+  });
+
+  test('lets the folder go when the app quits', async () => {
+    launched = await launch();
+    const { app } = launched;
+    const note = join(parent, 'closed');
+    await app.evaluate((_electron, path) => {
+      const { watch, writeFileSync } = process.getBuiltinModule('node:fs');
+      const probe = watch(process.cwd());
+      const kind = Object.getPrototypeOf(probe) as { close: () => void };
+      probe.close();
+      const { close: closeWatch } = kind;
+      kind.close = function () {
+        writeFileSync(path, 'closed');
+        closeWatch.call(this);
+      };
+    }, note);
+    await startWatching(launched);
+    const closing = launched;
+    launched = undefined;
+    await close(closing);
+    expect(await readFile(note, 'utf8')).toBe('closed');
+  });
+
+  test('is used by keyboard: keeps the focus on its controls, says when nothing is new, and ends on Stop watching', async () => {
+    launched = await launch();
+    const { page } = launched;
+    await uploadsTab(page).click();
+    const choose = row(page).getByRole('button', { name: 'Watch a folder' });
+    await expect(choose).toHaveAccessibleDescription('Brings in new and changed pictures.');
+    await answerDialog(launched, null);
+    await choose.focus();
+    await page.keyboard.press('Enter');
+    await settle(page);
+    await expect(choose).toBeFocused();
+    await answerDialog(launched, folder);
+    await page.keyboard.press('Enter');
+    await expect(row(page)).toContainText(watching);
+    await expect(row(page).getByRole('button', { name: 'Watch another folder' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    const refresh = row(page).getByRole('button', { name: 'Refresh now' });
+    await expect(refresh).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(announcement(page)).toHaveText('Nothing new in “Screenshots of the app in every language”');
+    await expect(refresh).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(row(page).getByRole('button', { name: 'Stop watching' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(choose).toBeFocused();
+    await expect(announcement(page)).toHaveText('Stopped watching “Screenshots of the app in every language”');
+    // The app itself has let the folder go, not only the panel.
+    expect(await page.evaluate(() => (window as unknown as Bridge).framequilt.nextFolderFile())).toEqual({ ok: true, value: { folder: null, file: null } });
+    await save('Late.png', await picture(page, '#3D5AFE'));
+    // A second watch looks at the folder after the write, so a file the first one still took would be in by the time its own comes.
+    await answerDialog(launched, folder);
+    await choose.click();
+    await expect(row(page)).toContainText(watching);
+    await save('Next.png', await picture(page, '#E8590C'));
+    await expect.poll(() => names(page)).toEqual(['Next.png']);
+  });
+
+  test('says that the watch has ended when the folder is removed, and watches the next folder that is chosen', async () => {
+    launched = await launch();
+    const { page } = launched;
+    await startWatching(launched);
+    await rm(folder, { recursive: true });
+    const gone = '“Screenshots of the app in every language” was moved, renamed or deleted, or cannot be read any more, so it is no longer watched.';
+    await expect(row(page)).toContainText(gone);
+    await expect(announcement(page)).toHaveText(gone);
+    await expect(row(page).getByRole('button')).toHaveCount(1);
+    await mkdir(folder);
+    await row(page).getByRole('button', { name: 'Watch a folder' }).click();
+    await expect(row(page)).toContainText(watching);
+    await expect(row(page)).not.toContainText(gone);
+    await save('Home.png', await picture(page, '#3D5AFE'));
+    await expect(tiles(page)).toHaveCount(1);
+  });
+
+  test('gives the page no path', async () => {
+    launched = await launch();
+    const { page } = launched;
+    await startWatching(launched);
+    await save('Home.png', await picture(page, '#3D5AFE'));
+    await expect(tiles(page)).toHaveCount(1);
+    const seen = await page.evaluate(() => (window as unknown as Bridge).framequilt.nextFolderFile());
+    expect(JSON.stringify([seen, await project(page), await page.content()])).not.toContain('framequilt-watched-');
+    // What a page that was taken over could try. The dialog is cancelled, so only the path in the call could move the watch.
+    await answerDialog(launched, null);
+    const tried = await page.evaluate((path) => {
+      const { chooseFolder, nextFolderFile } = (window as unknown as { framequilt: Record<'chooseFolder' | 'nextFolderFile', (path: string) => Promise<unknown>> }).framequilt;
+      return Promise.all([chooseFolder(path), nextFolderFile(path)]);
+    }, parent);
+    expect(tried).toEqual([
+      { ok: true, value: null },
+      { ok: true, value: { folder: { id: 1, name: 'Screenshots of the app in every language', state: 'watching' }, file: null } },
+    ]);
+    await expect(row(page)).toContainText(watching);
+  });
+
+  const wideBars = process.platform === 'darwin' ? ['-AppleShowScrollBars', 'Always'] : [];
+  const plain = ['--force-device-scale-factor=1', ...wideBars];
+  // Page sizes that windows get on the three systems.
+  for (const { name, args, size } of [
+    { name: '1100 by 668', args: [], size: [1100, 668] },
+    { name: '1100 by 668 at scale factor 1', args: plain, size: [1100, 668] },
+    { name: '1084 by 655 at scale factor 1', args: plain, size: [1084, 655] },
+    { name: '1280 by 873 at scale factor 1', args: plain, size: [1280, 873] },
+  ] as const) {
+    test(`shows the row whole on a page of ${name}`, async () => {
+      launched = await launch([...args]);
+      const { app, page } = launched;
+      await app.evaluate(({ BrowserWindow }, [width, height]) => {
+        const [window] = BrowserWindow.getAllWindows();
+        // The frame of a window takes more or less of its least size on each system.
+        window?.setMinimumSize(1, 1);
+        window?.setContentSize(width, height);
+      }, size);
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(size[0]);
+      await uploadsTab(page).click();
+      const whole = async () => {
+        await settle(page);
+        const cut = await row(page).evaluate((node) => {
+          const body = node.closest('.section-body');
+          const edge = (body?.getBoundingClientRect().left ?? 0) + (body?.clientWidth ?? 0);
+          return [node, ...node.querySelectorAll<HTMLElement>('button, p, span, div')]
+            .filter((part) => part.getBoundingClientRect().right > edge || (part.scrollWidth > part.clientWidth + 1 && part.clientWidth > 0 && !part.matches('.watched-folder-name')))
+            .map((part) => part.outerHTML);
+        });
+        expect(cut).toEqual([]);
+      };
+      const shoot = (state: string) => page.screenshot({ path: join(root, 'test-results/watched-folder-shots', `${name.replaceAll(' ', '-')}-${state}.png`) });
+      await whole();
+      await shoot('idle');
+      await startWatching(launched);
+      await addPictures(page, Array.from({ length: 12 }, (_, index) => ({ width: 200, height: 400, colour: `hsl(${String(index * 30)}, 70%, 50%)`, detail: 0 })));
+      await expect(tiles(page)).toHaveCount(12);
+      await whole();
+      await shoot('watching');
+      // The name is cut to fit and kept whole beside the pointer.
+      await expect(row(page).getByTitle('Screenshots of the app in every language')).toBeVisible();
+      await rm(folder, { recursive: true });
+      await expect(row(page)).toContainText('no longer watched');
+      await whole();
+      await shoot('ended');
+    });
+  }
 });

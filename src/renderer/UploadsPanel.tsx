@@ -15,6 +15,7 @@ import { acceptedImages, assetDragType, byName, carriesImages, transferredFiles 
 import { assetUsage, assetUses } from './state/assets';
 import { addToLibrary, importScreenshots, placeImages, setScreenshot } from './upload-actions';
 import { useUploads } from './uploads';
+import { WatchedFolderRow } from './WatchedFolderRow';
 
 const accepted = `${acceptedImages},image/svg+xml`;
 // Only macOS has a decoder for HEIC. The picker offers such files everywhere, so the refusal can say what to do instead.
@@ -298,6 +299,8 @@ export const UploadsPanel = () => {
         </p>
         <input ref={screenshotChooser} type="file" accept={accepted} multiple hidden data-testid="import-screenshots" onChange={onChosen(importFiles)} />
       </div>
+
+      <WatchedFolderRow folder={uploads.folder} controls={uploads.folderControls} />
 
       {reading && (
         <div className="uploads-progress">

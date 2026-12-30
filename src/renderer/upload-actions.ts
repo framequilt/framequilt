@@ -1,7 +1,8 @@
 import { devicePack } from '../shared/devices/devices';
-import type { Asset, Id, Point } from '../shared/model/types';
+import type { Asset, AssetHash, Id, Point } from '../shared/model/types';
 import { fittingDevice } from './device-fit';
 import { newImageLayer } from './layers';
+import { assetUses } from './state/assets';
 import type { EditorStore } from './state/store';
 
 // Design units between pictures placed together, so each stays visible.
@@ -14,6 +15,22 @@ const addAssets = (store: EditorStore, assets: readonly Asset[], gestureId: stri
 /** Adds the images to the project's library as one undo step; images it already has keep their first name. */
 export const addToLibrary = (store: EditorStore, assets: readonly Asset[]): void => {
   addAssets(store, assets, crypto.randomUUID(), assets.length > 1 ? 'history.addImages' : 'history.addAsset');
+};
+
+/**
+ * Adds a picture of the watched folder; files of one `gestureId` share an undo step. `versions` are the pictures the file held before,
+ * oldest first: the newest one still in use gives way to this one everywhere, as a step of its own.
+ */
+export const addFromFolder = (store: EditorStore, asset: Asset, versions: readonly AssetHash[], gestureId: string): 'updated' | 'added' | 'known' => {
+  const { project } = store.getState();
+  const old = versions.findLast((hash) => hash !== asset.sha256 && assetUses(project, hash).length > 0);
+  if (old !== undefined) {
+    store.dispatch({ type: 'replaceAsset', sha256: old, asset });
+    return 'updated';
+  }
+  if (project.assets.some(({ sha256 }) => sha256 === asset.sha256)) return 'known';
+  store.dispatch({ type: 'addAsset', asset, gestureId, label: 'history.addFromFolder' });
+  return 'added';
 };
 
 /** Adds each image as a layer of the slide, centred on `at` (the slide's centre without it), as one undo step. */

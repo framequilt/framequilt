@@ -1,5 +1,5 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
-import { payloadSchemas, type InvokeChannel, type IpcContract, type IpcErrorCode, type Result } from '../shared/ipc';
+import { answerSchemas, payloadSchemas, type InvokeChannel, type IpcContract, type IpcErrorCode, type Result } from '../shared/ipc';
 import { t } from './i18n';
 import { ajv } from './validation/layer-rules';
 
@@ -17,10 +17,14 @@ const failure = (code: IpcErrorCode): Result<never> => ({
 
 export const createHandler = <C extends InvokeChannel>(channel: C, handler: Handler<C>) => {
   const validate = ajv.compile<Request<C>>(payloadSchemas[channel]);
+  const answers = answerSchemas[channel];
+  const isAnswer = answers === undefined ? () => true : ajv.compile(answers);
   return async (payload: unknown): Promise<Result<Response<C>>> => {
     if (!validate(payload)) return failure('invalid-payload');
     try {
-      return { ok: true, value: await handler(payload) };
+      const value = await handler(payload);
+      if (!isAnswer(value)) throw new Error('The answer breaks the rules of its channel');
+      return { ok: true, value };
     } catch (error) {
       console.error(`${channel} failed`, error);
       return failure('internal');

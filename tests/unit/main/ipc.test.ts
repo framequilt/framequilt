@@ -103,6 +103,41 @@ describe('createHandler', () => {
     expect(called).toBe(false);
   });
 
+  it.each(['folder:choose', 'folder:next', 'folder:refresh', 'folder:stop'] as const)('refuses every payload on %s, so the page can name no folder and no file', async (channel) => {
+    let called = false;
+    const run = createHandler(channel, () => {
+      called = true;
+      throw new Error('called');
+    });
+    for (const payload of ['/etc', '../x.png', 'C:\\Users', '', { path: '/etc' }, { name: 'x.png' }, ['/etc'], 1, true]) {
+      expect(await run(payload)).toMatchObject({ ok: false, error: { code: 'invalid-payload' } });
+    }
+    expect(called).toBe(false);
+  });
+
+  const shots = { id: 1, name: 'Shots', state: 'watching' } as const;
+
+  it('gives the page a file of the watched folder', async () => {
+    const answer = { folder: shots, file: { name: "it's 100% (é).png", bytes: new Uint8Array(3) } };
+    expect(await createHandler('folder:next', () => answer)(null)).toEqual({ ok: true, value: answer });
+    expect(await createHandler('folder:next', () => ({ folder: null, file: null }))(null)).toEqual({ ok: true, value: { folder: null, file: null } });
+    expect(await createHandler('folder:choose', () => shots)(null)).toEqual({ ok: true, value: shots });
+  });
+
+  it.each(['/Users/me/x.png', 'a/x.png', 'a\\x.png', 'C:\\x.png', '..', '.', '.hidden.png', ''])('sends no file under the name %j', async (name) => {
+    const run = createHandler('folder:next', () => ({ folder: shots, file: { name, bytes: new Uint8Array(3) } }));
+    expect(await run(null)).toMatchObject({ ok: false, error: { code: 'internal' } });
+  });
+
+  it.each([
+    ['a path as the name of the folder', { ...shots, name: '/Users/me/Shots' }],
+    ['a Windows path as the name of the folder', { ...shots, name: 'C:\\Shots' }],
+    ['a path beside the name', { ...shots, path: '/Users/me/Shots' }],
+  ])('sends no answer with %s', async (_name, folder) => {
+    expect(await createHandler('folder:choose', () => folder)(null)).toMatchObject({ ok: false, error: { code: 'internal' } });
+    expect(await createHandler('folder:next', () => ({ folder, file: null }))(null)).toMatchObject({ ok: false, error: { code: 'internal' } });
+  });
+
   it('turns a thrown error into an internal error without its details', async () => {
     const run = createHandler('settings:get', () => {
       throw new Error('EACCES: /secret/path');

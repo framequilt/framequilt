@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, screen, session, type IpcMainInvokeEvent } from 'electron';
-import { menuActionChannel } from '../shared/ipc';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session, type IpcMainInvokeEvent } from 'electron';
+import { folderNewsChannel, menuActionChannel } from '../shared/ipc';
 import { menuActions, pageShortcut, type MenuActionId } from '../shared/menu';
 import { decodeHeic, removeStaleFoldersTwice } from './heic';
 import { t } from './i18n';
@@ -11,6 +11,7 @@ import { isAllowedNavigation } from './navigation';
 import { createSavedElementStore } from './saved-elements';
 import { createSettingsStore, type SettingsStore } from './settings';
 import { rasteriseSvg } from './svg-raster';
+import { createFolderWatch } from './watched-folder';
 import { fitWindowBounds, minWindowSize } from './window-bounds';
 
 const devServerUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL'];
@@ -145,6 +146,28 @@ const start = async (): Promise<void> => {
   registerHandler(ipcMain, isTrustedSender, 'elements:list', savedElements.list);
   registerHandler(ipcMain, isTrustedSender, 'elements:save', savedElements.save);
   registerHandler(ipcMain, isTrustedSender, 'elements:remove', ({ id }) => savedElements.remove(id));
+
+  const folderWatch = createFolderWatch(() => mainWindow?.webContents.send(folderNewsChannel));
+  app.on('will-quit', folderWatch.stop);
+  let choosing = false;
+  registerHandler(ipcMain, isTrustedSender, 'folder:choose', async () => {
+    if (choosing || !mainWindow) return null;
+    choosing = true;
+    let path: string | undefined;
+    try {
+      const { filePaths } = await dialog.showOpenDialog(mainWindow, { title: t('section.uploads.folder.watch'), buttonLabel: t('section.uploads.folder.confirm'), properties: ['openDirectory'] });
+      path = filePaths[0];
+    } finally {
+      choosing = false;
+    }
+    return path === undefined ? null : folderWatch.start(path);
+  });
+  registerHandler(ipcMain, isTrustedSender, 'folder:next', folderWatch.next);
+  registerHandler(ipcMain, isTrustedSender, 'folder:refresh', folderWatch.refresh);
+  registerHandler(ipcMain, isTrustedSender, 'folder:stop', () => {
+    folderWatch.stop();
+    return null;
+  });
 
   createWindow(store);
   removeStaleFoldersTwice();
