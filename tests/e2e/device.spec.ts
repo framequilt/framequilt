@@ -5,6 +5,7 @@ import { pauseClock } from './clock';
 import { addPictures, chooseDrawnFiles, drawFiles } from './images';
 import { holdKey } from './keys';
 import { close, editorStore, launch, type Launched } from './launch';
+import { canvasCorner, strayMove } from './pointer';
 import { expectPicture, settle, zoomSettled } from './settle';
 
 let launched: Launched | undefined;
@@ -230,6 +231,28 @@ test('sets each number by typing, by arrow key and by one slider drag, which is 
   await field(page, 'Tilt X').press('Enter');
   expect((await device(page)).tilt.x).toBe(35);
   expect((await device(page)).style).toBe('3d');
+});
+
+// The slider covers a quarter of the turns the field takes.
+test('drags the Rotation slider to the same value when a move without a pressed button arrives in the middle', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await openWithDevice(page);
+  const drag = async (stray: boolean): Promise<number> => {
+    await holdSlider(page, 'Rotation', -0.1);
+    if (stray) await strayMove(page, await canvasCorner(page));
+    const box = await slider(page, 'Rotation').boundingBox();
+    if (!box) throw new Error('no Rotation slider');
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height / 2);
+    await page.mouse.up();
+    const { rotation } = await device(page);
+    await undo(page).click();
+    expect((await device(page)).rotation).toBe(0);
+    return rotation;
+  };
+  const native = await drag(false);
+  expect(native).toBeLessThan(-20);
+  expect(await drag(true)).toBe(native);
 });
 
 test('reads a changed number out once it has been still a while', async () => {
@@ -724,6 +747,105 @@ test('says once that a tilt turned a flat device 3D', async () => {
   await page.clock.runFor(100);
   await expect(announcement(page)).toHaveText('Tilt X 1 °');
 });
+
+const tiltX = async (page: Page) => {
+  const box = await slider(page, 'Tilt X').boundingBox();
+  if (!box) throw new Error('no Tilt X slider');
+  return { at: (share: number) => box.x + box.width * share, y: box.y + box.height / 2 };
+};
+
+test('changes and says nothing when a slider of a locked device is dragged', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await pauseClock(page);
+  await openWithDevice(page);
+  await slider(page, 'Tilt X').scrollIntoViewIfNeeded();
+  await lockKey(page);
+  await expect(slider(page, 'Tilt X')).toBeDisabled();
+  await page.clock.runFor(1000);
+  const [before, said] = [await project(page), await announcement(page).textContent()];
+  const { at, y } = await tiltX(page);
+  await page.mouse.move(at(0.5), y);
+  await page.mouse.down();
+  await page.mouse.move(at(0.8), y, { steps: 3 });
+  await page.mouse.up();
+  await page.clock.runFor(1000);
+  expect(await project(page)).toEqual(before);
+  await expect(announcement(page)).toHaveText(said ?? '');
+});
+
+test('starts no slider drag from a press on a locked device, also once it is unlocked', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await openWithDevice(page);
+  const before = await device(page);
+  await lockKey(page);
+  await expect(slider(page, 'Tilt X')).toBeDisabled();
+  await slider(page, 'Tilt X').scrollIntoViewIfNeeded();
+  const { at, y } = await tiltX(page);
+  await page.mouse.move(at(0.5), y);
+  await page.mouse.down();
+  await lockKey(page);
+  await expect(slider(page, 'Tilt X')).toBeEnabled();
+  await page.mouse.move(at(0.8), y, { steps: 3 });
+  await page.mouse.up();
+  expect(await device(page)).toEqual(before);
+});
+
+for (const stray of [false, true])
+  test(`ends a slider drag when the device gets locked${stray ? ' after a move without a pressed button' : ''}, also once it is unlocked again`, async () => {
+    launched = await launch();
+    const { page } = launched;
+    await pauseClock(page);
+    await openWithDevice(page);
+    await slider(page, 'Tilt X').scrollIntoViewIfNeeded();
+    const before = await device(page);
+    const { at, y } = await tiltX(page);
+    await page.mouse.move(at(0.5), y);
+    await page.mouse.down();
+    if (stray) await strayMove(page, await canvasCorner(page));
+    await lockKey(page);
+    await expect(slider(page, 'Tilt X')).toBeDisabled();
+    await page.clock.runFor(1000);
+    const said = await announcement(page).textContent();
+    await page.mouse.move(at(0.8), y, { steps: 3 });
+    await page.clock.runFor(1000);
+    await expect(announcement(page)).toHaveText(said ?? '');
+    await lockKey(page);
+    await expect(slider(page, 'Tilt X')).toBeEnabled();
+    await page.mouse.move(at(0.9), y, { steps: 3 });
+    await page.mouse.up();
+    expect(await device(page)).toEqual(before);
+  });
+
+for (const stray of [false, true])
+  test(`ends a slider drag when the device gets locked and unlocked while the pointer rests${stray ? ' after a move without a pressed button' : ''}, and keeps it as one undo step`, async () => {
+    launched = await launch();
+    const { page } = launched;
+    await openWithDevice(page);
+    await slider(page, 'Tilt X').scrollIntoViewIfNeeded();
+    const before = await project(page);
+    const { at, y } = await tiltX(page);
+    await page.mouse.move(at(0.5), y);
+    await page.mouse.down();
+    if (stray) await strayMove(page, await canvasCorner(page));
+    await page.mouse.move(at(0.6), y, { steps: 3 });
+    const dragged = await project(page);
+    expect(dragged).not.toEqual(before);
+    await lockKey(page);
+    await expect(slider(page, 'Tilt X')).toBeDisabled();
+    await lockKey(page);
+    await expect(slider(page, 'Tilt X')).toBeEnabled();
+    await page.mouse.move(at(0.9), y, { steps: 3 });
+    await page.mouse.up();
+    expect(await project(page)).toEqual(dragged);
+    // The unlock and the lock are a step each.
+    await undo(page).click();
+    await undo(page).click();
+    expect(await project(page)).toEqual(dragged);
+    await undo(page).click();
+    expect(await project(page)).toEqual(before);
+  });
 
 test('keeps the line that changes apply to all devices in view down to the last control', async () => {
   launched = await launch();

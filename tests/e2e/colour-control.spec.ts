@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { pauseClock } from './clock';
-import { canvasCorner } from './pointer';
+import { canvasCorner, strayMove } from './pointer';
 import { close, editorStore, launch, type Launched } from './launch';
 
 let launched: Launched | undefined;
@@ -126,6 +126,30 @@ test('changes a channel with a slider key run as one undo step, with the track a
   await page.keyboard.press('End');
   expect(await fills(page)).toEqual(['#FFFFFF']);
   await expect(lightness).toHaveAttribute('aria-valuetext', '100 %');
+});
+
+// Near the end of the track, where the width of the thumb counts most.
+test('drags a channel slider to the same value when a move without a pressed button follows the press', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  await openByKeyboard(page, 'Fill');
+  const red = popover(page, 'Fill').getByRole('slider', { name: 'Red slider' });
+  const box = await red.boundingBox();
+  if (!box) throw new Error('no slider');
+  const y = box.y + box.height / 2;
+  const drag = async (stray: boolean): Promise<string> => {
+    await page.mouse.move(box.x + box.width / 2, y);
+    await page.mouse.down();
+    if (stray) await strayMove(page, { x: box.x + box.width / 2, y });
+    await page.mouse.move(box.x + 14, y, { steps: 3 });
+    await page.mouse.up();
+    return red.inputValue();
+  };
+  const native = await drag(false);
+  await red.press('End');
+  await expect(red).toHaveValue('255');
+  expect(await drag(true)).toBe(native);
 });
 
 test('picks a swatch with the arrow keys and Enter as one undo step and marks it chosen', async () => {

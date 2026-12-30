@@ -116,6 +116,182 @@ test('keeps a field label drag to its full distance when a move without a presse
   expect((await layers(page))[0]?.opacity).toBe(1);
 });
 
+// The browser ends its own drag of a slider at a move without a button; right after the press it has not even begun one.
+for (const step of [0, 2])
+  test(`keeps a slider drag to its full distance when a move without a pressed button arrives after step ${String(step)} of 5`, async () => {
+    launched = await launch();
+    const { page } = launched;
+    await addShapes(page, 'Rectangle');
+    const box = await inspector(page).getByRole('slider', { name: 'Opacity slider' }).boundingBox();
+    if (!box) throw new Error('no slider');
+    const y = box.y + box.height / 2;
+    const [from, to] = [box.x + box.width - 8, box.x + box.width / 2];
+    await page.mouse.move(from, y);
+    await page.mouse.down();
+    if (step === 0) await strayMove(page, await canvasCorner(page));
+    for (let moved = 1; moved <= 5; moved += 1) {
+      await page.mouse.move(from + ((to - from) * moved) / 5, y);
+      if (moved === step) await strayMove(page, await canvasCorner(page));
+    }
+    await page.mouse.up();
+    await expect(field(page, 'Opacity')).toHaveValue('50');
+    // The pointer is free again.
+    await page.mouse.move(box.x + 8, y);
+    await expect(field(page, 'Opacity')).toHaveValue('50');
+    await undo(page).click();
+    expect((await layers(page))[0]?.opacity).toBe(1);
+  });
+
+const opacitySlider = async (page: Page) => {
+  const box = await inspector(page).getByRole('slider', { name: 'Opacity slider' }).boundingBox();
+  if (!box) throw new Error('no slider');
+  return { left: box.x, right: box.x + box.width, middle: box.x + box.width / 2, y: box.y + box.height / 2 };
+};
+
+test('starts no slider drag from a press with the right button', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  const { right, middle, y } = await opacitySlider(page);
+  await page.mouse.move(right - 8, y);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(middle, y, { steps: 3 });
+  await page.mouse.up({ button: 'right' });
+  await expect(field(page, 'Opacity')).toHaveValue('100');
+  // The other mouse calls always send a move before a release at a new place.
+  await page.mouse.move(right - 8, y);
+  await page.mouse.down({ button: 'right' });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: middle, y, button: 'right', clickCount: 1 });
+  await expect(field(page, 'Opacity')).toHaveValue('100');
+});
+
+test('ends a slider drag when the left button is let go while the right one is still down', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  const { left, right, middle, y } = await opacitySlider(page);
+  await page.mouse.move(right - 8, y);
+  await page.mouse.down();
+  await strayMove(page, await canvasCorner(page));
+  await page.mouse.move(middle, y);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.up();
+  await page.mouse.move(left + 8, y);
+  await page.mouse.up({ button: 'right' });
+  await expect(field(page, 'Opacity')).toHaveValue('50');
+});
+
+test('ends a slider drag whose release never arrived at the next press', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  const { left, right, middle, y } = await opacitySlider(page);
+  const summary = await inspector(page).getByText('One shape selected').boundingBox();
+  if (!summary) throw new Error('no summary');
+  const elsewhere = summary.y + summary.height / 2;
+  await page.mouse.move(right - 8, y);
+  await page.mouse.down();
+  await strayMove(page, await canvasCorner(page));
+  await page.mouse.move(middle, elsewhere);
+  await expect(field(page, 'Opacity')).toHaveValue('50');
+  await strayMove(page, await canvasCorner(page));
+  await page.mouse.down();
+  await page.mouse.move(left + 8, elsewhere);
+  await page.mouse.up();
+  await expect(field(page, 'Opacity')).toHaveValue('50');
+});
+
+test('drags a right-to-left slider to the same value when a move without a pressed button follows the press', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  await page.evaluate(() => {
+    document.documentElement.dir = 'rtl';
+  });
+  const { left, middle, y } = await opacitySlider(page);
+  const drag = async (stray: boolean): Promise<string> => {
+    await page.mouse.move(left + 8, y);
+    await page.mouse.down();
+    if (stray) await strayMove(page, await canvasCorner(page));
+    await page.mouse.move((left + middle) / 2, y, { steps: 3 });
+    await page.mouse.up();
+    const value = await field(page, 'Opacity').inputValue();
+    await undo(page).click();
+    await expect(field(page, 'Opacity')).toHaveValue('100');
+    return value;
+  };
+  const native = await drag(false);
+  expect(Number(native)).toBeGreaterThan(50);
+  expect(await drag(true)).toBe(native);
+});
+
+test('takes the value at the place of the release when the moves of a slider drag before it were lost', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  const { right, middle, y } = await opacitySlider(page);
+  await page.mouse.move(right - 8, y);
+  await page.mouse.down();
+  await strayMove(page, await canvasCorner(page));
+  // The other mouse calls always send a move before a release at a new place.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: middle, y, button: 'left', clickCount: 1 });
+  await expect(field(page, 'Opacity')).toHaveValue('50');
+});
+
+test('keeps the values of a fractional slider at two decimals when a move without a pressed button follows the press', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await page.getByRole('tab', { name: 'Text' }).click();
+  await page.getByRole('button', { name: 'Add text' }).click();
+  const lineHeight = page.getByRole('slider', { name: 'Line height slider' });
+  await lineHeight.scrollIntoViewIfNeeded();
+  const box = await lineHeight.boundingBox();
+  if (!box) throw new Error('no slider');
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width / 2, y);
+  await page.mouse.down();
+  await strayMove(page, await canvasCorner(page));
+  const values: number[] = [];
+  for (let tenth = 1; tenth <= 9; tenth += 1) {
+    await page.mouse.move(box.x + (box.width * tenth) / 10, y);
+    const [layer] = await layers(page);
+    if (layer?.type !== 'text') throw new Error('no text');
+    values.push(layer.lineHeight);
+  }
+  await page.mouse.up();
+  expect(new Set(values).size).toBe(9);
+  expect(values).toEqual(values.map((value) => Number(value.toFixed(2))));
+});
+
+test('ends a slider drag and stops listening when the slider leaves the page', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  const { right, middle, y } = await opacitySlider(page);
+  const cdp = await page.context().newCDPSession(page);
+  const pointerListeners = async (): Promise<string[]> => {
+    const { result } = await cdp.send('Runtime.evaluate', { expression: 'window' });
+    const { listeners } = await cdp.send('DOMDebugger.getEventListeners', { objectId: result.objectId ?? '' });
+    return listeners.map(({ type }) => type).filter((type) => type.startsWith('pointer')).sort();
+  };
+  const resting = await pointerListeners();
+  await page.mouse.move(right - 8, y);
+  await page.mouse.down();
+  await strayMove(page, await canvasCorner(page));
+  await page.mouse.move(middle, y);
+  await expect(field(page, 'Opacity')).toHaveValue('50');
+  expect(await pointerListeners()).not.toEqual(resting);
+  await (await editorStore(page)).evaluate((store) => { store.dispatch({ type: 'clearSelection' }); });
+  await expect(inspector(page).getByText('Nothing selected')).toBeVisible();
+  expect(await pointerListeners()).toEqual(resting);
+  const before = await layers(page);
+  await page.mouse.move(right - 8, y, { steps: 3 });
+  await page.mouse.up();
+  expect(await layers(page)).toEqual(before);
+});
+
 test('shows mixed values for several layers and applies a typed value to all of them', async () => {
   launched = await launch();
   const { page } = launched;

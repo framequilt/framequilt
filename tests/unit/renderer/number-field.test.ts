@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { normaliseRotation } from '../../../src/renderer/state/tree';
-import { clampTo, dragTo, wheelStep, formatNumber, parseNumber, sharedValue, stepBy, type NumberRange } from '../../../src/renderer/number-field';
+import { clampTo, dragTo, wheelStep, formatNumber, parseNumber, sharedValue, sliderValueAt, stepBy, type NumberRange } from '../../../src/renderer/number-field';
 
 const range: NumberRange = { min: -100, max: 100, step: 1, precision: 0 };
 const fine: NumberRange = { min: 0, max: 1, step: 0.01, precision: 2 };
@@ -42,6 +42,28 @@ describe('number field logic', () => {
     [-240, -1, false, -240],
   ])('moves %s, which is outside the range, by %s (large: %s) to %s without a jump to the limit', (value, steps, large, expected) => {
     expect(stepBy(value, steps, large, range)).toBe(expected);
+  });
+
+  // A slider 216 px wide from x 100, so a 16 px thumb travels 200 px from 108.
+  it.each([
+    [108, 0, 100, 1, 0],
+    [208, 0, 100, 1, 50],
+    [308, 0, 100, 1, 100],
+    [90, 0, 100, 1, 0],
+    [400, 0, 100, 1, 100],
+    [208, -180, 180, 1, 0],
+    [159, 0, 100, 10, 30],
+    [209, 5, 25, 4, 17],
+  ])('reads x %s on a slider from %s to %s in steps of %s as %s', (x, min, max, step, expected) => {
+    expect(sliderValueAt(x, { left: 100, width: 216 }, 16, { min, max, step })).toBe(expected);
+  });
+
+  it.each([
+    [108, 100],
+    [158, 75],
+    [308, 0],
+  ])('reads x %s on a right-to-left slider from 0 to 100 as %s', (x, expected) => {
+    expect(sliderValueAt(x, { left: 100, width: 216 }, 16, { min: 0, max: 100, step: 1 }, true)).toBe(expected);
   });
 
   it('steps a fractional range by its own step without float noise', () => {

@@ -29,6 +29,12 @@ export const formatNumber = (value: number, precision: number): string => String
 export const dragTo = (start: number, dx: number, large: boolean, range: NumberRange): number =>
   stepBy(start, Math.trunc(dx / dragPxPerStep), large, range);
 
+/** The value of a slider whose thumb, `thumb` CSS px wide, is centred at `x`; it stops where the thumb meets the end of the slider. With `rtl`, `min` is at the right. */
+export const sliderValueAt = (x: number, { left, width }: { left: number; width: number }, thumb: number, { min, max, step }: Pick<NumberRange, 'min' | 'max' | 'step'>, rtl = false): number => {
+  const share = Math.min(1, Math.max(0, (x - left - thumb / 2) / (width - thumb)));
+  return min + Math.round(((rtl ? 1 - share : share) * (max - min)) / step) * step;
+};
+
 /** The value all of `values` share at the shown precision, 'mixed' when they differ, or null when there are none. */
 export const sharedValue = (values: readonly number[], precision: number): number | 'mixed' | null => {
   const [first] = values;

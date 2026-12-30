@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { clampTo, dragTo, formatNumber, parseNumber, stepBy, wheelStep, type NumberRange } from './number-field';
+import { clampTo, dragTo, formatNumber, parseNumber, sliderValueAt, stepBy, wheelStep, type NumberRange } from './number-field';
 import { followPointer } from './pointer';
 
 type Props = {
@@ -26,6 +26,9 @@ type Props = {
 
 // Wheel turns and arrow presses closer together than this are one undo step.
 const runMs = 500;
+// Widths of the browser's own thumb and of the one the style sheet draws on a slider with a track picture.
+const thumbPx = 16;
+const trackThumbPx = 18;
 const sliderSteps: Partial<Record<string, number>> = { ArrowUp: 1, ArrowRight: 1, PageUp: 1, ArrowDown: -1, ArrowLeft: -1, PageDown: -1 };
 
 /** A number with its unit that changes by typing, dragging the label or the slider, the wheel while focused and under the pointer, and arrow keys. */
@@ -38,6 +41,8 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
   const drag = useRef<{ pointerId: number; x: number; start: number; id: string } | null>(null);
   const stopFollowing = useRef<(() => void) | null>(null);
   const sliderDrag = useRef<string | null>(null);
+  // The browser drags the thumb only while it holds the pointer.
+  const thumbHeld = useRef(false);
   const stopSlider = useRef<(() => void) | null>(null);
   const shown = value === 'mixed' ? '' : formatNumber(value, range.precision);
   const valueText = value === 'mixed' ? t('field.mixed') : `${shown} ${unit}`.trim();
@@ -118,7 +123,6 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
   useEffect(
     () => () => {
       stopFollowing.current?.();
-      stopSlider.current?.();
     },
     [],
   );
@@ -137,6 +141,27 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
       },
     });
   };
+
+  const endSliderDrag = (): void => {
+    stopSlider.current?.();
+    stopSlider.current = null;
+    sliderDrag.current = null;
+  };
+  // The browser too ends its drag at the moment the slider is disabled, not at the next move. The clean-up also runs at unmount.
+  useLayoutEffect(() => endSliderDrag, [disabled]);
+  const onSliderMove = (event: globalThis.PointerEvent, input: HTMLInputElement): void => {
+    // The browser too ends its drag once the main button is up while another one is still down.
+    if (event.type === 'pointermove' && (event.buttons & 1) === 0) {
+      endSliderDrag();
+      return;
+    }
+    if (thumbHeld.current) return;
+    const thumb = track === undefined ? thumbPx : trackThumbPx;
+    const rtl = getComputedStyle(input).direction === 'rtl';
+    change(clampTo(sliderValueAt(event.clientX, input.getBoundingClientRect(), thumb, { ...sliderRange, step: range.step }, rtl), range), sliderDrag.current ?? runId());
+  };
+  const sliderMove = useRef(onSliderMove);
+  sliderMove.current = onSliderMove;
 
   const reset = (): void => {
     if (!disabled) change(clampTo(defaultValue, range), crypto.randomUUID());
@@ -192,16 +217,34 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
           step={range.step}
           disabled={disabled}
           value={value === 'mixed' ? defaultValue : value}
+          onGotPointerCapture={() => {
+            thumbHeld.current = true;
+          }}
+          onLostPointerCapture={() => {
+            thumbHeld.current = false;
+          }}
           onPointerDown={(event) => {
+            // A disabled slider still gets the press.
+            if (event.button !== 0 || disabled) return;
+            const { currentTarget: input, pointerId } = event;
+            endSliderDrag();
             sliderDrag.current = crypto.randomUUID();
-            stopSlider.current?.();
-            stopSlider.current = followPointer(event, {
-              move: () => undefined,
-              end: () => {
-                sliderDrag.current = null;
-                stopSlider.current = null;
+            const stop = followPointer(event, {
+              // A move with no button pressed ends the browser's own drag of the thumb, so the rest of the drag is read here.
+              move: (moved) => {
+                sliderMove.current(moved, input);
               },
+              end: endSliderDrag,
             });
+            // Another press of the same pointer means that the release of this one never arrived.
+            const onPress = (press: globalThis.PointerEvent): void => {
+              if (press.pointerId === pointerId) endSliderDrag();
+            };
+            window.addEventListener('pointerdown', onPress, true);
+            stopSlider.current = () => {
+              stop();
+              window.removeEventListener('pointerdown', onPress, true);
+            };
           }}
           onKeyDown={(event) => {
             const direction = sliderSteps[event.key];
