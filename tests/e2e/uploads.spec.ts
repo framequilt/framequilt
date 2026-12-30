@@ -757,8 +757,28 @@ test('imports screenshots in natural name order, one per slide, adding a device 
 
   // Only refused files: nothing changes, and the refusal is listed.
   await chooseFiles(page, 'Import screenshots', [{ name: 'only.txt', mimeType: 'text/plain', buffer: Buffer.from('not a picture') }]);
-  await expect(page.getByTestId('announcement')).toHaveText('No screenshots were imported.');
+  await expect(page.getByTestId('announcement')).toHaveText('No screenshots were imported. 1 file was not added');
   expect((await project(page)).slides.map((slide) => slide.layers.length)).toEqual([0, 0]);
+});
+
+test('says once what an import of screenshots did, with the files that were not added', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await uploadsTab(page).click();
+  const said = await page.evaluateHandle(() => {
+    const texts: string[] = [];
+    const region = document.querySelector('[data-testid="announcement"]');
+    if (region) new MutationObserver(() => { if (region.textContent) texts.push(region.textContent); }).observe(region, { childList: true });
+    return texts;
+  });
+  const text = { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a picture') };
+  const placed = '2 screenshots placed on the slides. 1 file was not added';
+  await chooseFiles(page, 'Import screenshots', [...(await pngFiles(page, [phone('shot 1.png', '#000001'), phone('shot 2.png', '#000002')])), text]);
+  await expect(page.getByTestId('announcement')).toHaveText(placed);
+  await chooseFiles(page, 'Import screenshots', [text, { ...text, name: 'more notes.txt' }]);
+  const none = 'No screenshots were imported. 2 files were not added';
+  await expect(page.getByTestId('announcement')).toHaveText(none);
+  expect(await said.jsonValue()).toEqual([placed, none]);
 });
 
 test('fits the section without overflow at the smallest window, in dark and light, with the first row of images and the selected image clear of the actions', async () => {

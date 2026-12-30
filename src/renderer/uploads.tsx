@@ -17,8 +17,9 @@ export type ImportStatus = { reading: { done: number; total: number } | null; re
 
 type Uploads = {
   status: ImportStatus;
-  /** Reads the files into the asset store one batch at a time, showing progress; resolves with the images added, each named. */
-  read: (files: readonly File[]) => Promise<Asset[]>;
+  /** Reads the files into the asset store one batch at a time, showing progress; resolves with the images added, each named.
+   * `use` puts them to use at once, and what it returns is said in place of how many were added. */
+  read: (files: readonly File[], use?: (added: Asset[], refused: number) => string) => Promise<Asset[]>;
   dismissRefused: () => void;
   /** Lists every file as not read, for a read that failed before it could sort them. */
   refuseAll: (files: readonly File[]) => void;
@@ -60,12 +61,16 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
       queue.current = result.catch(() => undefined);
       return result;
     };
-    const readBatch = async (files: readonly File[]): Promise<Asset[]> => {
+    const readBatch = async (files: readonly File[], use: Parameters<Uploads['read']>[1]): Promise<Asset[]> => {
       setStatus((current) => ({ ...current, reading: { done: 0, total: files.length } }));
       const result = await readImages(files, assets.add, (done) => {
         setStatus((current) => ({ ...current, reading: { done, total: files.length } }));
       });
       setStatus({ reading: null, refused: result.refused });
+      if (use) {
+        announce(use(result.assets, result.refused.length));
+        return result.assets;
+      }
       const known = new Set(store.getState().project.assets.map((asset) => asset.sha256));
       const fresh = result.assets.filter((asset) => !known.has(asset.sha256)).length;
       const already = result.assets.length - fresh;
@@ -78,9 +83,9 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
       return result.assets;
     };
     const uploads: Omit<Uploads, 'status' | 'folder' | 'folderControls' | 'captures'> = {
-      read: (files) => {
+      read: (files, use) => {
         if (files.length === 0) return Promise.resolve([]);
-        return inTurn(() => readBatch(files));
+        return inTurn(() => readBatch(files, use));
       },
       dismissRefused: () => {
         setStatus((current) => ({ ...current, refused: [] }));

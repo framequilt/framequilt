@@ -205,27 +205,26 @@ export const BackgroundPanel = () => {
     announce(t('announce.backgroundStyle', { style: t(`section.background.style.${style}`) }));
   };
 
-  const pickImage = (asset: Asset, gestureId = crypto.randomUUID()): void => {
+  /** Returns the words that say so. */
+  const setImage = (asset: Asset, gestureId: string): string => {
     const base = fill?.type === 'image' ? fill : remembered.image?.type === 'image' ? remembered.image : null;
     const next: ImageBackground = base
       ? { ...base, asset: asset.sha256 }
       : { type: 'image', asset: asset.sha256, blur: ranges.backgroundBlur.default, darken: ranges.darken.default, position: { x: ranges.position.default, y: ranges.position.default }, scale: ranges.backgroundScale.default, ...(fill?.grain === undefined ? {} : { grain: fill.grain }) };
     setChoosingImage(false);
     commit(next, gestureId);
-    announce(t('announce.backgroundImage', { name: nameOf(asset) }));
+    return t('announce.backgroundImage', { name: nameOf(asset) });
   };
 
   const onImageChosen = (event: ChangeEvent<HTMLInputElement>): void => {
     const files = [...(event.target.files ?? [])];
     event.target.value = '';
     void uploads
-      .read(files)
-      .then((added) => {
-        const [first] = added;
-        if (!first) return;
+      .read(files, ([first], refused) => {
+        if (!first) return t('section.uploads.refused', { count: refused });
         const gestureId = crypto.randomUUID();
-        for (const asset of added) store.dispatch({ type: 'addAsset', asset, gestureId, label: 'history.setSlideBackground' });
-        pickImage(first, gestureId);
+        store.dispatch({ type: 'addAsset', asset: first, gestureId, label: 'history.setSlideBackground' });
+        return setImage(first, gestureId);
       })
       .catch(() => {
         announce(t('asset-error.unreadable'));
@@ -389,7 +388,7 @@ export const BackgroundPanel = () => {
             images={images}
             nameOf={nameOf}
             onPick={(asset) => {
-              pickImage(asset);
+              announce(setImage(asset, crypto.randomUUID()));
             }}
             onAdd={() => chooser.current?.click()}
             commit={commit}

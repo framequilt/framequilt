@@ -237,7 +237,7 @@
   "announce.imageDeleted": "{{name}} deleted",
   "announce.screenshotsPlaced_one": "{{count}} screenshot placed on the slides",
   "announce.screenshotsPlaced_other": "{{count}} screenshots placed on the slides",
-  "announce.noScreenshots": "No screenshots were imported.",
+  "announce.noScreenshots": "No screenshots were imported",
   "history.addImages": "Add images",
   "history.addFromFolder": "Add from folder",
   "history.replaceAsset": "Refresh image",

@@ -745,6 +745,29 @@ test('makes a panorama across three picked slides that joins at the seams, edits
   expect((await project(page)).panoramas).toEqual([]);
 });
 
+test('says once that a chosen file is the background, or that it was not added', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await pauseClock(page);
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'Image' }).check();
+  await page.clock.runFor(1000);
+  await expect(announcement(page)).toHaveText('Pick an image from the library.');
+  const said = await recordSpoken(page);
+  const file = panel(page).getByTestId('background-image-file');
+  await file.setInputFiles({ name: 'back.png', mimeType: 'image/png', buffer: Buffer.from(tinyPng, 'base64') });
+  await expect(undo(page)).toHaveAccessibleName('Undo Background change');
+  await page.clock.runFor(1000);
+  expect(await said()).toEqual(['back.png set as the background.']);
+  await file.setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a picture') });
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(1000);
+      return said();
+    })
+    .toEqual(['back.png set as the background.', '1 file was not added']);
+});
+
 test('shows a mixed state for picked slides with different backgrounds and still applies a change to all of them', async () => {
   launched = await launch();
   const { page } = launched;

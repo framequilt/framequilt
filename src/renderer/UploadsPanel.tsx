@@ -159,13 +159,10 @@ export const UploadsPanel = () => {
   };
 
   const importFiles = async (files: readonly File[]): Promise<void> => {
-    const added = await uploads.read([...files].sort(byName));
-    if (added.length === 0) {
-      announce(t('announce.noScreenshots'));
-      return;
-    }
-    importScreenshots(store, added, (number) => t('slide.defaultName', { number }));
-    announce(t('announce.screenshotsPlaced', { count: added.length }));
+    await uploads.read([...files].sort(byName), (added, refused) => {
+      importScreenshots(store, added, (number) => t('slide.defaultName', { number }));
+      return [added.length > 0 ? t('announce.screenshotsPlaced', { count: added.length }) : t('announce.noScreenshots'), ...(refused > 0 ? [t('section.uploads.refused', { count: refused })] : [])].join('. ');
+    });
   };
 
   // Nothing reaches the project when a read fails, so every file is listed as not read and can be tried again.
