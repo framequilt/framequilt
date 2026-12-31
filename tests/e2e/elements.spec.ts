@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import type { BadgeLayer, ElementLayer, Layer, Project, ShapeLayer } from '../../src/shared/model/types';
 import { pauseClock } from './clock';
 import { holdKey } from './keys';
@@ -613,6 +613,20 @@ const tintPopoverGaps = async (page: Page): Promise<number[]> => {
   return gaps.map(Math.round);
 };
 
+const sizePage = async (app: ElectronApplication, page: Page, content: { width: number; height: number }): Promise<void> => {
+  await app.evaluate(({ BrowserWindow }, size) => {
+    const [window] = BrowserWindow.getAllWindows();
+    if (!window) return;
+    const [width = 0, height = 0] = window.getSize();
+    const [pageWidth = 0, pageHeight = 0] = window.getContentSize();
+    // On a Windows runner the section of the smallest window was 583 px high; a page of 1084 by 635 gives that height here with scrollbars that take width.
+    // As the minimum it also holds on a small screen, where macOS cuts any window to the work area but never below its minimum.
+    window.setMinimumSize(size.width + width - pageWidth, size.height + height - pageHeight);
+    window.setContentSize(size.width, size.height);
+  }, content);
+  await expect.poll(() => page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))).toEqual(content);
+};
+
 // Scrollbars that take width show on macOS only when asked for; elsewhere they are always so.
 const wideScrollbars = process.platform === 'darwin' ? ['-AppleShowScrollBars', 'Always'] : [];
 for (const { name, args, area, content } of [
@@ -625,18 +639,10 @@ for (const { name, args, area, content } of [
     launched = await launch(args, undefined, area === undefined ? {} : { preload: join(import.meta.dirname, 'work-area.js'), env: { FRAMEQUILT_WORK_AREA: area } });
     const { app, page } = launched;
     if (area === undefined) {
-      await app.evaluate(({ BrowserWindow }, size) => {
-        const [window] = BrowserWindow.getAllWindows();
-        window?.setSize(1100, 700);
-        if (!window || !size) return;
-        const [width = 0, height = 0] = window.getSize();
-        const [pageWidth = 0, pageHeight = 0] = window.getContentSize();
-        // On a Windows runner the section of the smallest window was 583 px high; a page of 1084 by 635 gives that height here with scrollbars that take width.
-        // As the minimum it also holds on a small screen, where macOS cuts any window to the work area but never below its minimum.
-        window.setMinimumSize(size.width + width - pageWidth, size.height + height - pageHeight);
-        window.setContentSize(size.width, size.height);
-      }, content);
-      if (content) await expect.poll(() => page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))).toEqual(content);
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.setSize(1100, 700);
+      });
+      if (content) await sizePage(app, page, content);
     }
     const check = async (state: string): Promise<void> => {
       for (const colorScheme of ['dark', 'light'] as const) {
@@ -680,6 +686,40 @@ for (const { name, args, area, content } of [
     await check('Stickers, five saved');
     await (await editorStore(page)).evaluate((store) => { store.dispatch({ type: 'selectAll' }); });
     await check('Stickers, several selected');
+  });
+}
+
+/** The controls of the open popover that reach out of the window or that a pointer at their centre does not meet. */
+const outOfReach = (page: Page, name: string): Promise<{ controls: number; missed: string[] }> =>
+  page.getByRole('dialog', { name }).evaluate((node) => {
+    const controls = [...node.querySelectorAll<HTMLElement>('button, input')];
+    const missed = controls.filter((control) => {
+      const box = control.getBoundingClientRect();
+      const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      const inside = box.left >= 0 && box.top >= 0 && box.right <= window.innerWidth && box.bottom <= window.innerHeight;
+      // The text of a choice lies over its radio and presses it.
+      return !inside || !top || !(control.closest('label') ?? control).contains(top);
+    });
+    return { controls: controls.length, missed: missed.map((control) => control.getAttribute('aria-label') ?? control.id) };
+  });
+
+for (const { name, args, content } of [
+  { name: 'the size the window opens with', args: [], content: undefined },
+  { name: 'a page of 1084 by 635 at one pixel per point with scrollbars that take width', args: ['--force-device-scale-factor=1', ...wideScrollbars], content: { width: 1084, height: 635 } },
+]) {
+  test(`keeps every control of the tint colour in reach of the pointer at ${name}, in dark and light`, async () => {
+    launched = await launch(args);
+    const { app, page } = launched;
+    if (content) await sizePage(app, page, content);
+    await open(page, 'Objects');
+    await button(page, 'Trophy').click();
+    await button(page, 'Tint').click();
+    await button(page, /^Tint colour: /).click();
+    for (const colorScheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await settle(page);
+      expect(await outOfReach(page, 'Tint colour'), colorScheme).toEqual({ controls: 42, missed: [] });
+    }
   });
 }
 

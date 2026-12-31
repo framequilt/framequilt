@@ -30,6 +30,7 @@ export const Popover = ({ anchor, label, className, onClose, children }: Popover
   useLayoutEffect(() => {
     const node = box.current;
     if (!node) return;
+    node.showPopover();
     const place = (): void => {
       const button = anchor.current?.getBoundingClientRect();
       if (!button) return;
@@ -83,6 +84,8 @@ export const Popover = ({ anchor, label, className, onClose, children }: Popover
     <div
       ref={box}
       className={`popover ${className}`}
+      // The top layer: a sticky bar is a stacking context, and in it no z-index would lift the popover over the canvas.
+      popover="manual"
       role="dialog"
       aria-label={label}
       // Focusable but not a tab stop, so a press on empty space keeps focus, and Escape, inside.

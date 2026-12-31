@@ -541,3 +541,33 @@ test('keeps the popover box the same when a message appears under the hex field'
   await expect(popover(page, 'Fill').locator('.hex-error')).not.toBeEmpty();
   expect(await box()).toEqual(before);
 });
+
+test('places the popover against its button, inside the window, in the text colour of the app', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addShapes(page, 'Rectangle');
+  for (const [button, name] of [
+    [page.getByRole('tabpanel', { name: 'Elements' }).getByRole('button', { name: /^Fill colour: / }), 'Fill colour'],
+    [trigger(page, 'Fill'), 'Fill'],
+  ] as const) {
+    await button.click();
+    const seen = await popover(page, name).evaluate(async (node) => {
+      await Promise.all(node.getAnimations().map((animation) => animation.finished));
+      const { left, right, top, bottom } = node.getBoundingClientRect();
+      return { left, right, top, bottom, width: window.innerWidth, height: window.innerHeight, colour: getComputedStyle(node).color, appColour: getComputedStyle(document.body).color };
+    });
+    const box = await button.evaluate((node) => {
+      const { left, top, bottom } = node.getBoundingClientRect();
+      return { left, top, bottom };
+    });
+    // On the button's left edge, or moved only as far as keeps it 8 px inside the window; 6 px under the button or over it.
+    expect(seen.left, name).toBeCloseTo(Math.min(box.left, seen.width - (seen.right - seen.left) - 8), 0);
+    expect(Math.min(Math.abs(seen.top - box.bottom - 6), Math.abs(box.top - seen.bottom - 6)), name).toBeLessThan(1);
+    expect(seen.left, name).toBeGreaterThanOrEqual(0);
+    expect(seen.top, name).toBeGreaterThanOrEqual(0);
+    expect(seen.right, name).toBeLessThanOrEqual(seen.width);
+    expect(seen.bottom, name).toBeLessThanOrEqual(seen.height);
+    expect(seen.colour, name).toBe(seen.appColour);
+    await page.keyboard.press('Escape');
+  }
+});
