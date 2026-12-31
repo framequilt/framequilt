@@ -559,8 +559,9 @@ const deviceCases: [string, (page: Page) => Promise<void>][] = [
   ],
   ['two devices', async (page) => page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Angled pair' }).click()],
 ];
-for (const deviceId of ['phone-6-9-island', 'watch'])
-  for (const [subject, prepare] of deviceCases) {
+const withStatusBar: (typeof deviceCases)[number] = ['one device with a status bar', async (page) => page.getByRole('button', { name: 'Status bar', exact: true }).click()];
+for (const [deviceId, cases] of [['phone-6-9-island', [...deviceCases, withStatusBar]], ['watch', deviceCases]] as const)
+  for (const [subject, prepare] of cases) {
     test(`drags every Device control within two frames on a strip of ten slides with a device each, ${deviceId}, ${subject}`, async () => {
       launched = await launch();
       const { page } = launched;
@@ -568,7 +569,7 @@ for (const deviceId of ['phone-6-9-island', 'watch'])
       await prepare(page);
       await (await editorStore(page)).evaluate((store) => { store.dispatch({ type: 'clearSelection' }); });
       const slow: string[] = [];
-      for (const name of ['Size', 'Centre X', 'Centre Y', 'Rotation', 'Tilt X', 'Tilt Y', 'Zoom', 'Pan X', 'Pan Y', 'Glare strength']) {
+      for (const name of ['Size', 'Centre X', 'Centre Y', 'Rotation', 'Tilt X', 'Tilt Y', 'Zoom', 'Pan X', 'Pan Y', 'Glare strength', ...(prepare === withStatusBar[1] ? ['Battery'] : [])]) {
         await settle(page);
         const frames = await dragSlider(page, name);
         console.log(frameLine(`${deviceId}, ${subject}, ${name} drag`, frames));

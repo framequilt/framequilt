@@ -7,7 +7,6 @@ import { ranges } from '../shared/ranges';
 import { announce, cancelSettled } from './announce';
 import { ImageLibrary, PercentField, plainRange, SpokenField } from './BackgroundControls';
 import { accepted } from './BackgroundPanel';
-import { setDraft } from './canvas/draft';
 import { ColourControl } from './ColourControl';
 import { addDevice, applyPreset, presetShown, setCentre, setModel, setPan, setSize, setStyle, setTilt } from './device-actions';
 import { centreOf, deviceSize, devicesInScope, largestDeviceSize, screenSize, shownDevice } from './device-layout';
@@ -16,17 +15,19 @@ import { LayoutPicker, ModelPicker, ModelPicture } from './DevicePicker';
 import { useEditorState, useEditorStore } from './editor';
 import { layerShadow } from './engine/bounds';
 import type { Draft } from './engine/device';
+import { statusBarPlace } from './engine/status-bar';
 import { focusAfterRemoval } from './focus-after-removal';
 import { sharedValue, type NumberRange } from './number-field';
 import { NumberField } from './NumberField';
-import { followPointer } from './pointer';
 import type { LayerPatch } from './state/commands';
 import { normaliseRotation } from './state/tree';
+import { StatusBarControls } from './StatusBarControls';
 import { blurRange, offsetRange, pressed, shared, Toggle } from './TextPanel';
 import { setScreenshot } from './upload-actions';
 import { unavailableWhen } from './unavailable';
 import { useUploads } from './uploads';
 import { Thumbnail, useNearView } from './UploadsPanel';
+import { useDraft } from './use-draft';
 
 type DevicePatch = Extract<LayerPatch, { type: 'device' }>;
 
@@ -47,29 +48,6 @@ const reserveHeight = (line: HTMLDivElement | null): (() => void) | undefined =>
   };
 };
 
-/** Lets devices be drawn as drafts until the pointer is let go, so a drag that repaints frames keeps up. */
-const useDraftWhilePressed = (): ((press: Parameters<typeof followPointer>[0], draft: Draft) => void) => {
-  const stop = useRef<(() => void) | null>(null);
-  useEffect(
-    () => () => {
-      if (stop.current) setDraft(undefined);
-      stop.current?.();
-    },
-    [],
-  );
-  return (press, draft) => {
-    stop.current?.();
-    setDraft(draft);
-    stop.current = followPointer(press, {
-      move: () => undefined,
-      end: () => {
-        stop.current = null;
-        setDraft(undefined);
-      },
-    });
-  };
-};
-
 const addImageId = 'device-add-image';
 const shadowColourId = 'device-shadow-colour';
 const turn: NumberRange = { min: -180, max: 180, step: ranges.deviceRotation.step, precision: 0, wrap: normaliseRotation };
@@ -86,7 +64,7 @@ export const DevicePanel = () => {
   const uploads = useUploads();
   const { project, slideId, selection } = useEditorState();
   const watch = useNearView();
-  const draftWhilePressed = useDraftWhilePressed();
+  const draftWhilePressed = useDraft();
   const sizeField = useRef<HTMLDivElement>(null);
   const [choosingModel, setChoosingModel] = useState(false);
   const [replacing, setReplacing] = useState(false);
@@ -131,6 +109,11 @@ export const DevicePanel = () => {
   const slideDevices = slide.layers.filter((layer) => layer.type === 'device');
   const layoutLocked = slideDevices.some((layer) => layer.locked);
   const ids = unlocked.map((layer) => layer.id);
+
+  const withStatusBar = shown.filter((layer) => {
+    const device = shownDevice(layer);
+    return device !== undefined && statusBarPlace(device) !== undefined;
+  });
 
   const setAll = (patch: Omit<DevicePatch, 'type'>, label: string, gestureId: string = crypto.randomUUID()): void => {
     store.dispatch({ type: 'setLayerProps', layerIds: ids, patch: { type: 'device', ...patch }, label, gestureId });
@@ -383,6 +366,7 @@ export const DevicePanel = () => {
             </button>
           </>
         )}
+        {withStatusBar.length > 0 && <StatusBarControls layers={withStatusBar} disabled={disabled} />}
       </section>
 
       {layoutDevice && (

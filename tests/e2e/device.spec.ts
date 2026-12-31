@@ -32,7 +32,24 @@ const redo = (page: Page) => page.getByRole('button', { name: /^Redo/ });
 const field = (page: Page, name: string) => panel(page).getByRole('spinbutton', { name, exact: true });
 const slider = (page: Page, name: string) => panel(page).getByRole('slider', { name: `${name} slider` });
 const largePhone = 'Phone 6.9", island';
+// Scrollbars that take width, as on Windows and Linux; macOS shows them so only with a mouse, or when told to for this one launch.
+const wideScrollbars = process.platform === 'darwin' ? ['-AppleShowScrollBars', 'Always'] : [];
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+
+/** Gives the page this size in CSS pixels, whatever the window's frame takes on this system. */
+const setPageSize = async ({ app, page }: Launched, size: { width: number; height: number }): Promise<void> => {
+  await app.evaluate(({ BrowserWindow }, { width, height }) => {
+    const [window] = BrowserWindow.getAllWindows();
+    if (!window) return;
+    const [outerWidth = 0, outerHeight = 0] = window.getSize();
+    const [pageWidth = 0, pageHeight = 0] = window.getContentSize();
+    // macOS cuts a window to the work area, but never below its minimum.
+    window.setMinimumSize(width + outerWidth - pageWidth, height + outerHeight - pageHeight);
+    window.setContentSize(width, height);
+  }, size);
+  await expect.poll(() => page.evaluate(() => ({ width: innerWidth, height: innerHeight }))).toEqual(size);
+  await settle(page);
+};
 
 const open = async (page: Page): Promise<void> => {
   await page.getByRole('tab', { name: 'Device' }).click();
@@ -380,6 +397,213 @@ test('replaces, fits, pans, zooms, resets and removes the screenshot', async () 
   expect((await device(page)).screenshotAsset).toBe(hashOf('Home.png'));
 });
 
+for (const size of [{ width: 1084, height: 635 }, { width: 1084, height: 655 }, { width: 1100, height: 668 }, { width: 1280, height: 873 }])
+  test(`turns the status bar on, edits its time, battery and tone, and turns it off, one undo step each, on a page of ${String(size.width)} by ${String(size.height)}`, async () => {
+    launched = await launch(['--force-device-scale-factor=1', ...wideScrollbars]);
+    const { page } = launched;
+    await setPageSize(launched, size);
+    await openWithDevice(page);
+    const toggle = button(page, 'Status bar');
+    const time = panel(page).getByRole('textbox', { name: 'Time', exact: true });
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    // A picture still drawn for another zoom changes by itself later.
+    await zoomSettled(page);
+    const bare = await picture(page);
+    await oneStep(page, () => toggle.click());
+    expect((await device(page)).statusBar).toEqual({ time: '9:41', battery: 100, tone: 'light' });
+    await expect.poll(() => picture(page)).not.toBe(bare);
+
+    await oneStep(page, async () => {
+      await time.fill(' 10:08 ');
+      await time.press('Enter');
+    });
+    expect((await device(page)).statusBar?.time).toBe('10:08');
+    // A field left empty keeps the time.
+    await time.fill('  ');
+    await time.press('Tab');
+    await expect(time).toHaveValue('10:08');
+    expect((await device(page)).statusBar?.time).toBe('10:08');
+
+    await oneStep(page, async () => {
+      await holdSlider(page, 'Battery', -0.4);
+      await page.mouse.up();
+    });
+    const dragged = (await device(page)).statusBar?.battery ?? 0;
+    expect(dragged).toBeGreaterThan(40);
+    expect(dragged).toBeLessThan(80);
+    await oneStep(page, async () => {
+      await field(page, 'Battery').fill('15');
+      await field(page, 'Battery').press('Enter');
+    });
+    await panel(page).getByRole('radio', { name: 'Light', exact: true }).focus();
+    await oneStep(page, () => panel(page).getByRole('radio', { name: 'Dark', exact: true }).check());
+    expect((await device(page)).statusBar).toEqual({ time: '10:08', battery: 15, tone: 'dark' });
+
+    await toggle.focus();
+    await page.keyboard.press('Space');
+    expect(await device(page)).not.toHaveProperty('statusBar');
+    await expect(time).toHaveCount(0);
+    await undo(page).click();
+    expect((await device(page)).statusBar).toEqual({ time: '10:08', battery: 15, tone: 'dark' });
+  });
+
+test('starts the status bar dark on a pale screenshot', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await openWithDevice(page);
+  await drawFiles(page, [{ width: 660, height: 1434, colour: '#F4F6FA', detail: 0, name: 'Pale.png' }]);
+  await chooseDrawnFiles(page, 'device-image-file');
+  await expect(button(page, 'Replace')).toBeVisible();
+  // The tone is known once the small picture has been read.
+  await expect(async () => {
+    await button(page, 'Status bar').click();
+    const { statusBar } = await device(page);
+    await undo(page).click();
+    expect(statusBar?.tone).toBe('dark');
+  }).toPass();
+});
+
+test('starts the status bar in the tone for what the fit, the zoom and the pan leave under it', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await openWithDevice(page);
+  await drawFiles(page, [{ width: 1080, height: 1920, colour: '#F4F6FA', detail: 0, name: 'Pale.png' }]);
+  await chooseDrawnFiles(page, 'device-image-file');
+  await expect(button(page, 'Replace')).toBeVisible();
+  const toneWith = async (patch: Pick<DeviceLayer, 'screenshotFit' | 'screenshotScale' | 'screenshotOffset'> & { deviceId?: string }) => {
+    await (await editorStore(page)).evaluate((store, next) => {
+      const [first] = store.getState().project.slides[0]?.layers ?? [];
+      if (first) store.dispatch({ type: 'setLayerProps', layerIds: [first.id], patch: { type: 'device', ...next } });
+    }, patch);
+    await button(page, 'Status bar').click();
+    const { statusBar } = await device(page);
+    await undo(page).click();
+    return statusBar?.tone;
+  };
+  const middle = { x: 0, y: 0 };
+  // The tone is known once the small picture has been read.
+  await expect.poll(() => toneWith({ screenshotFit: 'cover', screenshotScale: 1, screenshotOffset: middle })).toBe('dark');
+  // The whole picture is lower than the screen and leaves a black strip above it.
+  expect(await toneWith({ screenshotFit: 'contain', screenshotScale: 1, screenshotOffset: middle })).toBe('light');
+  expect(await toneWith({ screenshotFit: 'contain', screenshotScale: 1.5, screenshotOffset: middle })).toBe('dark');
+  expect(await toneWith({ screenshotFit: 'cover', screenshotScale: 1, screenshotOffset: { x: 0, y: 600 } })).toBe('light');
+  // Black under the time only: light marks are weak on the pale side, dark ones would be lost on the black one.
+  expect(await toneWith({ screenshotFit: 'cover', screenshotScale: 1, screenshotOffset: { x: 380, y: 0 } })).toBe('light');
+  // On a wider screen the whole picture leaves black strips at the sides, where the time and the marks stand.
+  expect(await toneWith({ deviceId: 'generic-tablet', screenshotFit: 'contain', screenshotScale: 1, screenshotOffset: middle })).toBe('light');
+});
+
+test('takes hidden characters out of a pasted time and keeps its first eight characters', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await openWithDevice(page);
+  await button(page, 'Status bar').click();
+  const time = panel(page).getByRole('textbox', { name: 'Time', exact: true });
+  await time.fill('\u202E14\u200B:\u000709\uFEFF');
+  await expect(time).toHaveValue('14:09');
+  await time.press('Enter');
+  expect((await device(page)).statusBar?.time).toBe('14:09');
+  await time.fill('\u202E\u200B');
+  await time.press('Enter');
+  await expect(time).toHaveValue('14:09');
+  expect((await device(page)).statusBar?.time).toBe('14:09');
+  await time.fill('𝟙'.repeat(9));
+  await time.press('Enter');
+  expect((await device(page)).statusBar?.time).toBe('𝟙'.repeat(8));
+});
+
+test('refuses a key in the middle of a full time field, which keeps its text and its caret', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await openWithDevice(page);
+  await button(page, 'Status bar').click();
+  const time = panel(page).getByRole('textbox', { name: 'Time', exact: true });
+  const caret = () => time.evaluate((node) => (node as HTMLInputElement).selectionStart);
+  await time.fill('12345678');
+  await time.press('Home');
+  await time.press('ArrowRight');
+  await time.press('9');
+  await expect(time).toHaveValue('12345678');
+  expect(await caret()).toBe(1);
+  // A key that replaces a character still fits.
+  await time.press('Shift+ArrowRight');
+  await time.press('9');
+  await expect(time).toHaveValue('19345678');
+  expect(await caret()).toBe(2);
+});
+
+test('keeps text composed with an input method in the time field, cut to eight characters only once it is chosen', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await openWithDevice(page);
+  await button(page, 'Status bar').click();
+  const time = panel(page).getByRole('textbox', { name: 'Time', exact: true });
+  const cdp = await page.context().newCDPSession(page);
+  const spell = async (letters: string) => {
+    for (let k = 1; k <= letters.length; k += 1) await cdp.send('Input.imeSetComposition', { text: letters.slice(0, k), selectionStart: k, selectionEnd: k });
+  };
+  for (const [before, chosen, after] of [
+    ['', '下午', '下午'],
+    ['9:41', '下午', '9:41下午'],
+    ['12345678', '下午', '12345678'],
+    ['123456', '下午', '123456下午'],
+    ['1234567', '下午', '1234567下'],
+    ['12:30', '\u200B下午好吗', '12:30下午好'],
+  ] as const) {
+    await time.fill(before);
+    await spell('xiawu');
+    await expect(time).toHaveValue(`${before}xiawu`);
+    // While composing, this key belongs to the input method.
+    await time.press('Enter');
+    await expect(time).toHaveValue(`${before}xiawu`);
+    await cdp.send('Input.insertText', { text: chosen });
+    await expect(time).toHaveValue(after);
+    await time.press('Enter');
+    expect((await device(page)).statusBar?.time).toBe(after);
+  }
+});
+
+test('shows differing status bars as mixed, changes them together and offers none for a watch or a laptop', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await openWithDevice(page);
+  await panel(page).getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Angled pair' }).click();
+  const setFirst = async (patch: Pick<Partial<DeviceLayer>, 'deviceId' | 'statusBar'>): Promise<void> => {
+    await (await editorStore(page)).evaluate((store, next) => {
+      const [first] = store.getState().project.slides[0]?.layers ?? [];
+      if (first) store.dispatch({ type: 'setLayerProps', layerIds: [first.id], patch: { type: 'device', ...next } });
+      store.dispatch({ type: 'clearSelection' });
+    }, patch);
+  };
+  const bars = async () => (await devices(page)).map((layer) => layer.statusBar);
+  const first = { time: '7:30', battery: 20, tone: 'dark' } as const;
+  await setFirst({ statusBar: first });
+  await expect(button(page, 'Status bar')).toHaveAttribute('aria-pressed', 'mixed');
+  await oneStep(page, () => button(page, 'Status bar').click());
+  expect(await bars()).toEqual([first, { time: '9:41', battery: 100, tone: 'light' }]);
+
+  const time = panel(page).getByRole('textbox', { name: 'Time', exact: true });
+  await expect(time).toHaveValue('');
+  await expect(time).toHaveAttribute('placeholder', 'Mixed');
+  await expect(slider(page, 'Battery')).toHaveAttribute('aria-valuetext', 'Mixed');
+  for (const tone of ['Light', 'Dark']) await expect(panel(page).getByRole('radio', { name: tone, exact: true })).not.toBeChecked();
+  await oneStep(page, async () => {
+    await field(page, 'Battery').fill('60');
+    await field(page, 'Battery').press('Enter');
+  });
+  expect(await bars()).toEqual([{ ...first, battery: 60 }, { time: '9:41', battery: 60, tone: 'light' }]);
+
+  // The watch takes no part; without another device the section has no switch.
+  await setFirst({ deviceId: 'watch' });
+  await expect(time).toHaveValue('9:41');
+  for (const model of ['Watch', 'Laptop 16 by 10']) {
+    if ((await button(page, 'Change model').getAttribute('aria-expanded')) !== 'true') await button(page, 'Change model').click();
+    await button(page, model).click();
+    await expect(button(page, 'Status bar')).toHaveCount(0);
+    await expect(time).toHaveCount(0);
+  }
+});
+
 test('shows a mixed state for devices that differ and applies a change to all of them', async () => {
   launched = await launch();
   const { page } = launched;
@@ -442,9 +666,6 @@ test('says that a model or finish is not in the pack and lets another be picked'
   await expect(panel(page).getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Duo' })).toBeDisabled();
 });
 
-// Scrollbars that take width, as on Windows and Linux; macOS shows them so only with a mouse, or when told to for this one launch.
-const wideScrollbars = process.platform === 'darwin' ? ['-AppleShowScrollBars', 'Always'] : [];
-
 // Text or parts wider than their box, or a control that reaches past the section.
 const overflowing = (page: Page): Promise<string[]> =>
   panel(page).evaluate((node) => {
@@ -459,18 +680,20 @@ const overflowing = (page: Page): Promise<string[]> =>
       .map((element) => `${element.className || element.tagName} ${element.textContent.slice(0, 30)}`);
   });
 
-for (const { name, area } of [
-  { name: 'a 1100 by 700 window', area: undefined },
-  { name: 'a 1024 by 768 work area', area: '0,0,1024,768' },
+for (const { name, area, content } of [
+  { name: 'a 1100 by 700 window', area: undefined, content: undefined },
+  { name: 'a page of 1084 by 635', area: undefined, content: { width: 1084, height: 635 } },
+  { name: 'a 1024 by 768 work area', area: '0,0,1024,768', content: undefined },
 ] as const) {
   test(`fits the section without overflow at ${name}, in dark and light`, async () => {
     launched = await launch(
-      [...(area === undefined ? [] : ['--force-device-scale-factor=1']), ...wideScrollbars],
+      [...(area === undefined && content === undefined ? [] : ['--force-device-scale-factor=1']), ...wideScrollbars],
       undefined,
       area === undefined ? {} : { preload: join(import.meta.dirname, 'work-area.js'), env: { FRAMEQUILT_WORK_AREA: area } },
     );
     const { app, page } = launched;
-    if (area === undefined) {
+    if (content) await setPageSize(launched, content);
+    else if (area === undefined) {
       await app.evaluate(({ BrowserWindow }) => {
         BrowserWindow.getAllWindows()[0]?.setSize(1100, 700);
       });
@@ -484,6 +707,7 @@ for (const { name, area } of [
     await expect(button(page, 'Replace')).toBeVisible();
     await button(page, 'Change model').click();
     await button(page, 'Glare').click();
+    await button(page, 'Status bar').click();
     for (const colorScheme of ['dark', 'light'] as const) {
       await page.emulateMedia({ colorScheme });
       await settle(page);
@@ -507,6 +731,7 @@ test('gives every control of the section a name, a value and a state', async () 
   const { page } = launched;
   await openWithDevice(page);
   await button(page, 'Glare').click();
+  await button(page, 'Status bar').click();
   await expect(panel(page)).toMatchAriaSnapshot(`
     - tabpanel "Device":
       - region "Model":
@@ -521,6 +746,14 @@ test('gives every control of the section a name, a value and a state', async () 
       - region "Screenshot":
         - button "Add image"
         - paragraph: The library has no images yet. Add one to use it here.
+        - button "Status bar" [pressed]
+        - group "Status bar":
+          - textbox "Time": "9:41"
+          - spinbutton "Battery": "100"
+          - slider "Battery slider": "100"
+          - radiogroup "Tone":
+            - radio "Light" [checked]
+            - radio "Dark"
       - region "Layout":
         - group "Layout":
           - button "Centre" [pressed]
@@ -656,6 +889,7 @@ const lostControls: { name: string; prepare: (page: Page) => Promise<void>; cont
     control: (page) => button(page, /^Shadow colour/),
     act: undoKey,
   },
+  { name: 'the status bar battery when undo turns the status bar off', prepare: async (page) => button(page, 'Status bar').click(), control: (page) => slider(page, 'Battery'), act: undoKey },
   { name: 'the glare strength when undo turns the glare off', prepare: async (page) => button(page, 'Glare').click(), control: (page) => slider(page, 'Glare strength'), act: undoKey },
   { name: 'a slider when the device is locked', prepare: async () => Promise.resolve(), control: (page) => slider(page, 'Size'), act: lockKey },
   { name: 'a layout when the device is locked', prepare: async () => Promise.resolve(), control: (page) => button(page, 'Centre'), act: lockKey },
