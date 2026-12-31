@@ -1,10 +1,10 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { access } from 'node:fs/promises';
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { close, closeLimitMs, inspect, launch } from './launch';
+import { busiest, close, closeLimitMs, inspect, launch } from './launch';
 
 // The package exports the binary's path; the app's spawnfile is the shell on Windows, where the app is started through one.
 const electronBinary = String(createRequire(import.meta.url)('electron'));
@@ -87,6 +87,8 @@ for (const status of ['failed', 'timedOut'] as const) {
     expect(own).toMatch(process.platform === 'win32' ? /not listed on Windows/ : new RegExp(`^\\s+${String(pid)}\\s`, 'm'));
     expect(others).toMatch(process.platform === 'win32' ? /not listed on Windows/ : new RegExp(`^\\s+${String(other.pid)}\\s.*\\ssuite-profile$`, 'm'));
     expect(report).not.toContain('not-for-the-report');
+    if (process.platform === 'win32') expect(report).not.toContain('busiest processes');
+    else expect(report).toMatch(/^busiest processes of the machine, load average \d+\.\d+ .*:\n( {2}[\d.]+ \d+ \d+ \S+ .*\n){10}main process output/m);
     await expect(access(launched.userData)).rejects.toThrow();
   });
 }
@@ -112,6 +114,44 @@ const alive = (pid: number): boolean => {
     return false;
   }
 };
+
+test('names the busiest processes of the machine, the busiest first, without their paths and arguments', async () => {
+  test.skip(process.platform === 'win32', 'ps exists only on POSIX');
+  // Ends by itself after a minute, so an interrupted run leaves none behind.
+  const busy = spawn(process.execPath, ['-e', 'const end = Date.now() + 60_000; while (Date.now() < end);', '--', 'not-for-the-report'], { stdio: 'ignore' });
+  const line = new RegExp(`^  [\\d.]+ ${String(busy.pid)} ${String(process.pid)} [\\d:-]+ [\\d:.,-]+ [^/]+$`, 'm');
+  let list: string[] = [];
+  try {
+    // The share of a new process grows over its first seconds.
+    await expect.poll(async () => (list = await busiest()).join('\n'), { timeout: 20_000 }).toMatch(line);
+  } finally {
+    busy.kill();
+  }
+  const shares = list.slice(1).map((text) => Number(text.trim().split(' ')[0]));
+  expect(shares).toHaveLength(10);
+  expect(shares).toEqual([...shares].sort((a, b) => b - a));
+  expect(list.join('\n')).not.toContain('not-for-the-report');
+  expect(list.join('\n')).not.toContain(homedir());
+});
+
+for (const [fault, script] of [['fails', 'exit 1'], ['hangs', 'exec sleep 60']] as const) {
+  test(`says in the report that the processes are not listed when ps ${fault}`, async () => {
+    test.skip(process.platform === 'win32', 'ps exists only on POSIX');
+    const folder = await mkdtemp(join(tmpdir(), 'framequilt-ps-'));
+    await writeFile(join(folder, 'ps'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    const path = process.env['PATH'];
+    try {
+      process.env['PATH'] = `${folder}:${path ?? ''}`;
+      const { report } = await inspect(exitedApp(0), join(tmpdir(), 'no-such-profile'), 'exited');
+      expect(report).toMatch(/^processes of this app .*:\n {2}not listed, as ps failed/m);
+      expect(report).toMatch(/^busiest processes of the machine, load average [\d. ]+: not listed, as ps failed .*\nmain process output/m);
+    } finally {
+      process.env['PATH'] = path;
+      await rm(folder, { recursive: true });
+    }
+  });
+}
+
 // An app whose main process has exited, known only by its old number.
 const exitedApp = (pid: number) => ({ process: () => ({ pid, exitCode: 0, signalCode: null, kill: () => true }) });
 // A shell that leads its own process group with one child; both end by themselves after a minute.

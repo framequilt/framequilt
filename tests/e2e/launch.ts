@@ -1,6 +1,6 @@
 import { execFile, type ChildProcess } from 'node:child_process';
 import { mkdtemp, readdir, realpath, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { loadavg, tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -153,9 +153,19 @@ const within = <T>(promise: Promise<T>, ms: number): Promise<T | 'late'> => {
 
 type Row = { pid: number; ppid: number; pgid: number; uid: number; state: string; age: string; cpu: string; args: string; text: string };
 
+const psLimitMs = 5000;
+const psNote = `not listed, as ps failed or took over ${String(psLimitMs)} ms`;
+
+// Empty when ps fails or hangs: a missing list must not replace the test's own result.
+const ps = (columns: string): Promise<string> =>
+  promisify(execFile)('ps', ['-A', '-ww', '-o', columns], { timeout: psLimitMs, killSignal: 'SIGKILL' }).then(
+    ({ stdout }) => stdout,
+    () => '',
+  );
+
 const processRows = async (): Promise<Row[]> => {
   if (process.platform === 'win32') return [];
-  const { stdout } = await promisify(execFile)('ps', ['-A', '-ww', '-o', 'pid=,ppid=,pgid=,uid=,stat=,etime=,time=,args=']).catch(() => ({ stdout: '' }));
+  const stdout = await ps('pid=,ppid=,pgid=,uid=,stat=,etime=,time=,args=');
   return stdout.split('\n').flatMap((line) => {
     const match = /^(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.*)$/.exec(line.trim());
     if (!match) return [];
@@ -185,6 +195,39 @@ const appProcesses = (rows: Row[], pid: number, ownsGroup: boolean, userData: st
 };
 
 
+const busiestCount = 10;
+
+/**
+ * The processes of the whole machine that use the most processor time, one line each under a heading with the load average; empty on Windows.
+ * Safe for a public log: it prints the system's short command name, never a path or an argument.
+ */
+export const busiest = async (rows?: Row[]): Promise<string[]> => {
+  if (process.platform === 'win32') return [];
+  const [known, stdout] = await Promise.all([rows ?? processRows(), ps('pcpu=,pid=,ppid=,etime=,time=,ucomm=')]);
+  const electronKinds = new Map(known.filter(isElectron).map((row) => [row.pid, /\s--type=([a-z-]+)/.exec(row.args)?.[1] ?? 'main']));
+  const lines = stdout
+    .split('\n')
+    .flatMap((line) => {
+      const match = /^([\d.,]+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(.*)$/.exec(line.trim());
+      if (!match) return [];
+      const [, percent = '', pid = '', ppid = '', age = '', cpu = '', name = ''] = match;
+      // Some locales print a decimal comma.
+      const share = percent.replace(',', '.');
+      const kind = electronKinds.get(Number(pid));
+      // On Linux a process can name itself, also after a path.
+      const shown = name.replace(/\/.*/, '');
+      return [{ share: Number(share), text: `  ${share} ${pid} ${ppid} ${age} ${cpu} ${shown}${kind === undefined ? '' : ` (${kind})`}` }];
+    })
+    .sort((a, b) => b.share - a.share)
+    .slice(0, busiestCount)
+    .map(({ text }) => text);
+  // ps on Linux divides by the whole life of the process, so an old process that became busy shows a low share there.
+  const span = process.platform === 'darwin' ? 'over the last minute at most' : 'since its start';
+  const load = loadavg().map((value) => value.toFixed(2)).join(' ');
+  const heading = `busiest processes of the machine, load average ${load}`;
+  return lines.length === 0 ? [`${heading}: ${psNote}`] : [`${heading} (processor % ${span}, pid, parent, elapsed, cpu time, command):`, ...lines];
+};
+
 const settingsFiles = async (userData: string, now: number): Promise<string[]> => {
   const names = (await readdir(userData).catch(() => [])).filter((name) => name.startsWith('settings.json'));
   return Promise.all(
@@ -209,7 +252,7 @@ export const inspect = async (app: { process: () => Pick<ChildProcess, 'pid' | '
   // No new process gets the number while a group of that number lives, so the group is the app's unless a process holds the number again.
   const ownsGroup = pid > 0 && !(exited && rows.some((row) => row.pid === pid));
   const own = appProcesses(rows, pid, ownsGroup, userData);
-  const listed = (list: Row[]): string[] => (process.platform === 'win32' ? ['  not listed on Windows'] : list.map(({ text }) => `  ${text}`));
+  const unlisted = process.platform === 'win32' ? ['  not listed on Windows'] : rows.length === 0 ? [`  ${psNote}`] : undefined;
   const suiteProfiles = join(await realpath(tmpdir()), profilePrefix);
   // Other apps' command lines stay out of the report; the kind of profile is enough to tell a leftover test app.
   const shortLine = (row: Row): string => {
@@ -222,9 +265,10 @@ export const inspect = async (app: { process: () => Pick<ChildProcess, 'pid' | '
     `${heading} (${String(now - launched)} ms after launch)`,
     `main process ${String(pid)}: ${exited ? `exited with code ${String(child.exitCode)}, signal ${String(child.signalCode)}` : 'alive'}`,
     `processes of this app ${columns}:`,
-    ...listed(own),
+    ...(unlisted ?? own.map(({ text }) => `  ${text}`)),
     'other Electron processes of this user, also from earlier tests (pid, parent, group, state, elapsed, cpu time, profile):',
-    ...(process.platform === 'win32' ? ['  not listed on Windows'] : rows.filter((row) => isElectron(row) && !own.includes(row)).map(shortLine)),
+    ...(unlisted ?? rows.filter((row) => isElectron(row) && !own.includes(row)).map(shortLine)),
+    ...(await busiest(rows)),
     'main process output, ms after launch:',
     ...lines.map(({ at, line }) => `  ${String(at - launched)} ${line}`),
     'settings files in the profile:',
