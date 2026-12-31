@@ -5,7 +5,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { DeviceLayer, ImageLayer, Project } from '../../src/shared/model/types';
 import { pauseClock } from './clock';
 import { holdKey } from './keys';
-import { close, editorStore, launch, root, type Bridge, type Launched } from './launch';
+import { assetStore, close, editorStore, launch, root, type Bridge, type Launched } from './launch';
 import { perfLimit } from './limits';
 import { addPictures, chooseDrawnFiles, drawFiles, type FilesWindow, type Picture } from './images';
 import { settle } from './settle';
@@ -1047,6 +1047,23 @@ test.describe('memory with the library open and ten 4K screenshots on ten slides
       expect(megabytes).toBeLessThan(perfLimit(600, 'memory'));
     });
   }
+});
+
+test('closes the decoded 4K screenshot of a slide once the drawing has stopped', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await uploadsTab(page).click();
+  await drawFiles(page, [{ width: 2160, height: 3840, colour: '#3D5AFE', detail: 40 }]);
+  await chooseDrawnFiles(page, 'import-screenshots');
+  await expect(page.getByTestId('announcement')).toHaveText(/placed/);
+  const store = await editorStore(page);
+  const bitmap = await (await assetStore(page)).evaluateHandle((assets, editor) => assets.image(editor.getState().project.assets[0]?.sha256 ?? ''), store);
+  // The next draw is the last one, so the picture asked for above has to close after it.
+  await store.evaluate((editor) => {
+    editor.dispatch({ type: 'addSlide', name: 'Next' });
+  });
+  // A closed bitmap reports a zero size.
+  await expect.poll(() => bitmap.evaluate((held) => held?.width)).toBe(0);
 });
 
 test('draws only the tiles near the visible part, so 150 pictures of 1000 by 1000 add under 30 MB with the library open, and End still reaches a tile never drawn', async () => {
