@@ -872,12 +872,33 @@ test('takes the refusal of a panorama away when another target is chosen, the pr
     await page.getByRole('tab', { name: 'Elements' }).click();
     await open(page);
   };
-  for (const clear of [() => target('This slide').click(), () => target('All slides').click(), leave]) {
+  // The second press on All slides finds it chosen.
+  for (const clear of [() => target('This slide').click(), () => target('All slides').click(), () => target('All slides').click(), leave]) {
     await target('Panorama').click();
     await expect(note).toBeVisible();
     await clear();
     await expect(note).toBeHidden();
   }
+});
+
+test('leaves the refusal of a panorama behind when the size group changes', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await (await editorStore(page)).evaluate((store) => {
+    const phone = store.getState().project.sizeGroups[0];
+    if (!phone) return;
+    store.dispatch({ type: 'addSizeGroup', group: { label: 'Tablet', designSpace: phone.designSpace, targetSizeIds: phone.targetSizeIds }, slideName: 'Tablet 1' });
+    store.dispatch({ type: 'setSizeGroup', groupId: phone.id });
+  });
+  await open(page);
+  const note = panel(page).locator('[data-kind="refused"]');
+  await panel(page).getByRole('radio', { name: 'Panorama' }).click();
+  await expect(note).toBeVisible();
+  const size = page.getByRole('button', { name: /^Size group:/ });
+  await size.click();
+  await page.getByRole('menuitemradio', { name: 'Tablet' }).click();
+  await expect(size).toHaveAccessibleName('Size group: Tablet');
+  await expect(note).toBeHidden();
 });
 
 test('says a refused panorama once for one press of Enter, however long it is held', async () => {

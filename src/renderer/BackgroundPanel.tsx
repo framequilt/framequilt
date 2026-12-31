@@ -138,8 +138,7 @@ const TargetChoice = ({ current, labelOf, onChoose }: TargetChoiceProps) => {
               setActive(null);
             }}
             onClick={() => {
-              // Choosing the slide target again changes no slide; it takes a refusal away.
-              if (target !== current || target === 'slide') onChoose(target);
+              onChoose(target);
             }}
           >
             {labelOf(target)}
@@ -219,7 +218,7 @@ export const BackgroundPanel = () => {
 
   useEffect(() => {
     setRefused(false);
-  }, [run.ok, project.id]);
+  }, [run.ok, project.id, sizeGroupId]);
 
   useEffect(() => {
     setChoosingImage(false);
@@ -301,6 +300,8 @@ export const BackgroundPanel = () => {
   const chooseTarget = (next: Target): void => {
     if (!fill) return;
     setRefused(false);
+    // Choosing the present target again changes no slide; it takes a refusal away.
+    if (next === shownTarget) return;
     if (next === 'panorama') {
       if (!run.ok) {
         setRefused(true);
