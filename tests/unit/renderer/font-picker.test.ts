@@ -84,6 +84,7 @@ describe('userFontName', () => {
     ['\u200B', unnamed],
     ['\u2066\u200F\uFEFF\u0007\u061C ', unnamed],
     ['Hand\u202Egnp.ttf', 'Handgnp'],
+    ['\uE000Hand\u{F0001} Note.ttf', 'Hand Note'],
     ['خط اليد.ttf', 'خط اليد'],
     ['می\u200Cخواهم.ttf', 'می\u200Cخواهم'],
     ['\u{1F468}\u200D\u{1F469}\u200D\u{1F467}.ttf', '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'],

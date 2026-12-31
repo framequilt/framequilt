@@ -1,5 +1,6 @@
 import { fold } from '../shared/fold';
 import type { FontCategory } from './assets/fonts/fonts';
+import { removeHidden } from './hidden-characters';
 
 export type CategoryFilter = FontCategory | 'all';
 
@@ -35,8 +36,8 @@ export const fontWeights = (font: { files: readonly { weight: string }[] }): num
 
 /** An imported font's name: its file's base name without the last extension, else the whole name, else `unnamed`. */
 export const userFontName = (asset: { name?: string }, unnamed: string): string => {
-  // Direction, zero-width and control characters would leave an invisible name or reorder the text around it; the joiners stay because scripts and emoji need them.
-  const full = asset.name?.replace(/(?![\u200C\u200D])[\p{Cc}\p{Cf}]/gu, '').trim() ?? '';
+  // The joiners stay because scripts and emoji need them.
+  const full = removeHidden(asset.name ?? '', '\u200C\u200D').trim();
   const visible = (name: string): boolean => /[\p{L}\p{M}\p{N}\p{P}\p{S}]/u.test(name);
   const base = full.replace(/\.[^.]*$/, '').trim();
   return visible(base) ? base : visible(full) ? full : unnamed;
