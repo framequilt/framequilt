@@ -930,16 +930,16 @@ for (const theme of ['dark', 'light'] as const) {
 
 
 /** Gives the first slide `count` texts whose missing font has a long name, so each draws one long warning. */
-const longWarnings = async (page: Page, count: number) => {
+const longWarnings = async (page: Page, count: number, repeats = 6) => {
   await addText(page);
-  await (await editorStore(page)).evaluate((store, total) => {
-    store.dispatch({ type: 'addAsset', asset: { sha256: 'f'.repeat(64), ext: 'ttf', kind: 'font', name: `${'Brand Display Condensed '.repeat(6)}.ttf` } });
+  await (await editorStore(page)).evaluate((store, { total, name }) => {
+    store.dispatch({ type: 'addAsset', asset: { sha256: 'f'.repeat(64), ext: 'ttf', kind: 'font', name } });
     const [first] = store.getState().project.slides[0]?.layers ?? [];
     if (first?.type !== 'text') return;
     for (let index = 1; index < total; index += 1) store.dispatch({ type: 'addLayer', layer: { ...first, y: first.y + index * 40 } });
     const ids = (store.getState().project.slides[0]?.layers ?? []).map((layer) => layer.id);
     store.dispatch({ type: 'setLayerProps', layerIds: ids, patch: { type: 'text', fontId: `user-${'f'.repeat(64)}` } });
-  }, count);
+  }, { total: count, name: `${'Brand Display Condensed '.repeat(repeats)}.ttf` });
 };
 
 /** Where the open warnings list lies against the canvas, the chip and every bar drawn over the canvas. */
@@ -1115,23 +1115,64 @@ test('shows the whole warnings list without a scrollbar once there is room for i
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.setContentSize(1100, 700);
   });
-  await longWarnings(page, 3);
+  await longWarnings(page, 3, 1);
   const chip = page.getByRole('button', { name: '3 warnings' });
   await chip.click();
   const list = page.getByRole('list', { name: 'Warnings on this slide' });
+  // The interface font differs between systems, so the layer names grow until the list is too tall for the least room on the way
+  // (about 180 px) and is taller when a scrollbar narrows it. That it fits at the end is checked there.
+  const name = await list.evaluate((node) => {
+    const copy = node.cloneNode(true) as HTMLElement;
+    copy.style.maxHeight = 'none';
+    node.after(copy);
+    const height = (overflow: string) => {
+      copy.style.overflowY = overflow;
+      return copy.getBoundingClientRect().height;
+    };
+    let grown = 'Text';
+    while (height('hidden') < 200 || height('scroll') === height('hidden')) {
+      // One letter at a time: whole words can wrap the same way at both widths for ever.
+      for (const item of copy.children) item.prepend('n');
+      grown = `n${grown}`;
+      if (grown.length > 200) throw new Error('no layer name gives such a list');
+    }
+    copy.remove();
+    return grown;
+  });
+  await patchTexts(page, { name });
+  await expect(list.getByRole('listitem').last()).toContainText(`${name}: `);
+  await settle(page);
   const bar = () => list.evaluate((node) => (node as HTMLElement).offsetWidth - node.clientWidth - 2);
+  /** The list's height without a cap, and the larger of the rooms above and below the chip, 6 px clear at both ends. In whole
+   * device px, as Chromium rounds the content and the inside of a box before it compares them for a scrollbar. */
+  const fit = () => list.evaluate((node) => {
+    const rect = (selector: string) => document.querySelector(selector)?.getBoundingClientRect() ?? new DOMRect();
+    const copy = node.cloneNode(true) as HTMLElement;
+    copy.style.maxHeight = 'none';
+    node.after(copy);
+    const { height } = copy.getBoundingClientRect();
+    copy.remove();
+    const button = rect('.warnings-button');
+    const room = Math.max(button.top - rect('.ruler-x').bottom, rect('.canvas-controls').top - button.bottom) - 12;
+    return { height: Math.round(height * devicePixelRatio), room: Math.round(room * devicePixelRatio) };
+  });
   const canvas = await page.locator('.canvas').boundingBox();
   if (!canvas) throw new Error('no canvas');
   await page.mouse.move(canvas.x + 60, canvas.y + canvas.height / 2);
   const bars: number[] = [];
-  for (let step = 0; step < 40; step += 1) {
+  for (let step = 0; step < 60; step += 1) {
     const place = (await chip.boundingBox())?.y ?? 0;
     if (place - canvas.y < 70) break;
-    await page.mouse.wheel(0, 40);
+    // Steps lower than a line, so one of them has room for the list only without a scrollbar.
+    await page.mouse.wheel(0, 10);
     await expect.poll(async () => (await chip.boundingBox())?.y ?? 0).toBeLessThan(place);
+    const { height, room } = await fit();
     bars.push(await bar());
+    expect((bars.at(-1) ?? 0) > 0, `a scrollbar on a list of ${String(height)} device px in a room of ${String(room)}`).toBe(height > room);
   }
   expect(Math.max(...bars), 'the list was capped on the way').toBeGreaterThan(0);
+  const { height, room } = await fit();
+  expect(height, 'the list fits the room at the end').toBeLessThanOrEqual(room);
   expect(await bar()).toBe(0);
   expect(await list.evaluate((node) => node.scrollHeight - node.clientHeight)).toBe(0);
 });
