@@ -214,6 +214,13 @@ const recent = async (page: Page) => {
   return names;
 };
 
+// What main holds, which is what the settings file holds.
+const saved = (page: Page) =>
+  page.evaluate(async () => {
+    const result = await (window as unknown as Bridge).framequilt.getSettings();
+    return result.ok ? result.value.recentColours : result.error.code;
+  });
+
 test('lists recent colours newest first without repeats once each popover closes', async () => {
   launched = await launch();
   const { page } = launched;
@@ -236,10 +243,6 @@ test('keeps the colours picked since when the answer to an earlier save arrives 
     app.evaluate((_electron, name) => {
       (globalThis as unknown as HolderWindow).answerHolder[name]('settings:set');
     }, call);
-  const saved = () => page.evaluate(async () => {
-    const result = await (window as unknown as Bridge).framequilt.getSettings();
-    return result.ok ? result.value.recentColours : result.error.code;
-  });
   await addShapes(page, 'Rectangle');
   await holder('hold');
   await pickAndClose(page, 'Swatches', 'Colour #DA2F3A');
@@ -247,12 +250,28 @@ test('keeps the colours picked since when the answer to an earlier save arrives 
   await expect.poll(() => app.evaluate(() => (globalThis as unknown as HolderWindow).answerHolder.waiting('settings:set'))).toBe(2);
   await holder('releaseFirst');
   // Main answers in order, so once this answer is here the held one has arrived too.
-  expect(await saved()).toEqual(['#2FDA6E', '#DA2F3A']);
+  expect(await saved(page)).toEqual(['#2FDA6E', '#DA2F3A']);
   expect(await recent(page)).toEqual(['Colour #2FDA6E', 'Colour #DA2F3A']);
   await pickAndClose(page, 'Recent colours', 'Colour #DA2F3A');
   await holder('release');
-  await expect.poll(saved).toEqual(['#DA2F3A', '#2FDA6E']);
+  await expect.poll(() => saved(page)).toEqual(['#DA2F3A', '#2FDA6E']);
   expect(await recent(page)).toEqual(['Colour #DA2F3A', 'Colour #2FDA6E']);
+});
+
+test('takes a colour off the recent list again when it could not be saved', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  await addShapes(page, 'Rectangle');
+  await pickAndClose(page, 'Swatches', 'Colour #DA2F3A');
+  await expect.poll(() => saved(page)).toEqual(['#DA2F3A']);
+  // From here on the last step of every write fails, as on a full disk.
+  await app.evaluate(() => {
+    process.getBuiltinModule('node:fs/promises').rename = () => Promise.reject(new Error('no space left'));
+    process.getBuiltinModule('node:module').syncBuiltinESMExports();
+  });
+  await pickAndClose(page, 'Swatches', 'Colour #2FDA6E');
+  await expect.poll(() => recent(page)).toEqual(['Colour #DA2F3A']);
+  expect(await saved(page)).toEqual(['#DA2F3A']);
 });
 
 test('shows Mixed for layers with different fills and gives the first pick to all of them in one undo step', async () => {
