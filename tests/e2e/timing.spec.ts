@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { bundledFonts } from '../../src/renderer/assets/fonts/fonts';
 import { addPictures, chooseDrawnFiles, drawFiles } from './images';
 import { lowestSample, perfLimit } from './limits';
-import { assetStore, close, editorStore, launch, type Launched, root } from './launch';
+import { assetStore, busiest, close, editorStore, launch, type Launched, root } from './launch';
 import { settle } from './settle';
 import { files, type FileWindow, keepFile, opensWindow, type Outcome } from './svg-files';
 
@@ -18,6 +18,16 @@ test.afterEach(async () => {
   launched = undefined;
   await close(closing);
 });
+
+const printBusiest = async (when: string): Promise<void> => {
+  const list = await busiest();
+  if (list.length > 0) console.log([`${when}, main process of the tested app ${String(launched?.app.process().pid)}:`, ...list].join('\n'));
+};
+
+// Called right after a reading, while what made it slow may still run.
+const explainSlow = async (what: string, reading: number, limit: number): Promise<void> => {
+  if (reading >= limit) await printBusiest(`${what}, ${reading.toFixed(1)} ms is over the limit of ${limit.toFixed(1)} ms`);
+};
 
 const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspector' });
 const trigger = (page: Page, name: string) => inspector(page).getByRole('button', { name: new RegExp(`^${name}: `) });
@@ -280,16 +290,66 @@ test('keeps the editor answering and its memory low while any file is added, wha
   }
 });
 
+// Every thumbnail the store decodes goes through this function of the page.
+const countDecodes = async (page: Page): Promise<() => Promise<number>> => {
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap.bind(window) as (...args: unknown[]) => Promise<ImageBitmap>;
+    const counted = (...args: unknown[]) => {
+      performance.mark('decode');
+      return decode(...args);
+    };
+    Object.assign(window, { createImageBitmap: counted });
+  });
+  return () => page.evaluate(() => performance.getEntriesByName('decode').length);
+};
+
+// Moves the library to where a second scroll meets tiles that are not decoded, as the first did, and waits for 5 s without work: no task over
+// 50 ms, no change in the section, and every tile in view drawn, so no decode is pending. Work outside the page's main thread is not seen.
+// After 20 s it stops waiting and says so.
+const restLibrary = (page: Page): Promise<string> =>
+  page.evaluate(async () => {
+    const section = document.querySelector('.uploads');
+    const body = section?.closest('.section-body');
+    if (!section || !body) throw new Error('no section body');
+    const started = performance.now();
+    let lastWork = started;
+    const worked = (): void => { lastWork = performance.now(); };
+    const tasks = new PerformanceObserver(worked);
+    tasks.observe({ type: 'longtask' });
+    const changes = new MutationObserver(worked);
+    changes.observe(section, { subtree: true, childList: true, attributes: true });
+    // The store keeps about a quarter of these tiles decoded. A scroll past the first third has pushed its own first tiles out again, so the
+    // top is fresh; a shorter one has not, but it leaves the lower half unseen.
+    body.scrollTop = body.scrollTop < body.scrollHeight / 3 ? body.scrollHeight / 2 : 0;
+    while (performance.now() - lastWork < 5000 && performance.now() - started < 20_000) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if ([...section.querySelectorAll<HTMLCanvasElement>('.asset-thumb')].some((canvas) => canvas.width === 0)) worked();
+    }
+    tasks.disconnect();
+    changes.disconnect();
+    const now = performance.now();
+    return `${now - lastWork < 5000 ? 'never 5 s without work' : 'after 5 s without work'}, ${String(Math.round(now - started))} ms after the first scroll`;
+  });
+
 test('scrolls a library of 1000 images within the frame budget', async () => {
   launched = await launch();
   const { page } = launched;
   await page.getByRole('tab', { name: 'Layers' }).click();
+  await (await editorStore(page)).evaluate((store) => {
+    const unsubscribe = store.subscribe(() => {
+      if (store.getState().project.assets.length === 0) return;
+      performance.mark('first picture added');
+      unsubscribe();
+    });
+  });
   // Each colour differs, so the store keeps all 1000 rather than one copy of equal bytes.
   await addPictures(page, Array.from({ length: 1000 }, (_, index) => ({ width: 64, height: 64 + (index % 3) * 32, colour: `rgb(${String(index % 256)}, ${String(Math.floor(index / 256) * 60)}, 128)`, detail: 0 })));
   await page.getByRole('tab', { name: 'Uploads' }).click();
   await expect(page.getByRole('listbox', { name: 'Images in this project' }).getByRole('option')).toHaveCount(1000);
+  const importMs = await page.evaluate(() => performance.now() - (performance.getEntriesByName('first picture added')[0]?.startTime ?? NaN));
+  console.log(`library of 1000 images, import ms from the first picture added to the last tile listed: ${importMs.toFixed(0)}`);
   // Scrolls the section a fixed step each frame for 2.5 s and records the time between frames.
-  const frames = await page.evaluate(
+  const scroll = () => page.evaluate(
     () =>
       new Promise<number[]>((resolve, reject) => {
         const body = document.querySelector('.uploads')?.closest('.section-body');
@@ -307,9 +367,21 @@ test('scrolls a library of 1000 images within the frame budget', async () => {
         requestAnimationFrame(step);
       }),
   );
+  const decodes = await countDecodes(page);
+  await printBusiest('before the scroll of the library');
+  const decodesBefore = await decodes();
+  const frames = await scroll();
+  const decodesFirst = (await decodes()) - decodesBefore;
   const sorted = [...frames].sort((a, b) => a - b);
   const share = (part: number) => sorted[Math.min(sorted.length - 1, Math.floor(part * sorted.length))] ?? 0;
-  console.log(`library of 1000 images, scroll frame ms over ${String(frames.length)} frames: median ${share(0.5).toFixed(1)}, 95th percentile ${share(0.95).toFixed(1)}, worst ${share(1).toFixed(1)}; load average ${loadavg().map((value) => value.toFixed(2)).join(' ')}`);
+  console.log(`library of 1000 images, scroll frame ms over ${String(frames.length)} frames: median ${share(0.5).toFixed(1)}, 95th percentile ${share(0.95).toFixed(1)}, worst ${share(1).toFixed(1)}; decodes ${String(decodesFirst)}; load average ${loadavg().map((value) => value.toFixed(2)).join(' ')}`);
+  await printBusiest('after the scroll of the library');
+  // Taken before the assertions, so a failed run has it too. Only printed: as many decodes for each frame, but long after the import. A faster
+  // second scroll points to work left from the import, but is no proof: the first one also warms up the graphics process.
+  const rest = await restLibrary(page);
+  const decodesRested = await decodes();
+  const again = await scroll();
+  console.log(`${frameLine('library of 1000 images, second scroll', again)}; decodes ${String((await decodes()) - decodesRested)}; ${rest}`);
   expect(frames.length).toBeGreaterThan(perfLimit(60, 'frames'));
   expect(share(0.95)).toBeLessThan(perfLimit(16.7, 'time'));
 });
@@ -425,6 +497,8 @@ test('drags background controls over a grained panorama across ten slides with a
     await settle(page);
     const frames = await dragSlider(page, name);
     console.log(`grained panorama, ${name} drag frame ms over ${String(frames.length)} frames: median ${percentile(frames, 0.5).toFixed(1)}, 95th percentile ${percentile(frames, 0.95).toFixed(1)}, worst ${percentile(frames, 1).toFixed(1)}; load average ${loadavg().map((value) => value.toFixed(2)).join(' ')}`);
+    await explainSlow(`${name} drag, median`, percentile(frames, 0.5), controlFrameLimit);
+    await explainSlow(`${name} drag, 95th percentile`, percentile(frames, 0.95), perfLimit(50.1, 'time'));
     expect(frames.length).toBeGreaterThan(perfLimit(20, 'frames'));
     // Grain is computed for every device pixel on each frame, so the slowest frames sit right at two display frames of 60 Hz:
     // the typical frame holds that limit, and the slow tail may take one frame more.
@@ -573,6 +647,7 @@ for (const [deviceId, cases] of [['phone-6-9-island', [...deviceCases, withStatu
         await settle(page);
         const frames = await dragSlider(page, name);
         console.log(frameLine(`${deviceId}, ${subject}, ${name} drag`, frames));
+        await explainSlow(`${name} drag`, percentile(frames, 0.95), controlFrameLimit);
         expect(frames.length).toBeGreaterThan(perfLimit(40, 'frames'));
         if (percentile(frames, 0.95) >= controlFrameLimit) slow.push(`${name}: ${percentile(frames, 0.95).toFixed(1)}`);
         // Each drag starts from the same device, not from where the last one left it.
@@ -606,6 +681,7 @@ test('types into a text on a slide with a device and five texts within the frame
   const sorted = [...work].sort((a, b) => a - b);
   const share = (part: number) => sorted[Math.min(sorted.length - 1, Math.floor(part * sorted.length))] ?? 0;
   console.log(`typing with a device and five texts, work ms per typed character over ${String(work.length)}: median ${share(0.5).toFixed(1)}, 95th percentile ${share(0.95).toFixed(1)}, worst ${share(1).toFixed(1)}; load average ${loadavg().map((value) => value.toFixed(2)).join(' ')}`);
+  await explainSlow('typing', share(0.95), perfLimit(16.7, 'time'));
   expect(share(0.95)).toBeLessThan(perfLimit(16.7, 'time'));
 });
 
@@ -738,6 +814,7 @@ test.describe('a pattern fill on a strip of ten slides', () => {
           const drawn = (await renders(page)) - before;
           const label = `${strip}, ${patternId} at ${String(scale * 100)} %`;
           console.log(`pattern fill drag, ${label}: frame ms over ${String(frames.length)} frames: ${stats(frames)}; slide renders ${String(drawn)}; load average ${load()}`);
+          await explainSlow(label, percentile(frames, 0.95), perfLimit(33.4, 'time'));
           results.push({ label, p95: percentile(frames, 0.95) });
           expect.soft(drawn, `slides drawn during the drag, ${label}`).toBeGreaterThan(0);
         }
@@ -848,6 +925,7 @@ test('drags the tint of twelve objects within two frames', async () => {
     await settle(page);
     const frames = await dragSlider(page, name);
     console.log(frameLine(`tint drag of twelve objects, ${name}`, frames));
+    await explainSlow(`${name} drag`, percentile(frames, 0.95), controlFrameLimit);
     expect(frames.length).toBeGreaterThan(perfLimit(40, 'frames'));
     expect(percentile(frames, 0.95)).toBeLessThan(controlFrameLimit);
   };
