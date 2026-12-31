@@ -2515,7 +2515,12 @@ select {
   z-index: 50;
   display: grid;
   place-items: end center;
-  padding-block-end: var(--space-3);
+  /* The browser gives an element with the popover attribute the size of its content, a padding, its own text colour and an edge that cuts shadows. */
+  width: auto;
+  height: auto;
+  overflow: visible;
+  padding: 0 0 var(--space-3);
+  color: inherit;
   border: 2px dashed var(--accent);
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--accent) 5%, transparent);

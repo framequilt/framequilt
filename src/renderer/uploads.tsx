@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { WatchedFolder } from '../shared/ipc';
 import type { Asset } from '../shared/model/types';
@@ -183,10 +183,22 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
     if (shown) announce(t(`uploads.drop.${shown}`));
   }, [shown, t]);
 
+  const overlay = useRef<HTMLDivElement>(null);
+  const showing = shown !== null;
+  useLayoutEffect(() => {
+    const node = overlay.current;
+    // The last one shown in the top layer is on top, so the hint covers an open popover; a modal dialog stays over the hint.
+    if (!node || !showing || modalOpen()) return;
+    node.showPopover();
+    return () => {
+      node.hidePopover();
+    };
+  }, [showing]);
+
   return (
     <UploadsContext value={value}>
       {children}
-      <div className="drop-overlay" data-testid="drop-overlay" data-hint={shown ?? undefined} hidden={shown === null} aria-hidden="true">
+      <div ref={overlay} popover="manual" className="drop-overlay" data-testid="drop-overlay" data-hint={shown ?? undefined} hidden={shown === null} aria-hidden="true">
         {shown && <span className="drop-overlay-label">{t(`uploads.drop.${shown}`)}</span>}
       </div>
     </UploadsContext>

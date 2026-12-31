@@ -311,6 +311,93 @@ test('shows where a drag will land: the window, a slide or a device, and announc
   await expect(overlay).toBeHidden();
 });
 
+test('shows the whole hint of a drag above an open popover, and takes a drop on the popover, which stays open', async () => {
+  launched = await launch(['--force-device-scale-factor=1']);
+  const { app, page } = launched;
+  // At this size the popover reaches into the place of the hint.
+  const content = { width: 1084, height: 635 };
+  await app.evaluate(({ BrowserWindow }, { width, height }) => {
+    const [window] = BrowserWindow.getAllWindows();
+    window?.setMinimumSize(1, 1);
+    window?.setContentSize(width, height);
+  }, content);
+  await expect.poll(() => page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))).toEqual(content);
+  await page.getByRole('tab', { name: 'Elements' }).click();
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+  await page.getByRole('complementary', { name: 'Inspector' }).getByRole('button', { name: /^Fill: / }).click();
+  const popover = page.getByRole('dialog', { name: 'Fill' });
+  const hex = popover.getByRole('textbox', { name: 'Hex' });
+  await hex.focus();
+  await popover.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
+  const before = await popover.boundingBox();
+  if (!before) throw new Error('no popover');
+  const over = { x: Math.round(before.x + before.width / 2), y: Math.round(before.y + before.height / 2) };
+  const label = page.locator('.drop-overlay-label');
+  const unchanged = async (state: string) => {
+    expect(await popover.boundingBox(), state).toEqual(before);
+    await expect(hex, state).toBeFocused();
+  };
+
+  // Twice, as the hint must come back on top after it was gone.
+  for (const round of ['first drag', 'second drag']) {
+    await page.evaluate((at) => {
+      const data = new DataTransfer();
+      data.items.add(new File(['x'], 'x.png', { type: 'image/png' }));
+      const target = document.elementFromPoint(at.x, at.y) ?? document.body;
+      for (const type of ['dragenter', 'dragover']) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y, dataTransfer: data }));
+    }, over);
+    await expect(label).toHaveText('Drop to add to the library');
+    const hit = await label.evaluate((node) => {
+      // The hint lets the pointer through; a hit test finds it only while it does not.
+      node.style.pointerEvents = 'auto';
+      const box = node.getBoundingClientRect();
+      const cover = document.querySelector('.popover')?.getBoundingClientRect();
+      const points = [0.1, 0.3, 0.5, 0.7, 0.9].flatMap((x) => [0.2, 0.5, 0.8].map((y) => ({ x: box.left + box.width * x, y: box.top + box.height * y })));
+      const shared = points.filter(({ x, y }) => cover && x > cover.left && x < cover.right && y > cover.top && y < cover.bottom).length;
+      const hidden = points.filter(({ x, y }) => document.elementFromPoint(x, y) !== node).length;
+      node.style.pointerEvents = '';
+      return { shared, hidden, inside: box.left >= 0 && box.right <= window.innerWidth && box.bottom <= window.innerHeight };
+    });
+    expect(hit.shared, 'points of the hint in the place of the popover').toBeGreaterThan(0);
+    expect(hit, round).toMatchObject({ hidden: 0, inside: true });
+    await unchanged(round);
+    await page.evaluate(() => {
+      window.dispatchEvent(new DragEvent('dragleave', { bubbles: true, relatedTarget: null }));
+    });
+    await expect(page.getByTestId('drop-overlay')).toBeHidden();
+    await unchanged(`after the ${round}`);
+  }
+
+  await dropAt(page, over, [phone('Dropped.png')]);
+  await expect.poll(async () => (await project(page)).assets.map((asset) => asset.name)).toEqual(['Dropped.png']);
+  await expect(page.getByTestId('drop-overlay')).toBeHidden();
+  await unchanged('after the drop');
+});
+
+test('keeps the hint of a drag under an open dialog, and takes a drop there', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await drawFiles(page, [phone('Dropped.png')]);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  await expect(dialog).toBeVisible();
+  const fire = (types: string[]) =>
+    dialog.evaluate((node, names) => {
+      const data = new DataTransfer();
+      for (const file of (window as unknown as FilesWindow).testFiles) data.items.add(file);
+      for (const name of names) node.dispatchEvent(new DragEvent(name, { bubbles: true, cancelable: true, dataTransfer: data }));
+    }, types);
+  await fire(['dragenter', 'dragover']);
+  const overlay = page.getByTestId('drop-overlay');
+  await expect(overlay).toHaveText('Drop to add to the library');
+  await expect(overlay).toBeVisible();
+  // The dialog makes the page inert, so a hit test never finds the hint; in the top layer it would be drawn over the dialog.
+  expect(await overlay.evaluate((node) => node.matches(':popover-open')), 'the hint is in the top layer').toBe(false);
+  await fire(['drop']);
+  await expect.poll(async () => (await project(page)).assets).toHaveLength(1);
+  await expect(dialog).toBeVisible();
+});
+
 test('drops a file on a device as its screenshot and on a slide as an image layer at the drop point, each one undo step', async () => {
   launched = await launch();
   const { page } = launched;
