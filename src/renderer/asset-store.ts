@@ -32,8 +32,10 @@ export type Rasteriser = (bytes: Uint8Array<ArrayBuffer>) => Promise<Result<SvgR
 /** Decodes a HEIC file outside the page and returns the picture as a PNG. */
 export type HeicDecoder = (bytes: Uint8Array<ArrayBuffer>) => Promise<Result<HeicPicture>>;
 
-// Decoded bytes kept warm beyond what the last draws used: two phone screenshots, less than one 4K image.
+// Decoded bytes kept warm between draws: room for one 4K image (31.6 MiB), as a drag may draw its slide in turn with others.
 const defaultCacheBytes = 32 * 1024 * 1024;
+// Kept once the draws have stopped: two 1320 by 2868 screenshots (28.9 MiB), but not one 4K image.
+const restingCacheBytes = 30 * 1024 * 1024;
 /** Longest side of a thumbnail in pixels: a library tile's picture area, about 72 CSS px, at twice its size. At most 81 KB decoded. */
 export const thumbnailSide = 144;
 /** Decoded bytes of all thumbnails together: about 75 square ones or 160 phone screenshots. */
@@ -91,8 +93,9 @@ export type AssetStore<B extends Bitmap> = {
   thumbnail: (hash: AssetHash) => Promise<B | null>;
   /** With `recolour`, the picture that makes of the element, kept in the same cache as the decoded bitmaps. */
   element: (packId: string, elementId: string, recolour?: Recolour<B>) => Promise<B | null>;
-  /** Closes bitmaps not asked for since the last trim, least recently used first, while the decoded total is past the cache size. */
-  trim: () => void;
+  /** Closes bitmaps not asked for since the last trim, least recently used first, while the decoded total is past the cache size.
+   * `resting` says that the draws have stopped, so less is kept. */
+  trim: (resting?: boolean) => void;
   /** Frees the bitmap of an image missing from `present`, and its bytes too when `kept` (what undo or redo can bring back) lacks it.
    * An image that was added but has not yet appeared in either set is kept. */
   retain: (present: ReadonlySet<AssetHash>, kept: ReadonlySet<AssetHash>) => void;
@@ -154,11 +157,11 @@ export const createAssetStore = <B extends Bitmap>(
   };
 
   // Bitmaps a draw asked for since the last trim stay: the draw may still hold them. A spare source goes before anything a draw shows.
-  const evict = (): void => {
+  const evict = (limit = cacheBytes): void => {
     const held = [...pictures].filter((picture) => picture.decoded !== null).sort((a, b) => Number(b.spare) - Number(a.spare));
     let total = held.reduce((sum, picture) => sum + picture.bytes, 0);
     for (const picture of held) {
-      if (total <= cacheBytes) break;
+      if (total <= limit) break;
       if (picture.asked) continue;
       close(picture);
       total -= picture.bytes;
@@ -323,8 +326,8 @@ export const createAssetStore = <B extends Bitmap>(
       if (hash === undefined) return Promise.resolve(null);
       return recolour ? recolouredImage(hash, recolour) : image(hash);
     },
-    trim: () => {
-      evict();
+    trim: (resting = false) => {
+      evict(resting ? Math.min(cacheBytes, restingCacheBytes) : cacheBytes);
       for (const picture of pictures) picture.asked = false;
     },
     retain: (present, kept) => {

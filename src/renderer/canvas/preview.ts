@@ -20,11 +20,11 @@ export type Preview = {
 };
 
 /** Draws slides on the same CPU-backed canvas kind as export, one at a time, so only one slide's full-size images are decoded at once.
- * `onIdle` runs when no draw holds an image, and again after a quiet spell, when the slides keep the last images as cached pictures. */
+ * `onIdle` runs when no draw holds an image, and again with `resting` after a quiet spell, when the slides keep the last images as cached pictures. */
 // Long enough that the frames of a drag never leave this much time between draws.
 const quietMs = 300;
 
-export const createPreview = (providers: Providers, onRendered: (slideId: Id, warnings: RenderWarning[]) => void, onIdle: () => void = () => undefined): Preview => {
+export const createPreview = (providers: Providers, onRendered: (slideId: Id, warnings: RenderWarning[]) => void, onIdle: (resting: boolean) => void = () => undefined): Preview => {
   const entries = new Map<Id, Entry>();
   const pending = new Set<Id>();
   let scene: PreviewScene | null = null;
@@ -81,9 +81,9 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
   };
 
   // A throwing hook must not reject the queue either, or no later draw would run.
-  const idle = (): void => {
+  const idle = (resting: boolean): void => {
     try {
-      onIdle();
+      onIdle(resting);
     } catch (error: unknown) {
       console.error('Freeing images after a draw failed', error);
     }
@@ -104,11 +104,11 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
         })
         .finally(() => {
           drawing -= 1;
-          idle();
+          idle(false);
           if (drawing > 0) return;
           clearTimeout(quiet);
           quiet = setTimeout(() => {
-            if (drawing === 0) idle();
+            if (drawing === 0) idle(true);
           }, quietMs);
         });
     }

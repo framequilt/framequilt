@@ -360,6 +360,36 @@ describe('asset store', () => {
     expect(decoded).toHaveLength(5);
   });
 
+  it.each([
+    ['keeps two 1320 by 2868 screenshots', 2, 1320, 2868, false],
+    ['closes a 4K screenshot', 1, 2160, 3840, true],
+  ])('%s once the draws have stopped, and keeps them until then, with the cache sizes the app uses', async (_name, count, width, height, closed) => {
+    const store = createAssetStore(fakeDecoder().decode);
+    const shown: (FakeBitmap | null)[] = [];
+    for (let salt = 0; salt < count; salt += 1) {
+      const added = await store.add(png(width, height, salt));
+      if (added.ok) shown.push(await store.image(added.asset.sha256));
+    }
+    for (let draw = 0; draw < 2; draw += 1) {
+      store.trim();
+      expect(shown.map((bitmap) => bitmap?.closed)).toEqual(Array.from({ length: count }, () => false));
+    }
+    store.trim(true);
+    expect(shown.map((bitmap) => bitmap?.closed)).toEqual(Array.from({ length: count }, () => closed));
+  });
+
+  it('keeps a 4K screenshot through the trim after the draw of a slide with another picture', async () => {
+    const { decode, decoded } = fakeDecoder();
+    const store = createAssetStore(decode);
+    const [screenshot, icon] = [await store.add(png(2160, 3840)), await store.add(png(256, 256))];
+    if (!screenshot.ok || !icon.ok) throw new Error('not added');
+    for (const { asset } of [screenshot, icon, screenshot, icon]) {
+      await store.image(asset.sha256);
+      store.trim();
+    }
+    expect(decoded.map(({ size, bitmap }) => [size.width, bitmap.closed])).toEqual([[2160, false], [256, false]]);
+  });
+
   it('keeps every bitmap asked for since the last trim, however large, and lets it go at a later trim', async () => {
     const { decode } = fakeDecoder();
     const store = createAssetStore(decode, 0);

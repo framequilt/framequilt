@@ -1030,6 +1030,8 @@ test.describe('memory with the library open and ten 4K screenshots on ten slides
       // total is under it and no longer falling; the peak right after the last draw is logged beside it.
       let processes = await metrics();
       let previous = peak;
+      // The app closes its last decoded picture 300 ms after the last draw, so the first two readings must stand further apart than that.
+      await page.waitForTimeout(1000);
       await expect
         .poll(
           async () => {
