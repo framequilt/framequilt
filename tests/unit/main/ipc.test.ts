@@ -1,6 +1,8 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import { describe, expect, it, vi } from 'vitest';
 import { createHandler, registerHandler } from '../../../src/main/ipc';
+import { ajv } from '../../../src/main/validation/layer-rules';
+import { answerSchemas, payloadSchemas } from '../../../src/shared/ipc';
 
 describe('createHandler', () => {
   it('returns the handler value for a valid payload', async () => {
@@ -147,6 +149,23 @@ describe('createHandler', () => {
   it('sends the page no words of a capture tool', async () => {
     const answer = { refused: 'failed' as const, errors: '/Users/me/adb: closed' };
     expect(await createHandler('capture:take', () => answer)('android')).toMatchObject({ ok: false, error: { code: 'internal' } });
+  });
+
+  // A broken rule would otherwise show only when its channel gets a message.
+  it.each([...Object.entries(payloadSchemas).map((entry) => ['payload', ...entry] as const), ...Object.entries(answerSchemas).map((entry) => ['answer', ...entry] as const)])('has %s rules for %s that compile', (_kind, _channel, schema) => {
+    expect(() => ajv.compile(schema)).not.toThrow();
+  });
+
+  it('compiles the rules of a channel on its first message, not when the handler is made', async () => {
+    const compile = vi.spyOn(ajv, 'compile');
+    try {
+      const run = createHandler('folder:next', () => ({ folder: null, file: null }));
+      expect(compile).not.toHaveBeenCalled();
+      expect(await run('x')).toMatchObject({ ok: false, error: { code: 'invalid-payload' } });
+      expect(compile).toHaveBeenCalled();
+    } finally {
+      compile.mockRestore();
+    }
   });
 
   it('turns a thrown error into an internal error without its details', async () => {

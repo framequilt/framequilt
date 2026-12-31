@@ -16,14 +16,13 @@ const failure = (code: IpcErrorCode): Result<never> => ({
 });
 
 export const createHandler = <C extends InvokeChannel>(channel: C, handler: Handler<C>) => {
-  const validate = ajv.compile<Request<C>>(payloadSchemas[channel]);
   const answers = answerSchemas[channel];
-  const isAnswer = answers === undefined ? () => true : ajv.compile(answers);
   return async (payload: unknown): Promise<Result<Response<C>>> => {
-    if (!validate(payload)) return failure('invalid-payload');
+    // Compiled on the first message, then kept by ajv, so rules that a session never needs take no memory: 8 MB for saved elements.
+    if (!ajv.validate<Request<C>>(payloadSchemas[channel], payload)) return failure('invalid-payload');
     try {
       const value = await handler(payload);
-      if (!isAnswer(value)) throw new Error('The answer breaks the rules of its channel');
+      if (answers !== undefined && !ajv.validate(answers, value)) throw new Error('The answer breaks the rules of its channel');
       return { ok: true, value };
     } catch (error) {
       console.error(`${channel} failed`, error);

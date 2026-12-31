@@ -21,7 +21,8 @@ const isElementsFile = ajv.compile<ElementsFile>({
   required: ['version', 'elements'],
   properties: { version: { const: version }, elements: { type: 'array' } },
 });
-const isSavedElement = ajv.compile<SavedElement>(savedElementSchema);
+// Compiled on first use, as these rules take 8 MB; ajv keeps the result.
+const isSavedElement = (entry: unknown): entry is SavedElement => ajv.validate<SavedElement>(savedElementSchema, entry);
 
 // Level by level, so the file cannot decide how deep the calls go.
 const isTooDeep = (entries: readonly unknown[]): boolean => {

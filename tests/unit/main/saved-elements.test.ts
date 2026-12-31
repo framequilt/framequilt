@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { writeFileAtomic } from '../../../src/main/atomic-write';
 import { createSavedElementStore, savedElementLimits } from '../../../src/main/saved-elements';
-import type { SavedElement } from '../../../src/shared/ipc';
+import { savedElementSchema, type SavedElement } from '../../../src/shared/ipc';
 
 vi.mock('../../../src/main/atomic-write', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/main/atomic-write')>();
@@ -53,6 +53,17 @@ describe('saved elements', () => {
     expect(written.version).toBe(1);
     expect(written.elements).toEqual([trophy, badge, star].map((element) => ({ ...element, id: expect.not.stringMatching(element.id) as string })));
     expect(await createSavedElementStore(file).list()).toEqual({ elements: written.elements, skipped: 0 });
+  });
+
+  it('compiles the rules of an element when the first one is read, not when the app starts', async () => {
+    await writeFile(file, fileOf([star]));
+    vi.resetModules();
+    const { ajv } = await import('../../../src/main/validation/layer-rules');
+    const compile = vi.spyOn(ajv, 'compile');
+    const store = (await import('../../../src/main/saved-elements')).createSavedElementStore(file);
+    expect(compile).not.toHaveBeenCalledWith(savedElementSchema);
+    expect(await store.list()).toEqual({ elements: [star], skipped: 0 });
+    expect(compile).toHaveBeenCalledWith(savedElementSchema);
   });
 
   it('removes the one element with the id, and nothing for an id it does not hold', async () => {
