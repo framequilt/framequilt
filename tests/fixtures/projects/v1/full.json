@@ -241,7 +241,12 @@
             "offsetX": 0,
             "offsetY": 30
           },
-          "glareStrength": 0.7
+          "glareStrength": 0.7,
+          "statusBar": {
+            "time": "9:41",
+            "battery": 80,
+            "tone": "light"
+          }
         }
       ]
     },

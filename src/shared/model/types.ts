@@ -124,6 +124,9 @@ export type TextLayer = LayerBase & {
   outline?: Stroke;
 };
 
+/** `time` is shown as it is, 1 to 8 characters without the spaces around it; `battery` is a percentage; `tone` colours the marks. */
+export type StatusBar = { time: string; battery: number; tone: 'light' | 'dark' };
+
 export type DeviceLayer = LayerBase & {
   type: 'device';
   deviceId: string;
@@ -139,6 +142,8 @@ export type DeviceLayer = LayerBase & {
   glare: boolean;
   /** 0 to 1; without it the glare draws at 0.5. */
   glareStrength?: number;
+  /** Drawn over the top of the screen when set, on a device whose kind has a status bar. */
+  statusBar?: StatusBar;
 };
 
 export type BadgeLayer = LayerBase & {

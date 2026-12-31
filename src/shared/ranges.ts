@@ -27,6 +27,8 @@ export const ranges = {
   strokeWidth: { min: 0, max: 1000, step: 1, default: 4 },
   cornerRadius: { min: 0, max: 100_000, step: 1, default: 0 },
   glareStrength: { min: 0, max: 1, step: 0.05, default: 0.5 },
+  /** The charge a device's status bar shows, in percent. */
+  batteryLevel: { min: 0, max: 100, step: 1, default: 100, integer: true },
   fitScale: { min: 0.01, max: 10, step: 0.01, default: 1 },
   /** An inner offset of a fitted picture, in design units. */
   fitOffset: { min: -100_000, max: 100_000, step: 1, default: 0 },
@@ -63,6 +65,12 @@ const fits = ([value, key]: Check): boolean => {
   return value >= range.min && value <= range.max && (!range.integer || Number.isInteger(value));
 };
 
+// The project schema holds the same pattern and the same limit of 40 characters.
+const statusTime = /^\s*(?=\S)\P{C}{0,7}[^\s\p{C}]\s*$/u;
+
+/** Whether a status bar can show the text as its time: 1 to 8 characters, none of them hidden, not counting the spaces around them. */
+export const isStatusTime = (text: string): boolean => Array.from(text).length <= 40 && statusTime.test(text);
+
 const ownChecks = (layer: Layer): Check[] => {
   switch (layer.type) {
     case 'text':
@@ -75,6 +83,7 @@ const ownChecks = (layer: Layer): Check[] => {
         [layer.screenshotOffset.x, 'fitOffset'],
         [layer.screenshotOffset.y, 'fitOffset'],
         [layer.glareStrength, 'glareStrength'],
+        [layer.statusBar?.battery, 'batteryLevel'],
       ];
     case 'shape':
       return [
@@ -105,7 +114,8 @@ export const layerInRange = (layer: Layer): boolean =>
     [layer.shadow?.offsetX, 'shadowOffset'] as const,
     [layer.shadow?.offsetY, 'shadowOffset'] as const,
     ...ownChecks(layer),
-  ].every(fits);
+  ].every(fits) &&
+  (layer.type !== 'device' || layer.statusBar === undefined || isStatusTime(layer.statusBar.time));
 
 const fillChecks = (background: Background): Check[] => {
   switch (background.type) {

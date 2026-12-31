@@ -6,7 +6,7 @@ import { applyCommand, type LayerPatch } from '../../../src/renderer/state/comma
 import { createEditorState } from '../../../src/renderer/state/editor';
 import schema from '../../../src/shared/model/project.schema.json';
 import type { Background, Layer, Project } from '../../../src/shared/model/types';
-import { backgroundInRange, layerInRange, rangeValue, ranges, type RangeKey } from '../../../src/shared/ranges';
+import { backgroundInRange, isStatusTime, layerInRange, rangeValue, ranges, type RangeKey } from '../../../src/shared/ranges';
 import { deps, projectWith } from '../renderer/state/fixtures';
 
 type Node = Record<string, unknown>;
@@ -32,6 +32,7 @@ const schemaPaths: Record<RangeKey, string[]> = {
   strokeWidth: ['stroke/properties/width'],
   cornerRadius: ['shapeLayer/properties/cornerRadius'],
   glareStrength: ['deviceLayer/properties/glareStrength'],
+  batteryLevel: ['deviceLayer/properties/statusBar/properties/battery'],
   fitScale: ['deviceLayer/properties/screenshotScale', 'imageLayer/properties/scale'],
   fitOffset: ['pointUnits/properties/x', 'pointUnits/properties/y'],
   starPoints: ['shapeLayer/properties/starPoints'],
@@ -109,6 +110,36 @@ describe('field ranges', () => {
     expect(range.default).toBeGreaterThanOrEqual(range.min);
     expect(range.default).toBeLessThanOrEqual(range.max);
     expect(range.step).toBeGreaterThan(0);
+  });
+});
+
+describe('isStatusTime', () => {
+  const { pattern, maxLength } = resolve('deviceLayer/properties/statusBar/properties/time') as { pattern: string; maxLength: number };
+
+  it.each([
+    ['one character', '9', true],
+    ['eight characters', '10:41 PM', true],
+    ['eight characters with spaces around them', ' 10:41 PM ', true],
+    ['eight characters outside the basic plane', '𝟙𝟘:𝟜𝟙 𝟙𝟚', true],
+    ['no text', '', false],
+    ['only spaces', '  ', false],
+    ['nine characters', '10:41 PM.', false],
+    ['two lines', '9:41\n10', false],
+    ['a long run of spaces', `${' '.repeat(40)}9`, false],
+    ['40 characters that take 48 code units', `${' '.repeat(32)}${'𝟙'.repeat(8)}`, true],
+    ['41 characters', `${' '.repeat(33)}${'𝟙'.repeat(8)}`, false],
+    ['a tab and a line break around it', '\t9:41\n', true],
+    ['only characters that turn the direction', '\u202E\u202D', false],
+    ['a character that turns the direction', '\u202E14:9', false],
+    ['only a zero-width space', '\u200B', false],
+    ['a zero-width joiner', '9\u200D41', false],
+    ['a null character', '9\u000041', false],
+    ['half of a surrogate pair', '9:4\uD835', false],
+    ['a private-use character', '9:41\uE000', false],
+    ['an unassigned character', '9:41\u0378', false],
+  ])('takes or refuses %s as the schema does', (_name, text, expected) => {
+    expect(isStatusTime(text)).toBe(expected);
+    expect(Array.from(text).length <= maxLength && new RegExp(pattern, 'u').test(text)).toBe(expected);
   });
 });
 
@@ -202,6 +233,12 @@ describe('a value outside the range of a new field', () => {
   // The layer to change in the full fixture, the patch, and the pointer the file check reports.
   it.each<[string, LayerPatch, string]>([
     ['Phone two', { type: 'device', glareStrength: 1.5 }, 'glareStrength'],
+    ['Phone two', { type: 'device', statusBar: { time: '9:41', battery: 101, tone: 'light' } }, 'statusBar/battery'],
+    ['Phone two', { type: 'device', statusBar: { time: '9:41', battery: 50.5, tone: 'light' } }, 'statusBar/battery'],
+    ['Phone two', { type: 'device', statusBar: { time: '   ', battery: 50, tone: 'light' } }, 'statusBar/time'],
+    ['Phone two', { type: 'device', statusBar: { time: '10:41 PM.', battery: 50, tone: 'light' } }, 'statusBar/time'],
+    ['Phone two', { type: 'device', statusBar: { time: '\u202E14:9', battery: 50, tone: 'light' } }, 'statusBar/time'],
+    ['Phone two', { type: 'device', statusBar: { time: '\u200B', battery: 50, tone: 'light' } }, 'statusBar/time'],
     ['Phone two', { type: 'device', screenshotOffset: { x: 0, y: -100_001 } }, 'screenshotOffset/y'],
     ['Dot', { type: 'shape', starPoints: 2 }, 'starPoints'],
     ['Dot', { type: 'shape', starPoints: 5.5 }, 'starPoints'],
@@ -229,5 +266,17 @@ describe('a value outside the range of a new field', () => {
     expect(applyCommand(state, { type: 'setLayerProps', layerIds: [layer.id], patch }, deps())).toBe(state);
     // The same layer takes an edit in range, so the refusal above comes from the value.
     expect(applyCommand(state, { type: 'setLayerProps', layerIds: [layer.id], patch: { name: 'Renamed' } }, deps())).not.toBe(state);
+  });
+
+  it('a status bar time that the file check takes is taken by the store, also when it has more code units than characters', () => {
+    const { slide, index, layer } = at('Phone two');
+    const patch: LayerPatch = { type: 'device', statusBar: { time: `${' '.repeat(32)}${'𝟙'.repeat(8)}`, battery: 50, tone: 'light' } };
+    const project = structuredClone(full);
+    const layers = project.slides[slide]?.layers;
+    if (!layers) throw new Error('No slide');
+    layers[index] = { ...layer, ...patch } as Layer;
+    expect(validateProject(project).ok).toBe(true);
+    const state = createEditorState({ ...projectWith([layer]), assets: full.assets });
+    expect(applyCommand(state, { type: 'setLayerProps', layerIds: [layer.id], patch }, deps())).not.toBe(state);
   });
 });

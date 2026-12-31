@@ -995,6 +995,35 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "statusBar": {
+          "type": "object",
+          "required": [
+            "time",
+            "battery",
+            "tone"
+          ],
+          "properties": {
+            "time": {
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^\\s*(?=\\S)\\P{C}{0,7}[^\\s\\p{C}]\\s*$"
+            },
+            "battery": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "tone": {
+              "type": "string",
+              "enum": [
+                "light",
+                "dark"
+              ],
+              "maxLength": 32
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
