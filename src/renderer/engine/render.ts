@@ -28,6 +28,7 @@ import { layoutText } from './layout';
 import { backgroundTransform, contentTransform, cropToBox, fitRect, safeAreaFor, type Size, type Transform } from './mapping';
 import { drawPattern } from './pattern';
 import { pixelNoise } from './random';
+import { statusFont } from './status-bar';
 import { groupedIds, panoramaStrip, visitingLayers } from './strip';
 import { fallbackFontIds, fontStack, textSource } from './text';
 
@@ -582,6 +583,7 @@ const drawLayer = (scene: Scene, layer: Layer, layers: readonly Layer[], groups:
       const screenshot = layer.screenshotAsset === null ? undefined : scene.images.get(layer.screenshotAsset);
       if (layer.screenshotAsset === null) scene.warnings.push({ kind: 'missing-screenshot', layerId: layer.id });
       else if (!screenshot) scene.warnings.push({ kind: 'missing-asset', layerId: layer.id });
+      if (layer.statusBar && !scene.fonts.get(fontKey(statusFont.fontId, statusFont.weight))) scene.warnings.push({ kind: 'missing-font', layerId: layer.id });
       const { draft } = scene.input;
       for (const kind of drawDevice(ctx, layer, scene.content.scale, screenshot, draft && 'sheetPixels' in draft ? draft : undefined)) scene.warnings.push({ kind, layerId: layer.id });
       break;
@@ -627,6 +629,7 @@ export const renderSlide = async (input: RenderInput): Promise<RenderWarning[]> 
   const elementLayers = [...new Map(layers.flatMap((layer) => (layer.type === 'element' ? [[elementKey(layer), layer] as const] : []))).values()];
   const faces = [
     ...layers.flatMap((layer) => (layer.type === 'text' ? [{ fontId: layer.fontId, weight: layer.weight }] : [])),
+    ...(layers.some((layer) => layer.type === 'device' && layer.statusBar) ? [statusFont] : []),
     ...(layers.some((layer) => layer.type === 'badge') ? Object.values(badgeWeights).map((weight) => ({ fontId: badgeFont, weight })) : []),
   ];
   const fontKeys = [

@@ -498,6 +498,10 @@ test.describe('a device', () => {
       { screenshotFit: 'contain' },
       { screenshotScale: 0.5 },
       { screenshotOffset: { x: 80, y: 0 } },
+      { statusBar: { time: '9:41', battery: 100, tone: 'light' } },
+      { statusBar: { time: '9:42', battery: 100, tone: 'light' } },
+      { statusBar: { time: '9:41', battery: 15, tone: 'light' } },
+      { statusBar: { time: '9:41', battery: 100, tone: 'dark' } },
     ];
     const pictures: Buffer[] = [];
     for (const change of changes) pictures.push(await draw(change));
@@ -669,6 +673,141 @@ test.describe('a device', () => {
       expect(png.equals(empty)).toBe(false);
     });
   }
+
+  test('draws a status bar on every device but a watch and a laptop, the same through preview and export', async () => {
+    for (const device of devicePack.devices) {
+      const draw = async (statusBar: DeviceLayer['statusBar'], path: 'preview' | 'export') => {
+        const { project, slide } = withLayers((template) => [{ ...template, ...(statusBar && { statusBar }), deviceId: device.id, finishId: device.finishes[0]?.id ?? '', x: 0, y: 0, w: 1320, h: 2868, style: '3d', tilt: { x: 8, y: -20 }, screenshotAsset: sampleApp.sha256 }]);
+        await forgetDraws();
+        return render({ project, slideId: slide.id, locale: 'en', ...previewSize, path });
+      };
+      const bar = { time: '10:08 PM', battery: 40, tone: 'dark' } as const;
+      const [bare, preview, exported] = [await draw(undefined, 'export'), await draw(bar, 'preview'), await draw(bar, 'export')];
+      expect(preview.warnings, device.id).toEqual([]);
+      expect(preview.png.equals(exported.png), device.id).toBe(true);
+      expect(exported.png.equals(bare.png), device.id).toBe(device.kind === 'watch' || device.kind === 'laptop');
+    }
+  });
+
+  test.describe('the marks of a status bar', () => {
+    type StatusBar = NonNullable<DeviceLayer['statusBar']>;
+    const { width } = designSize;
+    // The disc's picture is white at its top; moved off the screen it leaves the black behind it.
+    const white: Partial<DeviceLayer> = { screenshotOffset: { x: 0, y: 0 } };
+    const black: Partial<DeviceLayer> = { screenshotOffset: { x: 0, y: 9000 } };
+    const screen = async (statusBar: StatusBar | undefined, patch: Partial<DeviceLayer>): Promise<Uint8Array> => {
+      const { project, slide } = withLayers((template) => [
+        { ...template, deviceId: 'phone-6-9-island', x: 0, y: 0, w: width, h: designSize.height, style: 'flat', glare: false, frameShadow: false, screenshotAsset: disc.sha256, screenshotFit: 'cover', screenshotScale: 1, ...patch, ...(statusBar && { statusBar }) },
+      ]);
+      return readPixels((await render({ project, slideId: slide.id, locale: 'en', ...designSize, path: 'export' })).png);
+    };
+    const at = (pixels: Uint8Array, i: number): number[] => [...pixels.subarray(i * 3, i * 3 + 3)];
+    const changed = (before: Uint8Array, after: Uint8Array): number[] => {
+      const found: number[] = [];
+      for (let i = 0; i * 3 < after.length; i += 1) if ([0, 1, 2].some((k) => before[i * 3 + k] !== after[i * 3 + k])) found.push(i);
+      return found;
+    };
+    const bar = { time: '10:08', battery: 100, tone: 'dark' } as const;
+    // The first column of each mark right of the middle. The gaps inside a mark are far smaller than a twentieth of all marks together.
+    const markStarts = (pixels: number[]): number[] => {
+      const columns = [...new Set(pixels.map((i) => i % width))].filter((x) => x > width / 2).sort((a, b) => a - b);
+      const whole = (columns.at(-1) ?? 0) - (columns[0] ?? 0) + 1;
+      return columns.filter((x, k) => k === 0 || x - (columns[k - 1] ?? 0) - 1 > whole / 20);
+    };
+
+    for (const { tone, ground, mark, patch } of [
+      { tone: 'dark', ground: 255, mark: 0, patch: white },
+      { tone: 'light', ground: 0, mark: 255, patch: black },
+    ] as const) {
+      test(`are ${tone === 'dark' ? 'black' : 'white'} in the ${tone} tone, on every device that has one`, async () => {
+        for (const device of devicePack.devices.filter(({ kind }) => kind !== 'watch' && kind !== 'laptop')) {
+          const model = { ...patch, deviceId: device.id, finishId: device.finishes[0]?.id ?? '' };
+          const bare = await screen(undefined, model);
+          const marked = await screen({ ...bar, tone }, model);
+          const marks = changed(bare, marked);
+          const solid = marks.filter((i) => at(marked, i).every((value) => value === mark));
+          expect(marks.every((i) => at(bare, i).every((value) => value === ground)), `${device.id}: stands on the plain ground`).toBe(true);
+          // The time stands left of the middle, the three marks right of it.
+          for (const side of [solid.filter((i) => i % width < width / 2), solid.filter((i) => i % width > width / 2)]) expect(side.length, device.id).toBeGreaterThan(50);
+        }
+      });
+    }
+
+    test('show the given time, a signal, a network and a battery apart from each other, on every device that has one', async () => {
+      for (const device of devicePack.devices.filter(({ kind }) => kind !== 'watch' && kind !== 'laptop')) {
+        const model = { ...white, deviceId: device.id, finishId: device.finishes[0]?.id ?? '' };
+        const bare = await screen(undefined, model);
+        const marked = await screen(bar, model);
+        const other = changed(marked, await screen({ ...bar, time: '23:59' }, model));
+        expect(other.length, `${device.id}: another time looks different`).toBeGreaterThan(50);
+        expect(other.every((i) => i % width < width / 2), `${device.id}: another time changes the time only`).toBe(true);
+
+        const starts = markStarts(changed(bare, marked));
+        expect(starts.length, `${device.id}: three marks`).toBe(3);
+
+        const batteryAt = starts[2] ?? 0;
+        const empty = await screen({ ...bar, battery: 0 }, model);
+        const faint = changed(bare, empty).filter((i) => i % width >= batteryAt);
+        const last = Math.max(...faint.map((i) => i % width));
+        // The left half only: the tip at the right end is as faint as the outline.
+        const outline = Math.min(...faint.filter((i) => i % width < (batteryAt + last) / 2).map((i) => empty[i * 3] ?? 255));
+        expect(outline, `${device.id}: an outline`).toBeLessThan(215);
+        expect(outline, `${device.id}: fainter than the fill`).toBeGreaterThan(100);
+      }
+    });
+
+    test('stand beside a time that is drawn whole, without the spaces around it, and shrunk to stay clear of the island', async () => {
+      const bare = await screen(undefined, white);
+      const timed = (time: string): Promise<Uint8Array> => screen({ ...bar, time }, white);
+      expect(changed(await timed('10:08:42'), await timed('10:08:59')).length, 'the last characters are drawn').toBeGreaterThan(50);
+      expect(changed(await timed('10:08'), await timed('   10:08 ')).length, 'spaces around the time change nothing').toBe(0);
+
+      const long = changed(bare, await timed('WWWWWWWW')).filter((i) => i % width < width / 2);
+      const row = Math.floor((long[Math.floor(long.length / 2)] ?? 0) / width) * width;
+      // The island stands over the middle of the screen, dark on the white ground.
+      let island = Math.floor(width / 2);
+      while (island > 0 && (bare[(row + island - 1) * 3] ?? 255) < 128) island -= 1;
+      expect(island).toBeLessThan(width / 2);
+      expect(island - Math.max(...long.map((i) => i % width)), 'room between the longest time and the island').toBeGreaterThan(10);
+    });
+
+    test('fill the battery in proportion to its level', async () => {
+      const empty = await screen({ ...bar, battery: 0 }, white);
+      const full = await screen({ ...bar, battery: 100 }, white);
+      const all = changed(empty, full);
+      const middle = Math.floor((all[Math.floor(all.length / 2)] ?? 0) / width);
+      const across = (pixels: Uint8Array): number[] => changed(empty, pixels).filter((i) => Math.floor(i / width) === middle);
+      const row = across(full);
+      expect(row.length).toBeGreaterThan(40);
+      expect(row.every((i) => at(empty, i).every((value) => value === 255)), 'an empty battery shows the ground').toBe(true);
+      expect(row.slice(1, -1).every((i) => at(full, i).every((value) => value === 0)), 'a full battery shows the mark').toBe(true);
+      for (const level of [15, 50]) {
+        const part = across(await screen({ ...bar, battery: level }, white));
+        expect(Math.abs(part.length - (row.length * level) / 100), `${String(level)} %: ${String(part.length)} of ${String(row.length)} pixels`).toBeLessThanOrEqual(1.5);
+        expect(part[0]).toBe(row[0]);
+      }
+    });
+
+    test('lie under the glare', async () => {
+      const clear = await screen(bar, white);
+      const lit = await screen(bar, { ...white, glare: true, glareStrength: 1 });
+      // The glare falls on the left of the screen, over the time.
+      const time = changed(await screen(undefined, white), clear).filter((i) => i % width < width / 2 && at(clear, i).every((value) => value === 0));
+      expect(time.length).toBeGreaterThan(200);
+      expect(time.every((i) => at(lit, i).every((value) => value > 20))).toBe(true);
+      // Its narrow streak reaches the marks one after another as the device turns.
+      for (const [k, y] of [18, 24, 30].entries()) {
+        const turned = { ...white, style: '3d', tilt: { x: 0, y } } as const;
+        const unlit = await screen(bar, turned);
+        const drawn = changed(await screen(undefined, turned), unlit);
+        const starts = markStarts(drawn);
+        const mark = drawn.filter((i) => i % width >= (starts[k] ?? 0) && i % width < (starts[k + 1] ?? width) && at(unlit, i).every((value) => value === 0));
+        expect(mark.length, `mark ${String(k + 1)}`).toBeGreaterThan(50);
+        const litMark = await screen(bar, { ...turned, glare: true, glareStrength: 1 });
+        expect(mark.every((i) => at(litMark, i).every((value) => value > 5)), `mark ${String(k + 1)}`).toBe(true);
+      }
+    });
+  });
 
   test('with an unknown device or finish draws the first one and warns', async () => {
     const project = structuredClone(projects.devices);

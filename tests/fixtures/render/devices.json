@@ -243,6 +243,141 @@
           }
         }
       ]
+    },
+    {
+      "id": "5b0e1f31-6c2d-4a57-9b1e-3f7a90c4d211",
+      "groupId": "92736762-358a-4712-9ed9-dbefdc1e335a",
+      "name": "Status island",
+      "background": {
+        "type": "solid",
+        "colour": "#E9EEF3"
+      },
+      "layers": [
+        {
+          "id": "7c1d2e41-8f3a-4b69-a2c5-60d9e8b7f131",
+          "name": "Device",
+          "x": 160,
+          "y": 300,
+          "w": 1000,
+          "h": 2100,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "device",
+          "deviceId": "phone-6-9-island",
+          "finishId": "basalt",
+          "style": "flat",
+          "tilt": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotAsset": "a11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5ce",
+          "screenshotFit": "cover",
+          "screenshotOffset": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotScale": 1,
+          "frameShadow": true,
+          "glare": false,
+          "statusBar": {
+            "time": "9:41",
+            "battery": 100,
+            "tone": "light"
+          }
+        }
+      ]
+    },
+    {
+      "id": "5b0e1f32-6c2d-4a57-9b1e-3f7a90c4d212",
+      "groupId": "92736762-358a-4712-9ed9-dbefdc1e335a",
+      "name": "Status tilted",
+      "background": {
+        "type": "solid",
+        "colour": "#D9E2EC"
+      },
+      "layers": [
+        {
+          "id": "7c1d2e42-8f3a-4b69-a2c5-60d9e8b7f132",
+          "name": "Device",
+          "x": 160,
+          "y": 300,
+          "w": 1000,
+          "h": 2100,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "device",
+          "deviceId": "phone-6-9-island",
+          "finishId": "mist",
+          "style": "3d",
+          "tilt": {
+            "x": 10,
+            "y": -22
+          },
+          "screenshotAsset": "a11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5ce",
+          "screenshotFit": "cover",
+          "screenshotOffset": {
+            "x": 0,
+            "y": -280
+          },
+          "screenshotScale": 1.3,
+          "frameShadow": true,
+          "glare": true,
+          "statusBar": {
+            "time": "10:08",
+            "battery": 15,
+            "tone": "dark"
+          }
+        }
+      ]
+    },
+    {
+      "id": "5b0e1f33-6c2d-4a57-9b1e-3f7a90c4d213",
+      "groupId": "92736762-358a-4712-9ed9-dbefdc1e335a",
+      "name": "Status tablet",
+      "background": {
+        "type": "solid",
+        "colour": "#2E3440"
+      },
+      "layers": [
+        {
+          "id": "7c1d2e43-8f3a-4b69-a2c5-60d9e8b7f133",
+          "name": "Device",
+          "x": 60,
+          "y": 500,
+          "w": 1200,
+          "h": 1600,
+          "rotation": 0,
+          "opacity": 1,
+          "locked": false,
+          "hidden": false,
+          "type": "device",
+          "deviceId": "tablet-13",
+          "finishId": "slate",
+          "style": "flat",
+          "tilt": {
+            "x": 0,
+            "y": 0
+          },
+          "screenshotAsset": "a11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5cea11ce5ce",
+          "screenshotFit": "cover",
+          "screenshotOffset": {
+            "x": 0,
+            "y": -500
+          },
+          "screenshotScale": 1,
+          "frameShadow": true,
+          "glare": false,
+          "statusBar": {
+            "time": "9:41",
+            "battery": 100,
+            "tone": "dark"
+          }
+        }
+      ]
     }
   ],
   "panoramas": [],

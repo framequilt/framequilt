@@ -6,6 +6,7 @@ import { offscreen, type Context2D } from './canvas';
 import { frameExtent, frameMargins, isKey, protrusionOf, riseOf, spineSide, type Key, type Margins } from './device-frame';
 import { createFrameStore } from './frame-store';
 import { fitRect } from './mapping';
+import { drawStatusBar } from './status-bar';
 import { cameraDistance, projectTilt, tiltCells } from './tilt';
 
 export type DeviceProblem = 'unknown-device' | 'unknown-finish';
@@ -477,7 +478,8 @@ const paintUnderScreen = (ctx: Context2D, device: Device, finish: Finish, tilt: 
   if (tilt.x === 0 && tilt.y === 0) for (const part of device.parts) if (part.kind === 'base') paintBase(ctx, device, finish, part);
 };
 
-const paintScreen = (ctx: Context2D, { screen }: Device, layer: DeviceLayer, unitsPerDesign: number, screenshot: ImageBitmap | undefined): void => {
+const paintScreen = (ctx: Context2D, device: Device, layer: DeviceLayer, unitsPerDesign: number, screenshot: ImageBitmap | undefined): void => {
+  const { screen } = device;
   ctx.save();
   roundRectPath(ctx, screen.x, screen.y, screen.w, screen.h, screen.cornerRadius);
   ctx.clip();
@@ -489,6 +491,7 @@ const paintScreen = (ctx: Context2D, { screen }: Device, layer: DeviceLayer, uni
   } else {
     paintPlaceholder(ctx, screen);
   }
+  if (layer.statusBar) drawStatusBar(ctx, device, layer.statusBar);
   ctx.restore();
 };
 
@@ -954,7 +957,7 @@ const drawFrame = (ctx: Context2D, layer: DeviceLayer, scale: number, screenshot
   const frameKeyAt = (unitPixels: number): string => JSON.stringify([device.id, finish, unitPixels, tilted && tilt, contact, layer.glare && layer.glareStrength]);
   // The hash names the screenshot's content for good; one that is missing is drawn as such until it arrives.
   const shot = screenshot && [layer.screenshotAsset, screenshot.width, screenshot.height, layer.screenshotFit, layer.screenshotOffset, layer.screenshotScale];
-  const deviceKeyAt = (unitPixels: number): string => JSON.stringify([frameKeyAt(unitPixels), fit, shot]);
+  const deviceKeyAt = (unitPixels: number): string => JSON.stringify([frameKeyAt(unitPixels), fit, shot, layer.statusBar]);
   const full = Math.min(scale, densityFor(maxFramePixels));
   const fullPixels = fit * full;
   // One that is painted already costs a drag nothing, so it stays sharp.

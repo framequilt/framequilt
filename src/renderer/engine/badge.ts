@@ -10,7 +10,7 @@ export const badgeFont = 'inter';
 export const badgeWeights = { value: 700, label: 500 };
 
 // Cap height of the bundled sans-serif as a fraction of its size.
-const capHeight = 0.727;
+export const capHeight = 0.727;
 const starShape = (box: Rect): Point[] => starOutline(box, 5, 0.5);
 
 /** `faint` is the foreground for unfilled parts, `faintSolid` for secondary marks. */
