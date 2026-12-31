@@ -89,6 +89,13 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
     }
   };
 
+  const rest = (): void => {
+    clearTimeout(quiet);
+    quiet = setTimeout(() => {
+      if (drawing === 0) idle(true);
+    }, quietMs);
+  };
+
   const flush = (): void => {
     frame = null;
     if (!scene) return;
@@ -105,11 +112,7 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
         .finally(() => {
           drawing -= 1;
           idle(false);
-          if (drawing > 0) return;
-          clearTimeout(quiet);
-          quiet = setTimeout(() => {
-            if (drawing === 0) idle(true);
-          }, quietMs);
+          if (drawing === 0) rest();
         });
     }
     pending.clear();
@@ -121,7 +124,9 @@ export const createPreview = (providers: Providers, onRendered: (slideId: Id, wa
       if (entry) entry.stale = true;
       pending.add(id);
     }
-    if (pending.size > 0 && frame === null) frame = requestAnimationFrame(flush);
+    if (pending.size > 0) frame ??= requestAnimationFrame(flush);
+    // An image added to the library is decoded too, and no draw may follow that would let it go.
+    else if (drawing === 0) rest();
   };
 
   return {
