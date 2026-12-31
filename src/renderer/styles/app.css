@@ -3594,6 +3594,7 @@ select {
 @container (max-height: 824px) {
   .object-actions {
     gap: var(--space-half);
-    padding-block: 6px;
+    /* As little as leaves a focus ring whole, which reaches 4px out of its control. */
+    padding-block: var(--space-half) 5px;
   }
 }

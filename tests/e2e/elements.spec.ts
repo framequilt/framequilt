@@ -585,11 +585,40 @@ const barLeavesRoom = async (page: Page, most: number): Promise<void> => {
   expect(share, 'share of the section under the bar').toBeLessThan(most);
 };
 
+/** The ring of the focused strength slider stays between the number box above it and the end of the section. */
+const strengthRingFits = async (page: Page): Promise<void> => {
+  await field(page, 'Tint strength').focus();
+  await page.keyboard.press('Tab');
+  const slider = panel(page).getByRole('slider', { name: 'Tint strength slider' });
+  await expect(slider).toBeFocused();
+  await expect(slider).toHaveCSS('outline-style', 'solid');
+  const room = await slider.evaluate((node) => {
+    const { outlineWidth, outlineOffset } = getComputedStyle(node);
+    const reach = Number.parseFloat(outlineWidth) + Number.parseFloat(outlineOffset);
+    const { top, bottom } = node.getBoundingClientRect();
+    const box = node.parentElement?.querySelector('.number-box')?.getBoundingClientRect().bottom ?? Infinity;
+    const end = node.closest('.section-body')?.getBoundingClientRect().bottom ?? -Infinity;
+    return { above: top - reach - box, below: end - bottom - reach };
+  });
+  expect(room.above, 'between the box and the ring').toBeGreaterThan(0);
+  expect(room.below, 'under the ring').toBeGreaterThanOrEqual(0);
+};
+
+/** Between each number box of the open tint popover and its slider. */
+const tintPopoverGaps = async (page: Page): Promise<number[]> => {
+  await button(page, /^Tint colour: /).click();
+  const gaps = await page.getByRole('dialog', { name: 'Tint colour' }).locator('.number-field').evaluateAll((fields) =>
+    fields.map((node) => (node.querySelector('.number-slider')?.getBoundingClientRect().left ?? 0) - (node.querySelector('.number-box')?.getBoundingClientRect().right ?? 0)));
+  await page.keyboard.press('Escape');
+  return gaps.map(Math.round);
+};
+
 // Scrollbars that take width show on macOS only when asked for; elsewhere they are always so.
 const wideScrollbars = process.platform === 'darwin' ? ['-AppleShowScrollBars', 'Always'] : [];
 for (const { name, args, area, content } of [
   { name: 'a 1100 by 700 window', args: [], area: undefined, content: undefined },
   { name: 'a page of 1084 by 655 at one pixel per point with scrollbars that take width', args: ['--force-device-scale-factor=1', ...wideScrollbars], area: undefined, content: { width: 1084, height: 655 } },
+  { name: 'a page of 1084 by 635 at one pixel per point with scrollbars that take width', args: ['--force-device-scale-factor=1', ...wideScrollbars], area: undefined, content: { width: 1084, height: 635 } },
   { name: 'a 1024 by 768 work area at one pixel per point with scrollbars that take width', args: ['--force-device-scale-factor=1', ...wideScrollbars], area: '0,0,1024,768', content: undefined },
 ]) {
   test(`fits the section without overflow at ${name}, in dark and light`, async () => {
@@ -602,7 +631,7 @@ for (const { name, args, area, content } of [
         if (!window || !size) return;
         const [width = 0, height = 0] = window.getSize();
         const [pageWidth = 0, pageHeight = 0] = window.getContentSize();
-        // The smallest window has a page of this size where the frame is wider than on this system.
+        // On a Windows runner the section of the smallest window was 583 px high; a page of 1084 by 635 gives that height here with scrollbars that take width.
         // As the minimum it also holds on a small screen, where macOS cuts any window to the work area but never below its minimum.
         window.setMinimumSize(size.width + width - pageWidth, size.height + height - pageHeight);
         window.setContentSize(size.width, size.height);
@@ -626,7 +655,11 @@ for (const { name, args, area, content } of [
         await button(page, 'Tint').click();
       }
       await check(`${section}, one selected`);
-      if (section === 'Objects') await barLeavesRoom(page, 0.25);
+      if (section === 'Objects') {
+        await barLeavesRoom(page, 0.25);
+        expect(await tintPopoverGaps(page), 'gaps in the tint popover').toEqual([8, 8, 8]);
+        await strengthRingFits(page);
+      }
     }
     await button(page, 'Replace').click();
     await check('replacing');
