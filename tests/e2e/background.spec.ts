@@ -953,9 +953,12 @@ test('says once that a chosen file is the background, or that it was not added',
   await expect
     .poll(async () => {
       await page.clock.runFor(1000);
-      return said();
+      return (await said()).length;
     })
-    .toEqual(['back.png set as the background.', '1 file was not added']);
+    .toBeGreaterThan(1);
+  // Long enough for every text that still waits, so a second one about this file is heard too.
+  await page.clock.runFor(5000);
+  expect(await said()).toEqual(['back.png set as the background.', '1 file was not added']);
 });
 
 test('shows a mixed state for picked slides with different backgrounds and still applies a change to all of them', async () => {
