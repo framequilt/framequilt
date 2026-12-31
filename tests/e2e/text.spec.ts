@@ -1155,6 +1155,8 @@ test('scrolls the focused warnings list on the first press of a key', async () =
   await page.keyboard.press('Escape');
   await press('End');
   await expect.poll(() => list.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(1);
+  await page.keyboard.press('Home');
+  await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBe(0);
 });
 
 const warningShots = join(root, 'test-results/warnings-shots');
