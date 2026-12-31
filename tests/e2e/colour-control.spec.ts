@@ -1,7 +1,8 @@
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { pauseClock } from './clock';
 import { canvasCorner, strayMove } from './pointer';
-import { close, editorStore, launch, type Launched } from './launch';
+import { type Bridge, close, editorStore, launch, type Launched } from './launch';
 
 let launched: Launched | undefined;
 
@@ -201,29 +202,57 @@ test('takes a colour from the eyedropper as one undo step, changes nothing when 
   await expect(popover(page, 'Fill').getByRole('button', { name: 'Pick a colour from this window' })).toHaveCount(0);
 });
 
+const pickAndClose = async (page: Page, group: string, name: string) => {
+  await openByKeyboard(page, 'Fill');
+  await popover(page, 'Fill').getByRole('group', { name: group }).getByRole('button', { name }).click();
+  await page.keyboard.press('Escape');
+};
+const recent = async (page: Page) => {
+  await openByKeyboard(page, 'Fill');
+  const names = await popover(page, 'Fill').getByRole('group', { name: 'Recent colours' }).getByRole('button').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label')));
+  await page.keyboard.press('Escape');
+  return names;
+};
+
 test('lists recent colours newest first without repeats once each popover closes', async () => {
   launched = await launch();
   const { page } = launched;
   await addShapes(page, 'Rectangle');
-  const pickAndClose = async (group: string, name: string) => {
-    await openByKeyboard(page, 'Fill');
-    await popover(page, 'Fill').getByRole('group', { name: group }).getByRole('button', { name }).click();
-    await page.keyboard.press('Escape');
-  };
-  const recent = async () => {
-    await openByKeyboard(page, 'Fill');
-    const names = await popover(page, 'Fill').getByRole('group', { name: 'Recent colours' }).getByRole('button').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label')));
-    await page.keyboard.press('Escape');
-    return names;
-  };
   await openByKeyboard(page, 'Fill');
   await expect(popover(page, 'Fill').getByRole('group', { name: 'Recent colours' })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await pickAndClose('Swatches', 'Colour #DA2F3A');
-  await pickAndClose('Swatches', 'Colour #2FDA6E');
-  expect(await recent()).toEqual(['Colour #2FDA6E', 'Colour #DA2F3A']);
-  await pickAndClose('Recent colours', 'Colour #DA2F3A');
-  expect(await recent()).toEqual(['Colour #DA2F3A', 'Colour #2FDA6E']);
+  await pickAndClose(page, 'Swatches', 'Colour #DA2F3A');
+  await pickAndClose(page, 'Swatches', 'Colour #2FDA6E');
+  expect(await recent(page)).toEqual(['Colour #2FDA6E', 'Colour #DA2F3A']);
+  await pickAndClose(page, 'Recent colours', 'Colour #DA2F3A');
+  expect(await recent(page)).toEqual(['Colour #DA2F3A', 'Colour #2FDA6E']);
+});
+
+test('keeps the colours picked since when the answer to an earlier save arrives late', async () => {
+  launched = await launch([], undefined, { preload: join(import.meta.dirname, 'answer-holder.js') });
+  const { app, page } = launched;
+  type HolderWindow = { answerHolder: Record<'hold' | 'releaseFirst' | 'release', (channel: string) => void> & { waiting: (channel: string) => number } };
+  const holder = (call: 'hold' | 'releaseFirst' | 'release') =>
+    app.evaluate((_electron, name) => {
+      (globalThis as unknown as HolderWindow).answerHolder[name]('settings:set');
+    }, call);
+  const saved = () => page.evaluate(async () => {
+    const result = await (window as unknown as Bridge).framequilt.getSettings();
+    return result.ok ? result.value.recentColours : result.error.code;
+  });
+  await addShapes(page, 'Rectangle');
+  await holder('hold');
+  await pickAndClose(page, 'Swatches', 'Colour #DA2F3A');
+  await pickAndClose(page, 'Swatches', 'Colour #2FDA6E');
+  await expect.poll(() => app.evaluate(() => (globalThis as unknown as HolderWindow).answerHolder.waiting('settings:set'))).toBe(2);
+  await holder('releaseFirst');
+  // Main answers in order, so once this answer is here the held one has arrived too.
+  expect(await saved()).toEqual(['#2FDA6E', '#DA2F3A']);
+  expect(await recent(page)).toEqual(['Colour #2FDA6E', 'Colour #DA2F3A']);
+  await pickAndClose(page, 'Recent colours', 'Colour #DA2F3A');
+  await holder('release');
+  await expect.poll(saved).toEqual(['#DA2F3A', '#2FDA6E']);
+  expect(await recent(page)).toEqual(['Colour #DA2F3A', 'Colour #2FDA6E']);
 });
 
 test('shows Mixed for layers with different fills and gives the first pick to all of them in one undo step', async () => {

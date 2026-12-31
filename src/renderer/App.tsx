@@ -77,7 +77,12 @@ export const App = () => {
   const [clip, setClip] = useState<Layer[]>([]);
   const clipRef = useRef(clip);
   clipRef.current = clip;
+  const savesWaiting = useRef(0);
 
+  // An answer holds all settings, without the changes main has yet to save; the answer to the last of those has them all.
+  const showSaved = useCallback((saved: Settings): void => {
+    if (savesWaiting.current === 0) setSettings(saved);
+  }, []);
   const applySettings = useCallback(
     (result: Result<Settings>): void => {
       if (!result.ok) {
@@ -85,9 +90,9 @@ export const App = () => {
         return;
       }
       setSettingsError(null);
-      setSettings(result.value);
+      showSaved(result.value);
     },
-    [t],
+    [t, showSaved],
   );
 
   useEffect(() => {
@@ -268,11 +273,13 @@ export const App = () => {
   // Shown at once so controls do not snap back while main saves; a failed save reloads what main holds.
   const changeSettings = (patch: SettingsPatch): void => {
     setSettings((current) => current && { ...current, ...patch });
+    savesWaiting.current += 1;
     void window.framequilt.setSettings(patch).then((result) => {
+      savesWaiting.current -= 1;
       applySettings(result);
       if (result.ok) return;
       void window.framequilt.getSettings().then((saved) => {
-        if (saved.ok) setSettings(saved.value);
+        if (saved.ok) showSaved(saved.value);
       });
     });
   };
