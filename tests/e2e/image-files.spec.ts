@@ -689,11 +689,17 @@ const holdLimitClock = (app: Launched['app'], opened: number, painted: number): 
         },
       });
       electronApp.on('browser-window-created', (_event, window) => {
-        // The window is reported before the drawing's limit is set.
-        setImmediate(() => {
+        let waited = false;
+        const waitForFrame = (): void => {
+          if (waited) return;
+          waited = true;
           clock.advance(clock.opened);
-        });
+        };
+        // The window is reported before the drawing's limit is set.
+        setImmediate(waitForFrame);
         window.webContents.once('paint', () => {
+          // The first frame can overtake the immediate. This listener runs before the app's own, so the wait never counts as drawing time.
+          waitForFrame();
           setImmediate(() => {
             clock.advance(clock.painted);
           });
@@ -714,6 +720,9 @@ test('draws a plain drawing right after one that was ended at the time limit, al
     (globalThis as unknown as { limitClock: LimitClock }).limitClock.painted = ms;
   }, svgLimits.drawMs - 1);
   expect(await addSvg(assets, svg(`<rect width="40" height="40" fill="${orange}"/>`), [[5, 5]])).toBe('png 1320x1320 orange');
+  // A blank frame can also come at once, before the page's process has started.
+  await plantFrame(app, [255, 255, 255, 255]);
+  expect(await addSvg(assets, svg(`<rect width="20" height="40" fill="${orange}"/>`), [[5, 5], [1319, 1319]])).toBe('png 1320x1320 orange clear');
 });
 
 test('refuses a drawing whose page never paints once it has waited the limit for that, and ends its process', async () => {
@@ -969,14 +978,22 @@ test('draws in a hidden window with its own session, no bridge to the app and no
   launched = await launch(['--host-resolver-rules=MAP * ~NOTFOUND'], undefined, { preload: join(import.meta.dirname, 'offline-recorder.js') });
   const { app, page } = launched;
   const assets = await assetStore(page);
+  // The picture is served at the first frame. Without one the page stays idle and its window open, however long the look inside takes; a page
+  // with a heavy drawing can answer nothing until its window is closed.
+  await holdLimitClock(app, 0, 0);
   await app.evaluate(({ app: electronApp, session }) => {
     const created: unknown[] = [];
     const scripts: string[] = [];
     electronApp.on('browser-window-created', (_event, window) => {
-      created.push({ shown: window.isVisible(), defaultSession: window.webContents.session === session.defaultSession, preloadScripts: window.webContents.session.getPreloadScripts().length });
-      // Script is off in the page, so even the main process cannot run any there.
+      window.webContents.stopPainting();
+      const facts = { shown: true, defaultSession: window.webContents.session === session.defaultSession, preloadScripts: window.webContents.session.getPreloadScripts().length };
+      created.push(facts);
+      // Script is off in the page, so even the main process cannot run any there. Asked of the frame, as the same call on webContents waits
+      // for the page to finish loading.
       window.webContents.once('dom-ready', () => {
-        window.webContents.executeJavaScript('1 + 1').then(
+        // At its creation no window is visible yet.
+        facts.shown = window.isVisible();
+        window.webContents.mainFrame.executeJavaScript('1 + 1').then(
           () => scripts.push('ran'),
           () => scripts.push('refused'),
         );
@@ -984,13 +1001,8 @@ test('draws in a hidden window with its own session, no bridge to the app and no
     });
     Object.assign(globalThis, { createdWindows: created, drawScripts: scripts });
   });
-  // Tens of thousands of blurs keep the window open for a while with its page idle, so it can be looked inside.
-  const slowToDraw = svg(`<filter id="f"><feGaussianBlur stdDeviation="40"/></filter>${'<rect width="2000" height="2000" filter="url(#f)"/>'.repeat(50_000)}`, big);
   const opened = app.waitForEvent('window');
-  const slow = assets.evaluate(async (store, text) => {
-    const added = await store.add(new TextEncoder().encode(text));
-    return added.ok || added.error === 'svg-not-drawn' || added.error === 'svg-too-slow';
-  }, slowToDraw);
+  const drawn = addSvg(assets, svg(`<rect width="40" height="40" fill="${orange}"/>`), [[5, 5]]);
   const drawPage = await opened;
   const inside = await drawPage.evaluate(async () => {
     const loads = await Promise.all(
@@ -1005,9 +1017,12 @@ test('draws in a hidden window with its own session, no bridge to the app and no
     return { bridge: typeof global['framequilt'], require: typeof global['require'], process: typeof global['process'], loads };
   });
   expect(inside).toEqual({ bridge: 'undefined', require: 'undefined', process: 'undefined', loads: ['failed', 'failed'] });
-  expect(await slow).toBe(true);
-  expect(await app.evaluate(() => (globalThis as unknown as { createdWindows: unknown[] }).createdWindows)).toEqual([{ shown: false, defaultSession: false, preloadScripts: 0 }]);
   await expect.poll(() => app.evaluate(() => (globalThis as unknown as { drawScripts: string[] }).drawScripts)).toEqual(['refused']);
+  await app.evaluate(({ BrowserWindow }) => {
+    for (const { webContents } of BrowserWindow.getAllWindows()) if (webContents.isOffscreen()) webContents.startPainting();
+  });
+  expect(await drawn).toBe('png 1320x1320 orange');
+  expect(await app.evaluate(() => (globalThis as unknown as { createdWindows: unknown[] }).createdWindows)).toEqual([{ shown: false, defaultSession: false, preloadScripts: 0 }]);
   // Read before the session is asked below, as the recorder also counts a request that the session blocks.
   const record = await app.evaluate(() => structuredClone((globalThis as unknown as { offlineRecord: { requests: string[]; connections: string[] } }).offlineRecord));
   expect(record).toEqual({ requests: [], connections: [] });
