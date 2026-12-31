@@ -1,7 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import type { SavedElement } from '../../src/shared/ipc';
+import type { SavedElement, SettingsPatch } from '../../src/shared/ipc';
 import { type Bridge, close, launch, type Launched } from './launch';
 
 let launched: Launched | undefined;
@@ -48,6 +48,45 @@ test('keeps an element whose save is still being written when the app quits', as
   await expect.poll(() => readdir(folder).catch(() => [])).toEqual([expect.stringMatching(/^mine\.json\..+\.tmp$/)]);
   await app.close();
   expect(JSON.parse(await readFile(join(folder, 'mine.json'), 'utf8'))).toMatchObject({ elements: [{ name: 'Star' }] });
+});
+
+test('keeps the saved recent lists when a colour and a font are picked before the saved settings have reached the page', async () => {
+  launched = await launch([], undefined, { preload: join(import.meta.dirname, 'answer-holder.js') });
+  const { app, page } = launched;
+  // Main saves in order, so this answer also holds every save the page sent before.
+  const lists = (patch: SettingsPatch) =>
+    page.evaluate(async (change) => {
+      const result = await (window as unknown as Bridge).framequilt.setSettings(change);
+      return result.ok ? { colours: result.value.recentColours, fonts: result.value.recentFonts } : result.error.code;
+    }, patch);
+  const before = { colours: ['#DA2F3A', '#2FDA6E'], fonts: ['syne', 'caveat'] };
+  expect(await lists({ recentColours: before.colours, recentFonts: before.fonts })).toEqual(before);
+  type HolderWindow = { answerHolder: Record<'hold' | 'release', (channel: string) => void> & { waiting: (channel: string) => number } };
+  await app.evaluate(() => {
+    (globalThis as unknown as HolderWindow).answerHolder.hold('settings:get');
+  });
+  await page.reload();
+  await expect.poll(() => app.evaluate(() => (globalThis as unknown as HolderWindow).answerHolder.waiting('settings:get'))).toBeGreaterThan(0);
+
+  await page.getByRole('tab', { name: 'Text' }).click();
+  await page.getByRole('button', { name: 'Add text' }).click();
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+  await inspector.getByRole('button', { name: /^Font: / }).click();
+  await page.getByRole('dialog', { name: 'Font' }).getByRole('option', { name: 'Fraunces' }).click();
+  await expect(inspector.getByRole('button', { name: 'Font: Fraunces' })).toBeVisible();
+  await inspector.getByRole('button', { name: /^Text colour: / }).click();
+  const colour = page.getByRole('dialog', { name: 'Text colour' });
+  const recentColours = colour.getByRole('group', { name: 'Recent colours' }).getByRole('button');
+  await colour.getByRole('group', { name: 'Swatches' }).getByRole('button').last().click();
+  await page.keyboard.press('Escape');
+  await expect(colour).toBeHidden();
+  expect(await lists({})).toEqual(before);
+
+  await app.evaluate(() => {
+    (globalThis as unknown as HolderWindow).answerHolder.release('settings:get');
+  });
+  await inspector.getByRole('button', { name: /^Text colour: / }).click();
+  await expect(recentColours).toHaveCount(2);
 });
 
 test('answers a bad payload with an error and keeps running', async () => {

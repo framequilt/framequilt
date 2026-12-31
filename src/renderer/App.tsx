@@ -289,11 +289,12 @@ export const App = () => {
   const recents: Recents = {
     colours: recentColours,
     fonts: recentFonts,
+    // Before the saved lists are here, a new one would replace them with the pick alone.
     addColour: (colour) => {
-      changeSettings({ recentColours: pushRecent(recentColours, colour, recentColourLimit) });
+      if (settings) changeSettings({ recentColours: pushRecent(recentColours, colour, recentColourLimit) });
     },
     addFont: (fontId) => {
-      changeSettings({ recentFonts: pushRecent(recentFonts, fontId, recentFontLimit) });
+      if (settings) changeSettings({ recentFonts: pushRecent(recentFonts, fontId, recentFontLimit) });
     },
   };
 
