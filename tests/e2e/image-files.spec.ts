@@ -8,6 +8,7 @@ import { expect, test, type JSHandle, type Page } from '@playwright/test';
 import type { AssetStore } from '../../src/renderer/asset-store';
 import { svgLimits } from '../../src/shared/ipc';
 import { assetLimits } from '../../src/shared/image-bytes';
+import { drawFiles, type FilesWindow } from './images';
 import { assetStore, close, launch, type Bridge, type Launched } from './launch';
 import { perfLimit } from './limits';
 import { big, type FileWindow, files, keepFile, ns, opensWindow, outside, type Repeated, svg, useChain } from './svg-files';
@@ -126,6 +127,42 @@ test('adds unusual raster files at the size of the decoded picture, and an anima
     }, bytes);
     expect(result, name).toBe(expected);
   }
+});
+
+test('gives an added picture a thumbnail that shows it when the graphics process dies during the import', async () => {
+  test.skip(process.platform === 'win32', 'Windows cannot pause a process, so the import would end before the kill');
+  launched = await launch();
+  const { app, page } = launched;
+  const assets = await assetStore(page);
+  await drawFiles(page, [{ width: 1320, height: 2868, colour: '#E8590C', detail: 0 }]);
+  const { pid, onGpu } = await app.evaluate(({ app: electronApp }) => {
+    const status = electronApp.getGPUFeatureStatus();
+    return {
+      pid: electronApp.getAppMetrics().find((metric) => metric.type === 'GPU')?.pid ?? 0,
+      onGpu: status['2d_canvas'].startsWith('enabled') && status.gpu_compositing.startsWith('enabled'),
+    };
+  });
+  test.skip(pid === 0 || !onGpu, 'The app draws no canvas in a graphics process here, so a crash of it takes no pixels');
+  // Paused first, so the work an import gives it is still open when it dies.
+  process.kill(pid, 'SIGSTOP');
+  const adding = assets.evaluate(async (store) => {
+    const [file] = (window as unknown as FilesWindow).testFiles;
+    if (!file) return 'no file';
+    const added = await store.add(new Uint8Array(await file.arrayBuffer()));
+    if (!added.ok) return added.error;
+    const thumbnail = await store.thumbnail(added.asset.sha256);
+    const context = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+    if (!thumbnail || !context) return 'no thumbnail';
+    context.drawImage(thumbnail, 0, 0);
+    const [r = 0, g = 0, b = 0, a = 0] = context.getImageData(0, 0, 1, 1).data;
+    return Math.abs(r - 232) <= 3 && Math.abs(g - 89) <= 3 && Math.abs(b - 12) <= 3 && a === 255 ? 'orange' : `rgba(${[r, g, b, a].join(', ')})`;
+  });
+  try {
+    await Promise.race([adding, new Promise((resolve) => setTimeout(resolve, 1000))]);
+  } finally {
+    process.kill(pid, 'SIGKILL');
+  }
+  expect(await adding).toBe('orange');
 });
 
 const heicFile = async (name: string): Promise<number[]> => [...(await readFile(join(import.meta.dirname, '../fixtures/heic', `${name}.heic`)))];
