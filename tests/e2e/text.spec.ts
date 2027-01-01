@@ -284,6 +284,27 @@ test('types wording with marks, redraws the slide, keeps a typing run as one und
   await expect(wording(page)).toHaveValue('Plan *your* week');
 });
 
+test('counts unclosed marks and a limit of one line in the right form', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await addText(page);
+  const note = section(page).locator('#text-unclosed');
+  for (const [text, said] of [
+    ['a *b', 'The * at character 3 has no closing * on its line, so it shows as typed.'],
+    ['a *b\nc *d', 'The * at character 3 and 1 more mark have no closing mark on their line, so they show as typed.'],
+    ['a *b\nc *d\ne *f', 'The * at character 3 and 2 more marks have no closing mark on their line, so they show as typed.'],
+  ] as const) {
+    await setWording(page, text);
+    await expect(note).toHaveText(said);
+  }
+  const limit = section(page).getByRole('spinbutton', { name: 'Max lines' });
+  for (const [value, said] of [['1', '1 line'], ['2', '2 lines'], ['0', '0 lines']] as const) {
+    await limit.fill(value);
+    await limit.press('Enter');
+    await expect(limit).toHaveAttribute('aria-valuetext', said);
+  }
+});
+
 test('wraps and unwraps the selected words as highlight and accent by button and by key', async () => {
   launched = await launch();
   const { page } = launched;

@@ -2,6 +2,7 @@ import { ChevronDown, TriangleAlert } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ContextMenu } from './canvas/ContextMenu';
+import { startEdge } from './direction';
 import { useEditorState, useEditorStore } from './editor';
 
 // Store limits differ per store and device type; above this count the project warns and never blocks.
@@ -31,7 +32,7 @@ export const SizeGroupSwitcher = () => {
         aria-label={t('sizeGroup.button', { label: current?.label ?? '' })}
         onClick={(event) => {
           const box = event.currentTarget.getBoundingClientRect();
-          setMenuAt({ x: box.left, y: box.bottom + 4 });
+          setMenuAt({ x: startEdge(box), y: box.bottom + 4 });
         }}
       >
         <span>{current?.label}</span>

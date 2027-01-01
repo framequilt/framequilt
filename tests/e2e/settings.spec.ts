@@ -1,4 +1,5 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import type { SavedElement, SettingsPatch } from '../../src/shared/ipc';
@@ -25,6 +26,25 @@ test('keeps a changed setting after a relaunch', async () => {
   const got = await launched.page.evaluate(() => (window as unknown as Bridge).framequilt.getSettings());
   expect(got).toMatchObject({ ok: true, value: { appearance: 'dark', language: 'en' } });
   expect(await launched.app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)).toBe('dark');
+});
+
+test('starts in English when the settings file names a language that Intl does not take', async () => {
+  const userData = await realpath(await mkdtemp(join(tmpdir(), 'framequilt-e2e-')));
+  await writeFile(join(userData, 'settings.json'), JSON.stringify({ language: 'abcd' }));
+  launched = await launch([], userData);
+  await expect(launched.page.getByRole('tab', { name: 'Themes' })).toBeVisible();
+  await expect(launched.page.locator('html')).toHaveAttribute('lang', 'en');
+});
+
+test('starts in English when the page cannot read the settings', async () => {
+  launched = await launch();
+  const { app, page } = launched;
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('settings:get');
+  });
+  await page.reload();
+  await expect(page.getByRole('tab', { name: 'Themes' })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 });
 
 test('keeps an element whose save is still being written when the app quits', async () => {

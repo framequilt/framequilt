@@ -224,7 +224,7 @@ export const GradientControls = ({ fill, commit }: { fill: GradientBackground; c
         : { ...base, kind: 'radial', x: ranges.position.default, y: ranges.position.default, radius: ranges.gradientRadius.default },
       crypto.randomUUID(),
     );
-    announce(t('announce.gradientKind', { kind: t(`section.background.kind.${next}`) }));
+    announce(t(`announce.gradientKind.${next}`));
   };
 
   return (

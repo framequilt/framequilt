@@ -123,7 +123,7 @@ export const InspectorPanel = () => {
 
   return (
     <div className="inspector-fields">
-      <p className="inspector-subject">{single ? t('inspector.one', { kind: t(`layer.kind.${single.type}`) }) : t('inspector.many', { count: layers.length })}</p>
+      <p className="inspector-subject">{single ? t(`inspector.one.${single.type}`) : t('inspector.many', { count: layers.length })}</p>
       {lockedCount > 0 && <p className="locked-note" role="status">{t('inspector.lockedSome', { count: lockedCount })}</p>}
       <NameField key={ids.join(' ')} layers={layers} />
       <div className="field-grid">

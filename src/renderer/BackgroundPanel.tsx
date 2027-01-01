@@ -250,7 +250,7 @@ export const BackgroundPanel = () => {
     commit(preset.fill, crypto.randomUUID(), 'history.backgroundPreset');
     remember({});
     setChoosingImage(false);
-    announce(t('announce.backgroundPreset', { name: t(preset.name) }));
+    announce(t(`announce.backgroundPreset.${preset.id}`));
   };
 
   // An image style with no image to show waits for a pick; the fill stays as it is until then.
@@ -268,7 +268,7 @@ export const BackgroundPanel = () => {
     // Slides that already share the style keep their own values.
     if (chosen.every((id) => fillOf(id)?.type === style)) return;
     commit(next, crypto.randomUUID(), 'history.backgroundStyle');
-    announce(t('announce.backgroundStyle', { style: t(`section.background.style.${style}`) }));
+    announce(t(`announce.backgroundStyle.${style}`));
   };
 
   /** Returns the words that say so. */

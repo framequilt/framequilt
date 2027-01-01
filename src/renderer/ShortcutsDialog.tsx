@@ -60,7 +60,7 @@ export const ShortcutsDialog = ({ open, isMac, available, onClose }: Props) => {
                     </dt>
                     <dd>
                       {shortcutKeys(action, isMac).map((accelerator) => (
-                        <kbd key={accelerator}>{formatAccelerator(accelerator, isMac)}</kbd>
+                        <kbd key={accelerator}>{formatAccelerator(accelerator, isMac, (key) => t(key))}</kbd>
                       ))}
                     </dd>
                   </div>

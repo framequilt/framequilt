@@ -157,7 +157,7 @@ export const DevicePanel = () => {
   };
   const pickLayout = (preset: DevicePreset): void => {
     const others = applyPreset(store, preset);
-    announce([t('announce.deviceLayout', { name: t(preset.name) }), ...(others > 0 ? [t('section.device.layoutLeft', { count: others })] : [])].join(' '));
+    announce(others > 0 ? t(`announce.deviceLayoutLeft.${preset.id}`, { count: others }) : t(`announce.deviceLayout.${preset.id}`));
   };
   const useScreenshots = (assets: readonly Asset[]): void => {
     const [first] = assets;
@@ -405,7 +405,7 @@ export const DevicePanel = () => {
                 disabled={disabled}
                 onChange={() => {
                   setStyle(store, unlocked, option);
-                  announce(t('announce.deviceStyle', { style: t(`section.device.style.${option}`) }));
+                  announce(t(`announce.deviceStyle.${option}`));
                 }}
               />
               <span>{t(`section.device.style.${option}`)}</span>
@@ -424,7 +424,7 @@ export const DevicePanel = () => {
             disabled={disabled}
             onChange={(degrees, gestureId) => {
               setTilt(store, unlocked, axis, degrees, gestureId);
-              if (style !== '3d') announce(t('announce.deviceStyle', { style: t('section.device.style.3d') }));
+              if (style !== '3d') announce(t('announce.deviceStyle.3d'));
             }}
           />
         ))}

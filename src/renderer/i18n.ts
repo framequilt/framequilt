@@ -1,21 +1,12 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
-import en from '../shared/locales/en.json';
+import { catalogOptions, numberFormatter } from '../shared/locales/catalogs';
+import { textDirection } from './direction';
 
-declare module 'i18next' {
-  // Module augmentation needs an interface.
-  interface CustomTypeOptions {
-    defaultNS: 'translation';
-    keySeparator: false;
-    resources: { translation: typeof en };
-  }
-}
+void i18n.use(initReactI18next).use(numberFormatter).init(catalogOptions);
 
-// Catalog keys are flat and contain dots, so dots must not split them into nested lookups.
-void i18n.use(initReactI18next).init({
-  resources: { en: { translation: en } },
-  lng: 'en',
-  fallbackLng: 'en',
-  keySeparator: false,
-  interpolation: { escapeValue: false },
-});
+export const applyLanguage = (language: string): void => {
+  document.documentElement.lang = language;
+  document.documentElement.dir = textDirection(language);
+  void i18n.changeLanguage(language);
+};

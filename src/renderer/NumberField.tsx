@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { clampTo, dragTo, formatNumber, parseNumber, sliderValueAt, stepBy, wheelStep, type NumberRange } from './number-field';
+import { clampTo, dragTo, formatNumber, parseNumber, sliderValueAt, stepBy, valueWidth, wheelStep, type NumberRange } from './number-field';
 import { followPointer } from './pointer';
 
 type Props = {
@@ -45,7 +45,7 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
   const thumbHeld = useRef(false);
   const stopSlider = useRef<(() => void) | null>(null);
   const shown = value === 'mixed' ? '' : formatNumber(value, range.precision);
-  const valueText = value === 'mixed' ? t('field.mixed') : `${shown} ${unit}`.trim();
+  const valueText = value === 'mixed' ? t('field.mixed') : t('field.value', { value: Number(shown), unit }).trim();
 
   const runId = (): string => {
     const now = performance.now();
@@ -184,6 +184,7 @@ export const NumberField = ({ label, name = label, unit, value, range, defaultVa
           className="number-input"
           type="text"
           inputMode="decimal"
+          style={{ minWidth: `${String(valueWidth(range, value === 'mixed'))}ch` }}
           role="spinbutton"
           aria-label={name}
           aria-valuenow={value === 'mixed' ? undefined : Number(shown)}

@@ -106,7 +106,7 @@ export const settingsSchema = {
   additionalProperties: false,
   properties: {
     appearance: { enum: ['system', 'dark', 'light'] },
-    language: { type: 'string', maxLength: 35, pattern: '^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$' },
+    language: { type: 'string', maxLength: 35, format: 'language-tag' },
     window: {
       type: 'object',
       additionalProperties: false,

@@ -47,6 +47,20 @@ describe('createHandler', () => {
     expect(await run({ any: 1 })).toMatchObject({ ok: false, error: { code: 'invalid-payload' } });
   });
 
+  it.each([
+    ['en', true],
+    ['pt-BR', true],
+    ['zh-Hant-TW', true],
+    ['abcd', false],
+    ['en-x', false],
+    ['en_GB', false],
+    ['', false],
+    ['x'.repeat(36), false],
+  ])('takes the language %j as a setting: %s', async (language, taken) => {
+    const run = createHandler('settings:set', () => ({ appearance: 'system', language }));
+    expect((await run({ language })).ok).toBe(taken);
+  });
+
   it('passes bytes to the SVG handler', async () => {
     const run = createHandler('svg:rasterise', (bytes) => ({ refused: bytes.byteLength > 2 ? 'too-large' : 'not-drawable' }));
     expect(await run(new Uint8Array(3))).toEqual({ ok: true, value: { refused: 'too-large' } });

@@ -23,10 +23,12 @@ import {
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { formatParts } from '../shared/locales/format';
 import type { Id, Layer } from '../shared/model/types';
 import { announce } from './announce';
 import { canAct, type LayerAction } from './canvas/actions';
 import { ContextMenu, type MenuItem } from './canvas/ContextMenu';
+import { leftFrom, startEdge } from './direction';
 import { useEditorState, useEditorStore } from './editor';
 import { EmptyState } from './EmptyState';
 import { focusAfterRemoval } from './focus-after-removal';
@@ -82,7 +84,7 @@ export type RowProps = {
 };
 
 export const LayerRow = memo(function LayerRow({ row, label, warning, selected, focused, renaming, drop, onRowPointerDown, onRowClick, onRowMenu, onToggle, onExpand, onRename, onStartRename }: RowProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { layer } = row;
   const Icon = kindIcon(layer);
   const Chevron = row.expanded ? ChevronDown : ChevronRight;
@@ -99,7 +101,7 @@ export const LayerRow = memo(function LayerRow({ row, label, warning, selected, 
       aria-posinset={row.posInSet}
       aria-selected={selected}
       aria-expanded={row.expanded}
-      aria-label={[label ?? layer.name, ...(label === undefined ? [] : [layer.name]), kind, ...states, ...(warning === undefined ? [] : [warning])].join(', ')}
+      aria-label={formatParts([label ?? layer.name, ...(label === undefined ? [] : [layer.name]), kind, ...states, ...(warning === undefined ? [] : [warning])], i18n.language)}
       tabIndex={focused ? 0 : -1}
       data-drop={drop ?? undefined}
       data-hidden={layer.hidden ? 'true' : undefined}
@@ -494,7 +496,8 @@ export const LayersPanel = () => {
           if (event.key === 'F10' && !event.shiftKey) return false;
           if (!store.getState().selection.includes(id)) select(row, 'only');
           const box = event.currentTarget.querySelector(`#layer-row-${CSS.escape(id)}`)?.getBoundingClientRect();
-          setMenu({ at: { x: (box?.left ?? 0) + 24, y: box?.bottom ?? 0 }, kind: 'layer' });
+          // 24 px into the row, from whichever side it starts on.
+          setMenu({ at: { x: box ? leftFrom(startEdge(box) + 24, 48) : 0, y: box?.bottom ?? 0 }, kind: 'layer' });
           return true;
         }
         default:
@@ -563,7 +566,7 @@ export const LayersPanel = () => {
           ref={copyTo}
           {...unavailableWhen(selection.length === 0 || otherSlides.length === 0, () => {
             const box = copyTo.current?.getBoundingClientRect();
-            if (box) openSlidesMenu({ x: box.left, y: box.bottom + 4 });
+            if (box) openSlidesMenu({ x: startEdge(box), y: box.bottom + 4 });
           })}
         >
           <CopyPlus size={16} strokeWidth={1.75} aria-hidden="true" />

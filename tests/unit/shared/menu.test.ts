@@ -119,4 +119,9 @@ describe('formatAccelerator', () => {
   ])('shows %s on macOS %s as %s', (accelerator, isMac, expected) => {
     expect(formatAccelerator(accelerator, isMac)).toBe(expected);
   });
+
+  it('writes the words on the keys in the language of the caller', () => {
+    const german = { 'key.control': 'Strg', 'key.alt': 'Alt', 'key.shift': 'Umschalt', 'key.delete': 'Entf', 'key.escape': 'Esc', 'key.backspace': 'Rücktaste' };
+    expect(formatAccelerator('CmdOrCtrl+Shift+Delete', false, (key) => german[key])).toBe('Strg+Umschalt+Entf');
+  });
 });

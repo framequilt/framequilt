@@ -97,5 +97,6 @@ export const describeFaults = (faults: ReadonlyMap<string, number>): string => {
   const entries = [...faults];
   const others = entries.slice(4).reduce((sum, [, count]) => sum + count, 0);
   const named = entries.slice(0, 4).map(([fault, count]) => `${String(count)} ${fault}`);
+  // eslint-disable-next-line no-restricted-syntax -- only the log shows these reasons
   return [...named, ...(others > 0 ? [`${String(others)} for other reasons`] : [])].join('; ') || 'none';
 };

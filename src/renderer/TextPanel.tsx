@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, Plus, TextAlignCenter, TextAlignEnd, TextAlignStart, TriangleAlert, Type, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { formatNumber } from '../shared/locales/format';
 import { formatAccelerator } from '../shared/menu';
 import type { Colour, Id, Layer, Shadow, TextLayer } from '../shared/model/types';
 import { getSize } from '../shared/model/sizes';
@@ -143,7 +144,9 @@ const TextEditor = ({ layer, code, focusNow, onFocused }: EditorProps) => {
     }
   };
 
-  const markTitle = (mark: Mark, name: string): string => t('section.text.markTitle', { name, keys: formatAccelerator(markKeys[mark], isMac) });
+  // A key combination in brackets is no part of a sentence.
+  // eslint-disable-next-line no-restricted-syntax
+  const markTitle = (mark: Mark, name: string): string => t('section.text.markTitle', { name, keys: formatAccelerator(markKeys[mark], isMac, (key) => t(key)) });
   const marks: { mark: Mark; name: string; colour: Colour }[] = [
     { mark: '*', name: t('section.text.highlight'), colour: layer.colours.highlight },
     { mark: '_', name: t('section.text.accent'), colour: layer.colours.accent },
@@ -198,7 +201,10 @@ const TextEditor = ({ layer, code, focusNow, onFocused }: EditorProps) => {
         {t('section.text.marks')}
       </p>
       <p id="text-unclosed" className="text-note" role="status">
-        {first && t('section.text.unclosed', { count: unclosed.length, mark: first.mark, position: first.index + 1, more: unclosed.length - 1 })}
+        {first &&
+          (unclosed.length === 1
+            ? t('section.text.unclosed', { mark: first.mark, position: first.index + 1 })
+            : t('section.text.unclosedMore', { count: unclosed.length - 1, mark: first.mark, position: first.index + 1 }))}
       </p>
     </div>
   );
@@ -207,7 +213,7 @@ const TextEditor = ({ layer, code, focusNow, onFocused }: EditorProps) => {
 type ControlsProps = { texts: TextLayer[]; editable: TextLayer[]; disabled: boolean };
 
 const TypeControls = ({ texts, editable, disabled }: ControlsProps) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const store = useEditorStore();
   const ids = texts.map((layer) => layer.id);
   const setAll = (patch: Omit<TextPatch, 'type'>, label: string, gestureId: string = crypto.randomUUID()): void => {
@@ -226,12 +232,13 @@ const TypeControls = ({ texts, editable, disabled }: ControlsProps) => {
   const align = shared(editable.map((layer) => layer.align));
   // Left and right come only from files and themes; they show as a note, and a press on start, centre or end replaces them.
   const fixedAlign = align === 'left' || align === 'right' ? align : null;
+  const maxLines = number((layer) => layer.maxLines ?? 0, 0);
   const shadowOn = pressed(editable.map((layer) => layer.shadow !== undefined));
   const withShadow = editable.filter((layer) => layer.shadow !== undefined);
   const shadowOf = (layer: TextLayer): Shadow => layer.shadow ?? defaultShadow;
   const weightName = (value: number): string => {
     const key = weightKeys[value];
-    return key ? t('weight.option', { name: t(key), weight: value }) : String(value);
+    return key ? t(key, { weight: value }) : formatNumber(value, i18n.language);
   };
 
   return (
@@ -387,8 +394,8 @@ const TypeControls = ({ texts, editable, disabled }: ControlsProps) => {
       <div className="text-field">
         <NumberField
           label={t('section.text.maxLines')}
-          unit={t('unit.lines')}
-          value={number((layer) => layer.maxLines ?? 0, 0)}
+          unit={t('unit.lines', { count: maxLines === 'mixed' ? 0 : maxLines })}
+          value={maxLines}
           range={linesRange}
           defaultValue={0}
           disabled={disabled}

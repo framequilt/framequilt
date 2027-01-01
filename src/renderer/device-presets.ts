@@ -7,7 +7,7 @@ export type PresetSlot = { along: number; across: number; scale: number; rotatio
 /** `area` is the part of the slide the devices fill, as fractions of it. Slots run from the back to the front.
  * With `cut`, that share of the devices' height hangs below the area. */
 export type DevicePreset = {
-  id: string;
+  id: 'centre' | 'angled-pair' | 'cropped-bottom' | 'floating' | 'duo';
   name: `section.device.preset.${'centre' | 'angledPair' | 'croppedBottom' | 'floating' | 'duo'}`;
   area: { x: number; y: number; w: number; h: number };
   cut?: number;

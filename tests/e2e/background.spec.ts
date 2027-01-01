@@ -663,6 +663,15 @@ test('sets an image from the library as the background with blur, and shows plai
   await expect(panel(page).getByRole('status')).toHaveText(/deleted from the library, so the background is plain white/);
 });
 
+test('speaks of one slide when All slides is picked in a size group that holds only one', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await open(page);
+  await panel(page).getByRole('radio', { name: 'All slides' }).check();
+  await expect(panel(page).getByText('Changes go to the only slide of this size.')).toBeVisible();
+  await expect(announcement(page)).toHaveText('Background applied to the only slide of this size.');
+});
+
 test('applies the background to every slide of the size group as one undo step', async () => {
   launched = await launch();
   const { page } = launched;

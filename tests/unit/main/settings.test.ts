@@ -48,6 +48,7 @@ describe('settings store', () => {
   it.each([
     ['does not parse', '{ not json'],
     ['does not validate', JSON.stringify({ appearance: 'purple' })],
+    ['names a language that Intl does not take', JSON.stringify({ appearance: 'dark', language: 'abcd' })],
   ])('backs up a file that %s and starts from defaults', async (_name, content) => {
     await writeFile(file, content);
     const store = await createSettingsStore(file);

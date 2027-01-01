@@ -2,9 +2,9 @@ import { X } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Appearance, Settings, SettingsPatch } from '../shared/ipc';
+import { languages } from '../shared/locales/catalogs';
 
 const appearances = ['system', 'dark', 'light'] as const satisfies readonly Appearance[];
-const languages = ['en'] as const;
 
 type Props = {
   open: boolean;
@@ -76,7 +76,7 @@ export const SettingsDialog = ({ open, settings, error, onChange, onClose }: Pro
         >
           {languages.map((language) => (
             <option key={language} value={language}>
-              {t(`settings.language.${language}`)}
+              {new Intl.DisplayNames([language], { type: 'language' }).of(language)}
             </option>
           ))}
         </select>

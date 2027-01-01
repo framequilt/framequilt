@@ -1,11 +1,11 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session, type IpcMainInvokeEvent } from 'electron';
-import { folderNewsChannel, menuActionChannel } from '../shared/ipc';
+import { folderNewsChannel, menuActionChannel, type IpcContract } from '../shared/ipc';
 import { menuActions, pageShortcut, type MenuActionId } from '../shared/menu';
 import { capture } from './capture';
 import { decodeHeic, removeStaleFoldersTwice } from './heic';
-import { t } from './i18n';
+import { setLanguage, shownLanguage, t } from './i18n';
 import { registerHandler } from './ipc';
 import { buildMenuTemplate } from './menu';
 import { isAllowedNavigation } from './navigation';
@@ -25,6 +25,8 @@ const quitFlushLimitMs = 2000;
 let mainWindow: BrowserWindow | null = null;
 // Whether a text field in the page has focus, as the page last reported; the clipboard keys then belong to that field.
 let textFocus = false;
+// What the page last asked of the menu, for a menu built again in another language.
+let menuState: IpcContract['menu:setState']['request'] = { enabled: [] };
 const textClipboard = { 'edit.cut': 'cut', 'edit.copy': 'copy', 'edit.paste': 'paste' } as const;
 
 const isTrustedSender = (event: IpcMainInvokeEvent): boolean =>
@@ -87,6 +89,7 @@ const installMenu = (): void => {
   const menu = Menu.buildFromTemplate(
     buildMenuTemplate({
       isMac: process.platform === 'darwin',
+      isWindows: process.platform === 'win32',
       isDev: !app.isPackaged,
       appName: app.name,
       onAction: (id) => {
@@ -102,6 +105,17 @@ const installMenu = (): void => {
   Menu.setApplicationMenu(menu);
 };
 
+const applyMenuState = (): void => {
+  const named: Partial<Record<MenuActionId, string>> = menuState.labels ?? {};
+  const menu = Menu.getApplicationMenu();
+  for (const action of menuActions) {
+    const item = menu?.getMenuItemById(action.id);
+    if (!item) continue;
+    item.enabled = menuState.enabled.includes(action.id);
+    item.label = named[action.id] ?? t(action.labelKey);
+  }
+};
+
 const start = async (): Promise<void> => {
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => {
     callback(false);
@@ -110,6 +124,7 @@ const start = async (): Promise<void> => {
 
   const store = await createSettingsStore(join(app.getPath('userData'), 'settings.json'));
   nativeTheme.themeSource = store.get().appearance;
+  await setLanguage(store.get().language);
   installMenu();
   const savedElements = createSavedElementStore(join(app.getPath('userData'), 'elements', 'mine.json'));
 
@@ -128,18 +143,18 @@ const start = async (): Promise<void> => {
   registerHandler(ipcMain, isTrustedSender, 'settings:set', async (patch) => {
     const next = await store.set(patch);
     nativeTheme.themeSource = next.appearance;
+    // Not the language before this save: two saves can overlap, and the menu must end in the last one.
+    if (next.language !== shownLanguage()) {
+      await setLanguage(next.language);
+      installMenu();
+      applyMenuState();
+    }
     return next;
   });
-  registerHandler(ipcMain, isTrustedSender, 'menu:setState', ({ enabled, labels = {}, textFocus: focused = false }) => {
-    textFocus = focused;
-    const named: Partial<Record<MenuActionId, string>> = labels;
-    const menu = Menu.getApplicationMenu();
-    for (const action of menuActions) {
-      const item = menu?.getMenuItemById(action.id);
-      if (!item) continue;
-      item.enabled = enabled.includes(action.id);
-      item.label = named[action.id] ?? t(action.labelKey);
-    }
+  registerHandler(ipcMain, isTrustedSender, 'menu:setState', (state) => {
+    textFocus = state.textFocus ?? false;
+    menuState = state;
+    applyMenuState();
     return null;
   });
   registerHandler(ipcMain, isTrustedSender, 'svg:rasterise', rasteriseSvg);

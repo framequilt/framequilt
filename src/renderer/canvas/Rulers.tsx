@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next';
+import { formatNumber } from '../../shared/locales/format';
 import type { Rect } from '../engine/geometry';
 import type { Size } from '../engine/mapping';
 import { rulerTicks, type View } from './view';
@@ -9,6 +11,7 @@ type Props = { view: View; box: Rect; design: Size; viewport: Size };
 type RulerProps = { origin: number; pxPerUnit: number; length: number; extent: number; axis: 'x' | 'y' };
 
 const Ruler = ({ origin, pxPerUnit, length, extent, axis }: RulerProps) => {
+  const { i18n } = useTranslation();
   const ticks = rulerTicks(origin, pxPerUnit, rulerSize, length);
   const place = (at: number) => (axis === 'x' ? { left: at } : { top: at });
   return (
@@ -19,7 +22,7 @@ const Ruler = ({ origin, pxPerUnit, length, extent, axis }: RulerProps) => {
       ))}
       {ticks.major.map((tick) => (
         <span key={tick.value} className="ruler-tick ruler-tick-major" style={place(tick.at)}>
-          <span className="ruler-label">{tick.value}</span>
+          <span className="ruler-label">{formatNumber(tick.value, i18n.language)}</span>
         </span>
       ))}
     </div>

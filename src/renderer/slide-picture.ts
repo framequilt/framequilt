@@ -52,7 +52,7 @@ const projectFor = ({ fill, layers = [], design = portrait }: PictureScene): Pro
   schemaVersion: 1,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
-  locales: [{ code: 'en', label: 'English', dir: 'ltr', isDefault: true }],
+  locales: [{ code: 'en', label: 'picture', dir: 'ltr', isDefault: true }],
   sizeGroups: [{ id: 'group', label: 'picture', designSpace: design, targetSizeIds: [] }],
   slides: [{ id: 'slide', groupId: 'group', name: 'picture', background: fill, layers }],
   panoramas: [],

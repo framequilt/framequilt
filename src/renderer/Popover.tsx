@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { leftFrom, startEdge } from './direction';
 import { spendHeldKey } from './focus-after-removal';
 
 type PopoverProps = {
@@ -44,7 +45,7 @@ export const Popover = ({ anchor, label, className, onClose, children }: Popover
       // Above the button the bottom edge is pinned, so the popover stays against it when its content shrinks.
       node.style.top = down ? `${String(button.bottom + anchorGap)}px` : '';
       node.style.bottom = down ? '' : `${String(window.innerHeight - button.top + anchorGap)}px`;
-      node.style.left = `${String(Math.max(edgeGap, Math.min(button.left, window.innerWidth - width - edgeGap)))}px`;
+      node.style.left = `${String(Math.max(edgeGap, Math.min(leftFrom(startEdge(button), width), window.innerWidth - width - edgeGap)))}px`;
     };
     place();
     // The key that opened the popover must not press what gets the focus while it is still held.

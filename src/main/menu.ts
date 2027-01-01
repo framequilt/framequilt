@@ -2,7 +2,7 @@ import type { MenuItemConstructorOptions } from 'electron';
 import { menuActions, type MenuActionId, type MenuName } from '../shared/menu';
 import { t } from './i18n';
 
-type MenuOptions = { isMac: boolean; isDev: boolean; appName: string; onAction: (id: MenuActionId) => void };
+type MenuOptions = { isMac: boolean; isWindows?: boolean; isDev: boolean; appName: string; onAction: (id: MenuActionId) => void };
 
 const separator: MenuItemConstructorOptions = { type: 'separator' };
 
@@ -20,22 +20,25 @@ const actionItems = (menu: MenuName, onAction: (id: MenuActionId) => void): Menu
       },
     }));
 
-export const buildMenuTemplate = ({ isMac, isDev, appName, onAction }: MenuOptions): MenuItemConstructorOptions[] => {
+export const buildMenuTemplate = ({ isMac, isWindows = false, isDev, appName, onAction }: MenuOptions): MenuItemConstructorOptions[] => {
   const items = (menu: MenuName) => actionItems(menu, onAction);
+  // Electron names these items in English whatever the language, so each one gets its own label.
+  const about: MenuItemConstructorOptions = { role: 'about', label: isMac || isWindows ? t('menu.role.about', { app: appName }) : t('menu.role.aboutPlain') };
+  const quit: MenuItemConstructorOptions = { role: 'quit', label: isMac ? t('menu.role.quitApp', { app: appName }) : t(isWindows ? 'menu.role.exit' : 'menu.role.quit') };
   const appMenu: MenuItemConstructorOptions = {
     label: appName,
     submenu: [
-      { role: 'about' },
+      about,
       separator,
       ...items('app'),
       separator,
-      { role: 'services' },
+      { role: 'services', label: t('menu.role.services') },
       separator,
-      { role: 'hide' },
-      { role: 'hideOthers' },
-      { role: 'unhide' },
+      { role: 'hide', label: t('menu.role.hide', { app: appName }) },
+      { role: 'hideOthers', label: t('menu.role.hideOthers') },
+      { role: 'unhide', label: t('menu.role.showAll') },
       separator,
-      { role: 'quit' },
+      quit,
     ],
   };
   const devItems: MenuItemConstructorOptions[] = isDev
@@ -48,7 +51,7 @@ export const buildMenuTemplate = ({ isMac, isDev, appName, onAction }: MenuOptio
       submenu: [
         ...items('file'),
         separator,
-        ...(isMac ? [{ role: 'close' } as const] : [...items('app'), separator, { role: 'quit' } as const]),
+        ...(isMac ? [{ role: 'close', label: t('menu.role.closeWindow') } as const] : [...items('app'), separator, quit]),
       ],
     },
     {
@@ -69,8 +72,8 @@ export const buildMenuTemplate = ({ isMac, isDev, appName, onAction }: MenuOptio
         ...items('layer'),
       ],
     },
-    { label: t('menu.view'), submenu: [...items('view'), separator, { role: 'togglefullscreen' }, ...devItems] },
+    { label: t('menu.view'), submenu: [...items('view'), separator, { role: 'togglefullscreen', label: t('menu.role.fullScreen') }, ...devItems] },
     { label: t('menu.export'), submenu: items('export') },
-    { label: t('menu.help'), submenu: [...items('help'), ...(isMac ? [] : [separator, { role: 'about' } as const])] },
+    { label: t('menu.help'), submenu: [...items('help'), ...(isMac ? [] : [separator, about])] },
   ];
 };

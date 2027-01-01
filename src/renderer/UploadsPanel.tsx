@@ -3,8 +3,9 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEv
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { Device } from '../shared/devices/devices';
+import { formatParts } from '../shared/locales/format';
 import type { Asset, AssetHash } from '../shared/model/types';
-import { announce } from './announce';
+import { announce, joinSentences } from './announce';
 import { CaptureRow } from './CaptureRow';
 import { DeleteAssetDialog } from './DeleteAssetDialog';
 import { fittingDevice } from './device-fit';
@@ -165,7 +166,7 @@ export const UploadsPanel = () => {
   const importFiles = async (files: readonly File[]): Promise<void> => {
     await uploads.read([...files].sort(byName), (added, refused) => {
       importScreenshots(store, added, (number) => t('slide.defaultName', { number }));
-      return [added.length > 0 ? t('announce.screenshotsPlaced', { count: added.length }) : t('announce.noScreenshots'), ...(refused > 0 ? [t('section.uploads.refused', { count: refused })] : [])].join('. ');
+      return joinSentences(t, [added.length > 0 ? t('announce.screenshotsPlaced', { count: added.length }) : t('announce.noScreenshots'), ...(refused > 0 ? [t('section.uploads.refused', { count: refused })] : [])]);
     });
   };
 
@@ -381,7 +382,7 @@ export const UploadsPanel = () => {
                       className="asset-tile"
                       role="option"
                       aria-selected={selected}
-                      aria-label={[name, t('section.uploads.sizeLabel', size), used, ...(fits ? [fits] : [])].join(', ')}
+                      aria-label={formatParts([name, t('section.uploads.sizeLabel', size), used, ...(fits ? [fits] : [])], i18n.language)}
                       tabIndex={selected ? 0 : -1}
                       draggable
                       onFocus={(event) => {

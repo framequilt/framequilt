@@ -2,7 +2,7 @@ import { Check, FileUp, TriangleAlert, X } from 'lucide-react';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Asset } from '../shared/model/types';
-import { announce } from './announce';
+import { announce, joinSentences } from './announce';
 import { bundledFonts, fontCategories } from './assets/fonts/fonts';
 import { provideFont } from './canvas/providers';
 import { useEditorState, useEditorStore } from './editor';
@@ -111,7 +111,7 @@ const useFontImport = () => {
         ...(result.assets.length > fresh.length ? [t('announce.fontsKnown', { count: result.assets.length - fresh.length })] : []),
         ...(result.refused.length > 0 ? [t('font.refused', { count: result.refused.length })] : []),
       ];
-      if (parts.length > 0) announce(parts.join('. '));
+      if (parts.length > 0) announce(joinSentences(t, parts));
       return result.assets.map((asset) => userFontId(asset.sha256));
     },
     [store, t],

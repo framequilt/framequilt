@@ -1,3 +1,5 @@
+import en from './locales/en.json' with { type: 'json' };
+
 /**
  * "app" items sit in the macOS app menu and at the end of File elsewhere; "history" items open the Edit menu; the next Edit groups
  * follow in the order of this type. "arrange" and "nudge" are submenus of Edit.
@@ -93,18 +95,21 @@ export const pageShortcut = (input: ShortcutInput, isMac: boolean, textFocus = f
       shortcutKeys(action, isMac).some((accelerator) => matches(accelerator, input, isMac)),
   )?.id ?? null;
 
-const macGlyphs: Partial<Record<string, string>> = { delete: '⌦', backspace: '⌫', escape: '⎋', esc: '⎋', plus: '+' };
-const otherNames: Partial<Record<string, string>> = { delete: 'Del', escape: 'Esc', esc: 'Esc', plus: '+' };
+export type KeyName = Extract<keyof typeof en, `key.${string}`>;
+
+const macGlyphs: Partial<Record<string, string>> = { delete: '⌦', backspace: '⌫', escape: '⎋', esc: '⎋' };
+const otherNames: Partial<Record<string, KeyName>> = { delete: 'key.delete', escape: 'key.escape', esc: 'key.escape', backspace: 'key.backspace' };
 const arrows: Partial<Record<string, string>> = { left: '←', right: '→', up: '↑', down: '↓' };
 
-/** An accelerator as the platform writes it: "⇧⌘Z" on macOS, "Ctrl+Shift+Z" elsewhere. */
-export const formatAccelerator = (accelerator: string, isMac: boolean): string => {
+/** An accelerator as the platform writes it: "⇧⌘Z" on macOS, "Ctrl+Shift+Z" elsewhere, with the words on the keys from `keyText`. */
+export const formatAccelerator = (accelerator: string, isMac: boolean, keyText: (key: KeyName) => string = (key) => en[key]): string => {
   const parts = accelerator.split(/\+(?!$)/);
   const name = parts.pop() ?? '';
   const lower = name.toLowerCase();
   const has = (modifier: string): boolean => parts.some((part) => part.toLowerCase() === modifier);
-  const keyName = arrows[lower] ?? (isMac ? macGlyphs[lower] : otherNames[lower]) ?? (name.length === 1 ? name.toUpperCase() : name);
+  const word = otherNames[lower];
+  const keyName = arrows[lower] ?? (isMac ? macGlyphs[lower] : word && keyText(word)) ?? (lower === 'plus' ? '+' : name.length === 1 ? name.toUpperCase() : name);
   if (isMac) return `${has('ctrl') ? '⌃' : ''}${has('alt') ? '⌥' : ''}${has('shift') ? '⇧' : ''}${has('cmdorctrl') ? '⌘' : ''}${keyName}`;
-  const modifiers = [has('ctrl') || has('cmdorctrl') ? 'Ctrl' : '', has('alt') ? 'Alt' : '', has('shift') ? 'Shift' : ''].filter(Boolean);
+  const modifiers = [has('ctrl') || has('cmdorctrl') ? keyText('key.control') : '', has('alt') ? keyText('key.alt') : '', has('shift') ? keyText('key.shift') : ''].filter(Boolean);
   return [...modifiers, keyName].join('+');
 };

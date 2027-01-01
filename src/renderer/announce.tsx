@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import { useEffect, useRef, useState } from 'react';
 
 const listeners = new Set<(text: string) => void>();
@@ -122,6 +123,9 @@ export const announce = (text: string): void => {
   cancelSettled();
   announceWhenDue(() => text);
 };
+
+/** Several pieces of news as one text; `parts` must not be empty. */
+export const joinSentences = (t: TFunction, parts: readonly string[]): string => parts.reduce((first, second) => t('announce.sentences', { first, second }));
 
 const noticeMs = 5000;
 let showNotice: ((text: string) => void) | null = null;

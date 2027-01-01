@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { leftFrom } from '../direction';
 
 /** `checked` makes the item one of a set of radio choices; `reason` says why it is disabled. */
 export type MenuItem = { id: string; label: string; disabled?: boolean; separatorBefore?: boolean; checked?: boolean; reason?: string };
@@ -23,7 +24,7 @@ export const ContextMenu = ({ label, at, items, onSelect, onClose }: Props) => {
     if (!node) return;
     const { width, height } = node.getBoundingClientRect();
     setPlace({
-      x: Math.max(edgeGap, Math.min(at.x, window.innerWidth - width - edgeGap)),
+      x: Math.max(edgeGap, Math.min(leftFrom(at.x, width), window.innerWidth - width - edgeGap)),
       y: Math.max(edgeGap, Math.min(at.y, window.innerHeight - height - edgeGap)),
     });
     const first =

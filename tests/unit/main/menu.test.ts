@@ -62,6 +62,15 @@ describe('buildMenuTemplate', () => {
     for (const role of ['undo', 'redo', 'selectAll', 'cut', 'copy', 'paste']) expect(roles).not.toContain(role);
   });
 
+  it.each([
+    ['macOS', { isMac: true }, ['About Framequilt', 'Services', 'Hide Framequilt', 'Hide Others', 'Show All', 'Quit Framequilt', 'Close Window', 'Toggle Full Screen']],
+    ['Windows', { isMac: false, isWindows: true }, ['Exit', 'Toggle Full Screen', 'About Framequilt']],
+    ['Linux', { isMac: false }, ['Quit', 'Toggle Full Screen', 'About']],
+  ])('labels the items of the system itself on %s', (_system, platform, labels) => {
+    const items = flatten(buildMenuTemplate({ ...platform, isDev: false, appName: 'Framequilt', onAction: () => undefined }));
+    expect(items.filter((item) => item.role !== undefined).map((item) => item.label)).toEqual(labels);
+  });
+
   it('puts the layer order and nudge actions in Edit submenus', () => {
     const edit = build(false, false).find((candidate) => candidate.label === 'Edit');
     const submenus = (Array.isArray(edit?.submenu) ? edit.submenu : []).filter((item) => Array.isArray(item.submenu));

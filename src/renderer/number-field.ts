@@ -25,6 +25,12 @@ export const parseNumber = (text: string, range: NumberRange): number | null => 
 
 export const formatNumber = (value: number, precision: number): string => String(round(value, precision));
 
+/** The room for the longest value of `range`, in widths of a digit, and for the word "Mixed" while it shows. A minus sign takes 3/4 of a digit, a decimal mark 1/2. */
+export const valueWidth = ({ min, max, precision }: NumberRange, mixed: boolean): number => {
+  const digits = String(Math.floor(Math.max(Math.abs(min), Math.abs(max)))).length + precision;
+  return Math.max(mixed ? 4.5 : 0, digits + (min < 0 ? 0.75 : 0) + (precision > 0 ? 0.5 : 0));
+};
+
 /** The value after dragging the label `dx` CSS px from `start`. */
 export const dragTo = (start: number, dx: number, large: boolean, range: NumberRange): number =>
   stepBy(start, Math.trunc(dx / dragPxPerStep), large, range);

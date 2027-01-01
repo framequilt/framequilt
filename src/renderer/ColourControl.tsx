@@ -222,7 +222,7 @@ export const ColourControl = ({ triggerId, label, value, allowAlpha = false, dis
           unit: '',
           value: rgba ? rgba[key] : ('mixed' as const),
           reset: start[key],
-          track: `linear-gradient(to right, ${rgbCss({ ...base, [key]: 0 })}, ${rgbCss({ ...base, [key]: 255 })})`,
+          track: `linear-gradient(var(--track-direction), ${rgbCss({ ...base, [key]: 0 })}, ${rgbCss({ ...base, [key]: 255 })})`,
           change: (next: number, gestureId: string) => {
             set({ ...base, [key]: next }, gestureId);
           },
@@ -236,7 +236,7 @@ export const ColourControl = ({ triggerId, label, value, allowAlpha = false, dis
             unit: key === 'h' ? t('unit.degrees') : t('unit.percent'),
             value: hsl ? hsl[key] : ('mixed' as const),
             reset: startHsl[key],
-            track: `linear-gradient(to right, ${stops.map((stop) => hslCss({ ...current, [key]: stop })).join(', ')})`,
+            track: `linear-gradient(var(--track-direction), ${stops.map((stop) => hslCss({ ...current, [key]: stop })).join(', ')})`,
             change: (next: number, gestureId: string) => {
               const nextHsl = { ...current, [key]: next };
               setKept(nextHsl);
@@ -364,7 +364,7 @@ export const ColourControl = ({ triggerId, label, value, allowAlpha = false, dis
                 range={percent}
                 defaultValue={Math.round(start.a * 100)}
                 slider
-                track={`linear-gradient(to right, ${rgbCss(base, 0)}, ${rgbCss(base)}), ${checker}`}
+                track={`linear-gradient(var(--track-direction), ${rgbCss(base, 0)}, ${rgbCss(base)}), ${checker}`}
                 onChange={(next, gestureId) => {
                   set({ ...base, a: next / 100 }, gestureId);
                 }}

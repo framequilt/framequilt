@@ -13,6 +13,7 @@ import {
   type Ref,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { formatNumber } from '../../shared/locales/format';
 import { getSize } from '../../shared/model/sizes';
 import type { Id } from '../../shared/model/types';
 import { safeAreaFor, type Size } from '../engine/mapping';
@@ -105,7 +106,7 @@ const stepKeys: Partial<Record<string, (index: number, count: number) => number>
 };
 
 export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const store = useEditorStore();
   const assets = useAssetStore();
   const state = useEditorState();
@@ -418,7 +419,7 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
       ids.length === 0
         ? t('selection.cleared')
         : ids.length === 1 && layer
-          ? t('selection.one', { name: layer.name, kind: t(`layer.kind.${layer.type}`) })
+          ? t(`selection.one.${layer.type}`, { name: layer.name })
           : t('selection.many', { count: ids.length }),
     );
     announced.current = selectionKey;
@@ -840,7 +841,7 @@ export const Canvas = ({ ref, canPaste, onPaste }: Props) => {
                         setMenu({ at: { x: event.clientX, y: event.clientY }, onLayer: false });
                       }}
                     >
-                      <span className="slide-number" aria-hidden="true">{index + 1}</span>
+                      <span className="slide-number" aria-hidden="true">{formatNumber(index + 1, i18n.language)}</span>
                       {renaming === slide.id ? (
                         <input
                           className="slide-rename"

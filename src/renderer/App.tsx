@@ -8,13 +8,13 @@ import { pageShortcut, type MenuActionId } from '../shared/menu';
 import { LiveRegion } from './announce';
 import { canAct, type LayerAction } from './canvas/actions';
 import { Canvas, type CanvasHandle } from './canvas/Canvas';
-import { textDirection } from './direction';
 import { useEditorState, useEditorStore } from './editor';
 import { clipOf, pasteCommand } from './clipboard';
 import { endCanvasHold, followFocus } from './focus-after-removal';
 import { HistoryControls } from './HistoryControls';
 import { InspectorPanel } from './InspectorPanel';
 import { useHistoryNames } from './history-names';
+import { applyLanguage } from './i18n';
 import { ProjectTitle } from './ProjectTitle';
 import { pushRecent, recentColourLimit, recentFontLimit, RecentsContext, type Recents } from './recents';
 import { SectionPanel } from './SectionPanel';
@@ -67,7 +67,7 @@ const modalOpen = (): boolean => document.querySelector('dialog:modal') !== null
 const errorKeys = { 'invalid-payload': 'error.invalidPayload', internal: 'error.internal' } as const satisfies Record<IpcErrorCode, string>;
 
 export const App = () => {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [version, setVersion] = useState<string | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
@@ -263,12 +263,10 @@ export const App = () => {
     };
   }, [store]);
 
-  const language = settings?.language ?? 'en';
+  const language = settings?.language;
   useEffect(() => {
-    document.documentElement.lang = language;
-    document.documentElement.dir = textDirection(language);
-    void i18n.changeLanguage(language);
-  }, [i18n, language]);
+    if (language !== undefined) applyLanguage(language);
+  }, [language]);
 
   // Shown at once so controls do not snap back while main saves; a failed save reloads what main holds.
   const changeSettings = (patch: SettingsPatch): void => {
@@ -344,7 +342,7 @@ export const App = () => {
                 setInspectorOpen((open) => !open);
               }}
             >
-              <InspectorToggleIcon size={20} strokeWidth={1.75} />
+              <InspectorToggleIcon className="mirrored-icon" size={20} strokeWidth={1.75} />
             </button>
             <button
               type="button"

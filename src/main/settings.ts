@@ -1,11 +1,11 @@
 import { copyFile, readFile } from 'node:fs/promises';
-import { Ajv } from 'ajv';
 import { settingsSchema, type Settings, type SettingsPatch } from '../shared/ipc';
 import { writeFileAtomic } from './atomic-write';
+import { ajv } from './validation/layer-rules';
 
 export const defaultSettings: Settings = { appearance: 'system', language: 'en' };
 
-const isSettingsPatch = new Ajv().compile<SettingsPatch>(settingsSchema);
+const isSettingsPatch = ajv.compile<SettingsPatch>(settingsSchema);
 
 export const isMissing = (error: unknown): boolean => error instanceof Error && 'code' in error && error.code === 'ENOENT';
 

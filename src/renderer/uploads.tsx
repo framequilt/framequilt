@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { useTranslation } from 'react-i18next';
 import type { WatchedFolder } from '../shared/ipc';
 import type { Asset } from '../shared/model/types';
-import { announce } from './announce';
+import { announce, joinSentences } from './announce';
 import { useCaptures, type Captures } from './capture';
 import { useAssetStore, useEditorStore } from './editor';
 import { assetDragType, assetName, readImages, transferredFiles, type Refusal } from './import-files';
@@ -79,7 +79,7 @@ export const UploadsProvider = ({ onPasteLayers, children }: Props) => {
         ...(already > 0 ? [t('announce.imagesKnown', { count: already })] : []),
         ...(result.refused.length > 0 ? [t('section.uploads.refused', { count: result.refused.length })] : []),
       ];
-      if (parts.length > 0) announce(parts.join('. '));
+      if (parts.length > 0) announce(joinSentences(t, parts));
       return result.assets;
     };
     const uploads: Omit<Uploads, 'status' | 'folder' | 'folderControls' | 'captures'> = {
