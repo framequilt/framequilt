@@ -41,7 +41,14 @@ const giveUp = (error: unknown): void => {
   app.exit(1);
 };
 
-const createWindow = (store: SettingsStore): void => {
+// The session may hold saves that are not on disk yet, so this ends the app by the normal quit, which waits for them.
+const giveUpReopening = (error: unknown): void => {
+  console.error('The window could not be opened again', error);
+  dialog.showErrorBox(t('error.reopen.title'), t('error.start.body'));
+  app.quit();
+};
+
+const createWindow = (store: SettingsStore, onFailure: (error: unknown) => void): void => {
   const saved = store.get().window;
   const bounds = fitWindowBounds(
     saved,
@@ -94,7 +101,11 @@ const createWindow = (store: SettingsStore): void => {
   const showTimer = setTimeout(show, showLimitMs);
   window.once('ready-to-show', show);
   window.webContents.once('render-process-gone', (_event, { reason }) => {
-    if (!shown) giveUp(new Error(`The page process ended before the window was shown: ${reason}`));
+    if (shown) return;
+    // The error box can stay open for long, and no empty window may appear behind it.
+    clearTimeout(showTimer);
+    window.off('ready-to-show', show);
+    onFailure(new Error(`The page process ended before the window was shown: ${reason}`));
   });
   window.on('closed', () => {
     clearTimeout(showTimer);
@@ -208,11 +219,11 @@ const start = async (): Promise<void> => {
 
   registerHandler(ipcMain, isTrustedSender, 'capture:take', (source) => capture(source));
 
-  createWindow(store);
+  createWindow(store, giveUp);
   removeStaleFoldersTwice();
   // Not a count of windows: a hidden window drawing an SVG may be open while the editor is closed.
   const reopen = (): void => {
-    if (!mainWindow) createWindow(store);
+    if (!mainWindow) createWindow(store, giveUpReopening);
   };
   app.on('activate', reopen);
   // The other instance has ended by itself, so without a window here the user would see none at all.

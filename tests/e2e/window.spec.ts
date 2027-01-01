@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test';
 import { fitWindowBounds, minWindowSize } from '../../src/main/window-bounds';
 import type { Settings } from '../../src/shared/ipc';
 import en from '../../src/shared/locales/en.json' with { type: 'json' };
-import { close, launch, type Launched } from './launch';
+import { close, launch, type Bridge, type Launched } from './launch';
 
 let launched: Launched | undefined;
 
@@ -55,6 +55,31 @@ for (const fault of ['start throws', 'page process ends']) {
     }
   });
 }
+
+test('says that the window could not open, and ends with its saves on disk, when the page process of a reopened window ends before it is shown', async () => {
+  const folder = await realpath(await mkdtemp(join(tmpdir(), 'framequilt-e2e-')));
+  const box = join(folder, 'error-box.txt');
+  try {
+    launched = await launch([], undefined, { preload: startBreaker, env: { START_FAULT: 'reopened page process ends', START_BOX: box } });
+    const { app, page, userData } = launched;
+    const child = app.process();
+    const ended = new Promise((resolve) => child.once('exit', resolve));
+    await page.evaluate(() => {
+      void (window as unknown as Bridge).framequilt.setSettings({ appearance: 'dark' });
+    });
+    // Reopened in the same turn, as without a window the app quits by itself on some systems.
+    await app.evaluate(({ app: electronApp, BrowserWindow }) => {
+      const editor = BrowserWindow.getAllWindows()[0];
+      editor?.once('closed', () => electronApp.emit('activate'));
+      editor?.close();
+    });
+    await ended;
+    expect(await readFile(box, 'utf8')).toBe(`${en['error.reopen.title']}\n${en['error.start.body']}`);
+    expect(JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8'))).toMatchObject({ appearance: 'dark' });
+  } finally {
+    await rm(folder, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
 
 test('shows the window after a while when its first frame never comes', async () => {
   launched = await launch([], undefined, { preload: startBreaker, env: { START_FAULT: 'no first frame' } });
