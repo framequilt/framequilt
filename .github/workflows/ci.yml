@@ -19,7 +19,8 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    # The slowest green job takes about 51 minutes, and 20 tests that each run into their time limit add 20.
+    # The slowest green job takes about 51 minutes, and 20 failures at the usual limit of 60 s add 20.
+    # Timing tests have retries and longer limits, so a break there can reach this limit.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
