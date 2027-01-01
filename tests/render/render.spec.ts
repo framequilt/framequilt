@@ -709,15 +709,16 @@ test.describe('a device', () => {
     };
     const bar = { time: '10:08', battery: 100, tone: 'dark' } as const;
     // The first column of each mark right of the middle. The gaps inside a mark are far smaller than a twentieth of all marks together.
-    const markStarts = (pixels: number[]): number[] => {
-      const columns = [...new Set(pixels.map((i) => i % width))].filter((x) => x > width / 2).sort((a, b) => a - b);
+    // A tenth of the way to black is the least that counts: it leaves out a smoothed fringe, which narrows the gaps, and keeps the faint outline.
+    const markStarts = (before: Uint8Array, after: Uint8Array): number[] => {
+      const columns = [...new Set(changed(before, after).filter((i) => (before[i * 3] ?? 0) - (after[i * 3] ?? 0) > 25).map((i) => i % width))].filter((x) => x > width / 2).sort((a, b) => a - b);
       const whole = (columns.at(-1) ?? 0) - (columns[0] ?? 0) + 1;
       return columns.filter((x, k) => k === 0 || x - (columns[k - 1] ?? 0) - 1 > whole / 20);
     };
 
-    for (const { tone, ground, mark, patch } of [
-      { tone: 'dark', ground: 255, mark: 0, patch: white },
-      { tone: 'light', ground: 0, mark: 255, patch: black },
+    for (const { tone, ground, patch } of [
+      { tone: 'dark', ground: 255, patch: white },
+      { tone: 'light', ground: 0, patch: black },
     ] as const) {
       test(`are ${tone === 'dark' ? 'black' : 'white'} in the ${tone} tone, on every device that has one`, async () => {
         for (const device of devicePack.devices.filter(({ kind }) => kind !== 'watch' && kind !== 'laptop')) {
@@ -725,10 +726,22 @@ test.describe('a device', () => {
           const bare = await screen(undefined, model);
           const marked = await screen({ ...bar, tone }, model);
           const marks = changed(bare, marked);
-          const solid = marks.filter((i) => at(marked, i).every((value) => value === mark));
           expect(marks.every((i) => at(bare, i).every((value) => value === ground)), `${device.id}: stands on the plain ground`).toBe(true);
+          const height = { time: 0, marks: 0 };
           // The time stands left of the middle, the three marks right of it.
-          for (const side of [solid.filter((i) => i % width < width / 2), solid.filter((i) => i % width > width / 2)]) expect(side.length, device.id).toBeGreaterThan(50);
+          for (const [name, side] of [['time', marks.filter((i) => i % width < width / 2)], ['marks', marks.filter((i) => i % width > width / 2)]] as const) {
+            expect(side.length, `${device.id}: ${name}`).toBeGreaterThan(0);
+            // How far each pixel goes from the ground to the tone's colour, by its least channel. The marks fill whole pixels; smoothing leaves the time's thinnest strokes over 0.98.
+            const cover = side.map((i) => Math.min(...at(marked, i).map((value) => Math.abs(value - ground))) / 255);
+            expect(Math.max(...cover), `${device.id}: ${name} reach the tone's colour`).toBeGreaterThan(name === 'marks' ? 0.98 : 0.95);
+            // Smoothing moves ink between neighbouring pixels and leaves its sum, which is 0.35 to 0.45 of the box around either side; half as strong it is under 0.25.
+            const [columns, rows] = [side.map((i) => i % width), side.map((i) => Math.floor(i / width))];
+            height[name] = Math.max(...rows) - Math.min(...rows) + 1;
+            const box = (Math.max(...columns) - Math.min(...columns) + 1) * height[name];
+            expect(cover.reduce((sum, value) => sum + value, 0) / box, `${device.id}: ink of the ${name}`).toBeGreaterThan(0.27);
+          }
+          // 1.05 to 1.15 on every device; a time at 0.7 of its size is under 0.86.
+          expect(height.time, `${device.id}: the time is about as tall as the marks, ${String(height.marks)} pixels`).toBeGreaterThan(height.marks * 0.95);
         }
       });
     }
@@ -742,7 +755,7 @@ test.describe('a device', () => {
         expect(other.length, `${device.id}: another time looks different`).toBeGreaterThan(50);
         expect(other.every((i) => i % width < width / 2), `${device.id}: another time changes the time only`).toBe(true);
 
-        const starts = markStarts(changed(bare, marked));
+        const starts = markStarts(bare, marked);
         expect(starts.length, `${device.id}: three marks`).toBe(3);
 
         const batteryAt = starts[2] ?? 0;
@@ -778,13 +791,18 @@ test.describe('a device', () => {
       const middle = Math.floor((all[Math.floor(all.length / 2)] ?? 0) / width);
       const across = (pixels: Uint8Array): number[] => changed(empty, pixels).filter((i) => Math.floor(i / width) === middle);
       const row = across(full);
+      // The width of the fill in pixels, with the parts of pixels at its ends.
+      const ink = (pixels: Uint8Array): number => across(pixels).reduce((sum, i) => sum + 255 - (pixels[i * 3] ?? 255), 0) / 255;
       expect(row.length).toBeGreaterThan(40);
       expect(row.every((i) => at(empty, i).every((value) => value === 255)), 'an empty battery shows the ground').toBe(true);
-      expect(row.slice(1, -1).every((i) => at(full, i).every((value) => value === 0)), 'a full battery shows the mark').toBe(true);
+      // Up to two pixels at each end hold only a part of the fill.
+      expect(row.slice(2, -2).every((i) => at(full, i).every((value) => value === 0)), 'a full battery shows the mark').toBe(true);
+      const light = await screen({ ...bar, tone: 'light' }, black);
+      expect(row.slice(2, -2).every((i) => at(light, i).every((value) => value === 255)), 'in the light tone too').toBe(true);
       for (const level of [15, 50]) {
-        const part = across(await screen({ ...bar, battery: level }, white));
-        expect(Math.abs(part.length - (row.length * level) / 100), `${String(level)} %: ${String(part.length)} of ${String(row.length)} pixels`).toBeLessThanOrEqual(1.5);
-        expect(part[0]).toBe(row[0]);
+        const charged = await screen({ ...bar, battery: level }, white);
+        expect(Math.abs(ink(charged) - (ink(full) * level) / 100), `${String(level)} %: ${ink(charged).toFixed(2)} of ${ink(full).toFixed(2)} pixels`).toBeLessThan(0.5);
+        expect(across(charged)[0]).toBe(row[0]);
       }
     });
 
@@ -799,8 +817,9 @@ test.describe('a device', () => {
       for (const [k, y] of [18, 24, 30].entries()) {
         const turned = { ...white, style: '3d', tilt: { x: 0, y } } as const;
         const unlit = await screen(bar, turned);
-        const drawn = changed(await screen(undefined, turned), unlit);
-        const starts = markStarts(drawn);
+        const plain = await screen(undefined, turned);
+        const drawn = changed(plain, unlit);
+        const starts = markStarts(plain, unlit);
         const mark = drawn.filter((i) => i % width >= (starts[k] ?? 0) && i % width < (starts[k + 1] ?? width) && at(unlit, i).every((value) => value === 0));
         expect(mark.length, `mark ${String(k + 1)}`).toBeGreaterThan(50);
         const litMark = await screen(bar, { ...turned, glare: true, glareStrength: 1 });
