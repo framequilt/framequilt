@@ -96,7 +96,11 @@ export const LazyPicture = ({ load, watch, children }: { load: () => Promise<Ima
   }, [load, near]);
   return (
     <span ref={frame} className="asset-thumb-frame">
-      {near && <canvas ref={canvas} className="asset-thumb" width={0} height={0} aria-hidden="true" />}
+      {near && (
+        <span className="asset-thumb-clip">
+          <canvas ref={canvas} className="asset-thumb" width={0} height={0} aria-hidden="true" />
+        </span>
+      )}
       {children}
     </span>
   );

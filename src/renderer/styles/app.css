@@ -2296,14 +2296,22 @@ select {
   place-items: center;
   aspect-ratio: 1;
   margin-block-end: 4px;
-  padding: 6px;
   border-radius: 8px;
   background:
     url('../assets/checker-dark.png?no-inline') 50% / 12px 12px,
     var(--bg);
   image-rendering: pixelated;
-  overflow: hidden;
   contain: size layout;
+}
+
+/* A box of its own cuts a tall picture, as the rounded frame would cost the graphics process an extra pass for each picture on every frame. */
+.asset-thumb-clip {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+  overflow: hidden;
 }
 
 @media (prefers-color-scheme: light) {
@@ -3437,7 +3445,6 @@ select {
 }
 .object-tile .asset-thumb-frame {
   margin: 0;
-  padding: 5px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--text) 9%, var(--surface));
@@ -3446,6 +3453,9 @@ select {
 .object-tile:hover .asset-thumb-frame {
   border-color: var(--control-border);
   background: color-mix(in srgb, var(--text) 18%, var(--surface));
+}
+.object-tile .asset-thumb-clip {
+  padding: 5px;
 }
 .object-tile .asset-thumb {
   box-shadow: none;

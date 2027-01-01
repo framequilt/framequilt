@@ -962,6 +962,15 @@ test('fits the section without overflow at the smallest window, in dark and ligh
   const badges = page.locator('.asset-fit span');
   await expect(badges).toHaveText(['Phone', 'Phone', 'Tablet']);
   expect(await badges.evaluateAll((list) => list.filter((node) => node.scrollWidth > node.clientWidth).length)).toBe(0);
+  // A picture taller than its frame is cut there and leaves the name below it readable.
+  await expect.poll(() => page.locator('canvas.asset-thumb').evaluateAll((list) => list.filter((node) => (node as HTMLCanvasElement).width > 0).length)).toBeGreaterThanOrEqual(3);
+  const readable = await tiles(page).locator('.asset-name').evaluateAll((names) =>
+    names.slice(0, 3).map((name) => {
+      const box = name.getBoundingClientRect();
+      return document.elementFromPoint(box.left + box.width / 2, box.top + 2) === name;
+    }),
+  );
+  expect(readable).toEqual([true, true, true]);
   for (const theme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await settle(page);
