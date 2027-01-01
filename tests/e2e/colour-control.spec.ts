@@ -436,8 +436,8 @@ test('keeps the word Mixed and the unit inside each channel field with text toke
     }),
   );
   expect(fields).toEqual(Array.from({ length: 4 }, () => ({ outside: 0, cut: 0 })));
-  // scrollWidth does not count a placeholder, so the shown text is measured too. A label may give way to it here, as in a wide font.
-  const shown = await fieldParts(popover(page, 'Fill').locator('.number-box'), true);
+  // scrollWidth does not count a placeholder, so the shown text is measured too. Label and text both fit here, so neither may be cut.
+  const shown = await fieldParts(popover(page, 'Fill').locator('.number-box'), false);
   expect(shown.filter(({ cut }) => cut.length > 0)).toEqual([]);
   const alpha = popover(page, 'Fill').getByRole('spinbutton', { name: 'Alpha' });
   const unit = () =>

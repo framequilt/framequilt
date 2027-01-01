@@ -32,15 +32,21 @@ export const fieldParts = (fields: Locator, wide: boolean) =>
     boxes.map((box) => {
       const [label, input] = [box.querySelector('label'), box.querySelector('input')];
       if (!label || !input) throw new Error('no field');
-      const text = document.createElement('span');
-      text.textContent = input.value || input.placeholder;
-      const { font, fontVariantNumeric } = getComputedStyle(input, input.value ? null : '::placeholder');
-      Object.assign(text.style, { position: 'absolute', whiteSpace: 'pre', font, fontVariantNumeric });
-      box.append(text);
-      const needed = text.getBoundingClientRect().width;
-      text.remove();
+      const widthOf = (shown: string, { font, fontVariantNumeric }: CSSStyleDeclaration) => {
+        const text = document.createElement('span');
+        text.textContent = shown;
+        Object.assign(text.style, { position: 'absolute', whiteSpace: 'pre', font, fontVariantNumeric });
+        box.append(text);
+        const { width } = text.getBoundingClientRect();
+        text.remove();
+        return width;
+      };
+      const needed = widthOf(input.value || input.placeholder, getComputedStyle(input, input.value ? null : '::placeholder'));
+      // The scrollWidth of a label that is already cut is more than the whole label needs.
+      const labelStyle = getComputedStyle(label);
+      const whole = Math.max(parseFloat(labelStyle.minWidth), widthOf(label.textContent, labelStyle) + parseFloat(labelStyle.paddingLeft) + parseFloat(labelStyle.paddingRight));
       const unit = box.querySelector('.number-unit')?.getBoundingClientRect().width ?? 0;
-      const tight = wide && label.scrollWidth + needed + unit > box.clientWidth;
+      const tight = wide && whole + needed + unit > box.clientWidth;
       // An input that is as wide as its text has a fraction of a pixel that clientWidth rounds away.
       const room = wide ? input.getBoundingClientRect().width + 0.1 : input.clientWidth;
       const places = [...box.children].map((part) => [part.getBoundingClientRect().left, part.getBoundingClientRect().width]);
