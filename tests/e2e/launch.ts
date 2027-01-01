@@ -79,35 +79,14 @@ const clipboardStandIn = (): void => {
 
 const profilePrefix = 'framequilt-e2e-';
 
-// Pass userData to relaunch against the same profile.
-export const launch = async (extraArgs: string[] = [], userData?: string, options: LaunchOptions = {}): Promise<Launched> => {
-  // realpath because the macOS temp dir sits behind the /var -> /private/var symlink.
-  const dir = userData ?? (await realpath(await mkdtemp(join(tmpdir(), profilePrefix))));
-  // Electron reads -r before the app path, like Node's --require.
-  const preload = ['-r', join(import.meta.dirname, 'quit-recorder.js'), ...(options.preload === undefined ? [] : ['-r', options.preload])];
-  // Without chromiumSandbox, Playwright adds --no-sandbox on Linux.
-  const start = (): Promise<ElectronApplication> =>
-    electron.launch({
-      args: [...preload, root, `--user-data-dir=${dir}`, ...extraArgs],
-      chromiumSandbox: true,
-      ...(options.env === undefined ? {} : { env: { ...(process.env as Record<string, string>), ...options.env } }),
-    });
-  // Under load the virtual display on Linux refuses a connection now and then, and the app exits before it has a window.
-  const refused = (error: unknown): boolean => process.platform === 'linux' && error instanceof Error && error.message.includes('Process failed to launch');
-  const app = await start().catch((error: unknown) => {
-    if (!refused(error)) throw error;
-    return start().catch((again: unknown) => {
-      if (!refused(again)) throw again;
-      return start();
-    });
-  });
-  record(app);
+// Waits for the first view and puts the clipboard stand-in into it.
+const openPage = async (app: ElectronApplication, systemClipboard: boolean): Promise<Page> => {
   const page = await app.firstWindow();
   // A test starts once the first view is drawn, so what it measures never includes the app's own first render.
   await page.locator('#root > *').first().waitFor();
   // The canvas takes its size in a frame, and a loaded virtual display can hold the first frames back for seconds.
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  if (options.systemClipboard !== true) {
+  if (!systemClipboard) {
     await page.addInitScript(clipboardStandIn);
     await page.evaluate(clipboardStandIn);
     await app.evaluate(({ BrowserWindow }) => {
@@ -120,7 +99,46 @@ export const launch = async (extraArgs: string[] = [], userData?: string, option
       }
     });
   }
-  return { app, page, userData: dir };
+  return page;
+};
+
+/**
+ * Pass userData to relaunch against the same profile. A start that fails leaves no process, and no profile unless it was passed in;
+ * its error carries the state of the app, or what the app printed when it failed before Playwright could connect.
+ */
+export const launch = async (extraArgs: string[] = [], userData?: string, options: LaunchOptions = {}): Promise<Launched> => {
+  // realpath because the macOS temp dir sits behind the /var -> /private/var symlink.
+  const dir = userData ?? (await realpath(await mkdtemp(join(tmpdir(), profilePrefix))));
+  // Electron reads -r before the app path, like Node's --require.
+  const preload = ['-r', join(import.meta.dirname, 'quit-recorder.js'), ...(options.preload === undefined ? [] : ['-r', options.preload])];
+  // Without chromiumSandbox, Playwright adds --no-sandbox on Linux.
+  const start = (): Promise<ElectronApplication> =>
+    electron.launch({
+      args: [...preload, root, `--user-data-dir=${dir}`, ...extraArgs],
+      chromiumSandbox: true,
+      // Playwright documents this as its default but waits 180 s, past the limit of a test, which then fails without the app's output.
+      timeout: 30_000,
+      ...(options.env === undefined ? {} : { env: { ...(process.env as Record<string, string>), ...options.env } }),
+    });
+  // Under load the virtual display on Linux refuses a connection now and then, and the app exits before it has a window.
+  const refused = (error: unknown): boolean => process.platform === 'linux' && error instanceof Error && error.message.includes('Process failed to launch');
+  let app: ElectronApplication | undefined;
+  try {
+    app = await start().catch((error: unknown) => {
+      if (!refused(error)) throw error;
+      return start().catch((again: unknown) => {
+        if (!refused(again)) throw again;
+        return start();
+      });
+    });
+    record(app);
+    return { app, page: await openPage(app, options.systemClipboard === true), userData: dir };
+  } catch (error) {
+    const report = app && (await stopFailed(app, dir));
+    // A profile that cannot be removed must not replace the reason of the failure.
+    if (userData === undefined) await rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
+    throw report === undefined ? error : new Error(`${String(error)}\n${report}`, { cause: error });
+  }
 };
 
 // When the app was started, and each line its main process printed with the time it arrived.
@@ -130,6 +148,8 @@ const record = (app: ElectronApplication): void => {
   const lines: { at: number; line: string }[] = [];
   outputs.set(app, { launched: Date.now(), lines });
   const child = app.process();
+  // Playwright's own call throws once the app has ended, which would hide why it ended.
+  app.process = () => child;
   for (const [name, stream] of [['out', child.stdout], ['err', child.stderr]] as const) {
     stream?.on('data', (chunk: Buffer) => {
       const at = Date.now();
@@ -299,6 +319,16 @@ export const inspect = async (app: { process: () => Pick<ChildProcess, 'pid' | '
   // An uncaught error shares the prefix but is no quit step.
   const last = lines.filter(({ line }) => /^\[out\] \[quit\] (?!uncaught )/.test(line)).at(-1)?.line.slice('[out] [quit] '.length) ?? 'none';
   return { report, stop, summary: `main process ${exited ? 'exited' : 'alive'}, ${String(own.length)} app processes, last quit step: ${last}` };
+};
+
+const stopFailed = async (app: ElectronApplication, userData: string): Promise<string> => {
+  const child = app.process();
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  const { report, stop } = await inspect(app, userData, 'The app did not start');
+  await stop();
+  // The profile can go only once the app has ended.
+  if (child.exitCode === null && child.signalCode === null) await within(exited, 10_000);
+  return report;
 };
 
 // The list reporter prints only the first lines of an attachment, so on CI the whole report also goes to the job log.

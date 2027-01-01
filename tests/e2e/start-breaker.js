@@ -1,5 +1,5 @@
 // Test-only main-process module, loaded with -r before the app's main script. START_FAULT names what goes wrong before the window is shown;
-// an error box, which would wait for a click, is written to START_BOX instead.
+// an error box, which would wait for a click, is written to START_BOX instead. A start that hangs writes its process and profile there.
 import { writeFileSync } from 'node:fs';
 import process from 'node:process';
 import { app, dialog, Menu } from 'electron';
@@ -9,6 +9,12 @@ const { START_FAULT: fault, START_BOX: box } = process.env;
 dialog.showErrorBox = (title, content) => {
   writeFileSync(box, `${title}\n${content}`);
 };
+
+if (fault === 'never gets ready' || fault === 'never starts') {
+  writeFileSync(box, JSON.stringify({ pid: process.pid, profile: app.commandLine.getSwitchValue('user-data-dir') }));
+  app.whenReady = () => new Promise(() => undefined);
+}
+if (fault === 'never starts') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 
 if (fault === 'start throws') {
   Menu.setApplicationMenu = () => {

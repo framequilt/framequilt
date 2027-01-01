@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -191,3 +191,23 @@ test('stops the processes left in the group of an app whose main process has exi
     for (const orphan of orphans.filter(alive)) process.kill(orphan, 'SIGKILL');
   }
 });
+
+// The first never makes a window; the second hangs before Playwright can connect, so only what it printed is known.
+for (const [fault, limit, state] of [
+  ['never gets ready', /firstWindow: Timeout 30000ms/, /The app did not start[\s\S]*main process \d+: alive[\s\S]*processes of this app[\s\S]*main process output/],
+  ['never starts', /launch: Timeout 30000ms/, /Debugger listening on/],
+] as const) {
+  test(`says what the app was doing, stops it and removes its profile when it ${fault}`, async () => {
+    const box = test.info().outputPath('started.json');
+    const failure = await launch([], undefined, { preload: join(import.meta.dirname, 'start-breaker.js'), env: { START_FAULT: fault, START_BOX: box } }).then(
+      () => 'launched',
+      (error: unknown) => String(error),
+    );
+    expect(failure).toMatch(limit);
+    expect(failure).toMatch(state);
+    const { pid, profile } = JSON.parse(await readFile(box, 'utf8')) as { pid: number; profile: string };
+    await expect.poll(() => (process.platform === 'win32' ? [pid].filter(alive) : groupMembers(pid))).toEqual([]);
+    expect(profile).toContain('framequilt-e2e-');
+    await expect(access(profile)).rejects.toThrow('ENOENT');
+  });
+}
