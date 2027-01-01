@@ -6,7 +6,7 @@ import { addPictures, chooseDrawnFiles, drawFiles } from './images';
 import { holdKey } from './keys';
 import { close, editorStore, launch, type Launched } from './launch';
 import { canvasCorner, strayMove } from './pointer';
-import { expectPicture, settle, zoomSettled } from './settle';
+import { expectPicture, fieldParts, settle, zoomSettled } from './settle';
 
 let launched: Launched | undefined;
 
@@ -688,6 +688,8 @@ const overflowing = (page: Page): Promise<string[]> =>
       })
       .map((element) => `${element.className || element.tagName} ${element.textContent.slice(0, 30)}`);
   });
+// Inputs are left out above, as their scrollWidth does not count a placeholder.
+const cutFields = async (page: Page) => (await fieldParts(panel(page).locator('.number-box'), false)).filter(({ cut }) => cut.length > 0);
 
 for (const { name, area, content } of [
   { name: 'a 1100 by 700 window', area: undefined, content: undefined },
@@ -721,6 +723,7 @@ for (const { name, area, content } of [
       await page.emulateMedia({ colorScheme });
       await settle(page);
       expect(await overflowing(page), colorScheme).toEqual([]);
+      expect(await cutFields(page), colorScheme).toEqual([]);
       // Only the panel scrolls; the window never does.
       expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight), colorScheme).toBe(0);
     }
@@ -732,6 +735,39 @@ for (const { name, area, content } of [
       store.dispatch({ type: 'clearSelection' });
     });
     expect(await overflowing(page), 'two devices, one locked').toEqual([]);
+    expect(await cutFields(page), 'two devices, one locked').toEqual([]);
+
+    await (await editorStore(page)).evaluate((store) => {
+      const layers = store.getState().project.slides[0]?.layers.filter((layer) => layer.type === 'device') ?? [];
+      const screenshotAsset = layers.find((layer) => layer.screenshotAsset !== null)?.screenshotAsset ?? null;
+      layers.forEach(({ id }, at) => {
+        // A locked layer takes no other change together with its unlocking.
+        store.dispatch({ type: 'setLayerProps', layerIds: [id], patch: { locked: false } });
+        store.dispatch({
+          type: 'setLayerProps',
+          layerIds: [id],
+          patch: {
+            type: 'device',
+            deviceId: 'phone-6-9-island',
+            screenshotAsset,
+            screenshotScale: 1.5 + 0.5 * at,
+            screenshotOffset: { x: 50 * at, y: 50 * at },
+            tilt: { x: 10 * at, y: 10 * at },
+            glare: true,
+            glareStrength: 0.2 + 0.2 * at,
+            statusBar: { time: '9:41', battery: 50 + 10 * at, tone: 'light' },
+            frameShadow: true,
+            shadow: { colour: '#000000', blur: 10 * at, offsetX: 10 * at, offsetY: 10 * at },
+          },
+        });
+        store.dispatch({ type: 'resizeLayer', layerId: id, x: 200 * at, y: 200 * at, w: 400 + 200 * at, h: 800 + 400 * at });
+        store.dispatch({ type: 'rotateLayers', layerIds: [id], rotation: 10 * at });
+      });
+    });
+    const placeholders = () => panel(page).locator('.number-input').evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).placeholder));
+    await expect.poll(placeholders, 'every value differs').toEqual(Array.from({ length: 14 }, () => 'Mixed'));
+    expect(await overflowing(page), 'two devices that differ').toEqual([]);
+    expect(await cutFields(page), 'two devices that differ').toEqual([]);
   });
 }
 
