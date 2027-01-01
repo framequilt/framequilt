@@ -73,9 +73,10 @@ export const saveMenuItem = (state: EditorState, t: TFunction): MenuItem => {
 export const removeElement = ({ id, name }: SavedElement, t: TFunction): void => {
   removing.add(id);
   if (current) show(current);
-  void window.framequilt.removeElement({ id }).then((result) => {
+  const answer = window.framequilt.removeElement({ id }).catch(() => null);
+  void answer.then((result) => {
     removing.delete(id);
-    if (result.ok && 'elements' in result.value) {
+    if (result?.ok && 'elements' in result.value) {
       show(result.value);
       announce(t('announce.elementRemoved', { name }));
       return;
