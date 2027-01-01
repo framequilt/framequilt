@@ -809,27 +809,29 @@ for (const [name, overCap] of [
   });
 }
 
-test('opens the editor again on activate when it was closed while a drawing runs', async () => {
-  launched = await launch();
-  const { app, page } = launched;
-  const assets = await assetStore(page);
-  await watchDrawWindows(app);
-  void assets.evaluate((store, text) => store.add(new TextEncoder().encode(text)), neverEnds).catch(() => undefined);
-  await expect.poll(async () => (await drawWindowsLeft(app)).windows).toBe(1);
-  await app.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL().startsWith('file:'))
-      ?.close();
+for (const event of ['activate', 'second-instance'] as const) {
+  test(`opens the editor again on ${event} when it was closed while a drawing runs`, async () => {
+    launched = await launch();
+    const { app, page } = launched;
+    const assets = await assetStore(page);
+    await watchDrawWindows(app);
+    void assets.evaluate((store, text) => store.add(new TextEncoder().encode(text)), neverEnds).catch(() => undefined);
+    await expect.poll(async () => (await drawWindowsLeft(app)).windows).toBe(1);
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()
+        .find((window) => window.webContents.getURL().startsWith('file:'))
+        ?.close();
+    });
+    await expect.poll(() => page.isClosed()).toBe(true);
+    await app.evaluate(({ app: electronApp }, name) => {
+      electronApp.emit(name);
+    }, event);
+    // Not the next window event: the drawing's own window can be announced late, after the editor was closed.
+    const editor = (): Page | undefined => app.windows().find((window) => window.url().startsWith('file:'));
+    await expect.poll(() => editor() !== undefined).toBe(true);
+    await expect((editor() ?? page).getByRole('tablist')).toBeVisible();
   });
-  await expect.poll(() => page.isClosed()).toBe(true);
-  await app.evaluate(({ app: electronApp }) => {
-    electronApp.emit('activate');
-  });
-  // Not the next window event: the drawing's own window can be announced late, after the editor was closed.
-  const editor = (): Page | undefined => app.windows().find((window) => window.url().startsWith('file:'));
-  await expect.poll(() => editor() !== undefined).toBe(true);
-  await expect((editor() ?? page).getByRole('tablist')).toBeVisible();
-});
+}
 
 test('quits while a drawing runs and leaves no drawing process behind', async () => {
   launched = await launch();

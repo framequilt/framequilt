@@ -21,6 +21,8 @@ const appUrl = devServerUrl ?? pathToFileURL(rendererFile).href;
 const saveWindowDelayMs = 500;
 // A hung disk must not stop the app from quitting.
 const quitFlushLimitMs = 2000;
+// A window that waits for its first frame is hidden, and a page that never draws one must not leave the app running unseen.
+const showLimitMs = 10_000;
 
 let mainWindow: BrowserWindow | null = null;
 // Whether a text field in the page has focus, as the page last reported; the clipboard keys then belong to that field.
@@ -31,6 +33,13 @@ const textClipboard = { 'edit.cut': 'cut', 'edit.copy': 'copy', 'edit.paste': 'p
 
 const isTrustedSender = (event: IpcMainInvokeEvent): boolean =>
   event.senderFrame !== null && isAllowedNavigation(event.senderFrame.url, appUrl);
+
+// Without a window only this box tells the user, and a process left running would hold the instance lock against the next start.
+const giveUp = (error: unknown): void => {
+  console.error('The app could not start', error);
+  dialog.showErrorBox(t('error.start.title'), t('error.start.body'));
+  app.exit(1);
+};
 
 const createWindow = (store: SettingsStore): void => {
   const saved = store.get().window;
@@ -76,10 +85,19 @@ const createWindow = (store: SettingsStore): void => {
   window.on('resize', scheduleSave);
   window.on('close', saveWindowState);
 
-  window.once('ready-to-show', () => {
+  let shown = false;
+  const show = (): void => {
+    clearTimeout(showTimer);
+    shown = true;
     window.show();
+  };
+  const showTimer = setTimeout(show, showLimitMs);
+  window.once('ready-to-show', show);
+  window.webContents.once('render-process-gone', (_event, { reason }) => {
+    if (!shown) giveUp(new Error(`The page process ended before the window was shown: ${reason}`));
   });
   window.on('closed', () => {
+    clearTimeout(showTimer);
     mainWindow = null;
   });
   void window.loadURL(appUrl);
@@ -134,7 +152,10 @@ const start = async (): Promise<void> => {
     event.preventDefault();
     void Promise.all([store.flush(quitFlushLimitMs), savedElements.flush(quitFlushLimitMs)]).then(() => {
       flushed = true;
-      app.quit();
+      // Electron ignores a quit asked for while it still emits this event, which is when this runs if nothing was left to write.
+      setImmediate(() => {
+        app.quit();
+      });
     });
   });
 
@@ -190,9 +211,12 @@ const start = async (): Promise<void> => {
   createWindow(store);
   removeStaleFoldersTwice();
   // Not a count of windows: a hidden window drawing an SVG may be open while the editor is closed.
-  app.on('activate', () => {
+  const reopen = (): void => {
     if (!mainWindow) createWindow(store);
-  });
+  };
+  app.on('activate', reopen);
+  // The other instance has ended by itself, so without a window here the user would see none at all.
+  app.on('second-instance', reopen);
 };
 
 if (!app.requestSingleInstanceLock()) {
@@ -215,5 +239,5 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform !== 'darwin') app.quit();
   });
 
-  void app.whenReady().then(start);
+  void app.whenReady().then(start).catch(giveUp);
 }

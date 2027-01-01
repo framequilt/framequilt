@@ -1,8 +1,10 @@
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { fitWindowBounds, minWindowSize } from '../../src/main/window-bounds';
 import type { Settings } from '../../src/shared/ipc';
+import en from '../../src/shared/locales/en.json' with { type: 'json' };
 import { close, launch, type Launched } from './launch';
 
 let launched: Launched | undefined;
@@ -37,4 +39,27 @@ test('restores the saved window bounds after a relaunch', async () => {
   expect(expected).not.toEqual(fitWindowBounds(undefined, displays.workAreas, displays.primary));
   const restored = await launched.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getNormalBounds());
   expect(restored).toEqual(expected);
+});
+
+const startBreaker = join(import.meta.dirname, 'start-breaker.js');
+
+for (const fault of ['start throws', 'page process ends']) {
+  test(`says that it could not start, and ends, when the ${fault} before the window is shown`, async () => {
+    const userData = await realpath(await mkdtemp(join(tmpdir(), 'framequilt-e2e-')));
+    const box = join(userData, 'error-box.txt');
+    try {
+      await expect(launch([], userData, { preload: startBreaker, env: { START_FAULT: fault, START_BOX: box } })).rejects.toThrow(/closed|crashed/);
+      await expect.poll(() => readFile(box, 'utf8').catch(() => '')).toBe(`${en['error.start.title']}\n${en['error.start.body']}`);
+    } finally {
+      await rm(userData, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+}
+
+test('shows the window after a while when its first frame never comes', async () => {
+  launched = await launch([], undefined, { preload: startBreaker, env: { START_FAULT: 'no first frame' } });
+  const { app } = launched;
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible()), { timeout: 20_000 }).toBe(true);
+  // Without this, a window shown by its first frame would pass as well.
+  expect(await app.evaluate(() => Reflect.get(globalThis, 'firstFrameHeld') as unknown)).toBe(true);
 });

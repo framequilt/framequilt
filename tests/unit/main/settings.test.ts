@@ -4,11 +4,16 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { writeFileAtomic } from '../../../src/main/atomic-write';
 import { createHandler } from '../../../src/main/ipc';
-import { createSettingsStore, defaultSettings } from '../../../src/main/settings';
+import { createSettingsStore, defaultSettings, type SettingsStore } from '../../../src/main/settings';
 
 vi.mock('../../../src/main/atomic-write', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/main/atomic-write')>();
   return { writeFileAtomic: vi.fn(actual.writeFileAtomic) };
+});
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, readFile: vi.fn(actual.readFile) };
 });
 
 describe('settings store', () => {
@@ -76,6 +81,32 @@ describe('settings store', () => {
     expect(store.get()).toEqual({ appearance: 'dark', language: 'en' });
     expect((await stat(file)).mtimeMs).toBe(before.mtimeMs);
     expect((await stat(file)).isDirectory()).toBe(before.isDirectory());
+  });
+
+  it('starts from defaults and leaves the file alone when the read takes too long, also once it answers', async () => {
+    const saved = JSON.stringify({ appearance: 'dark', language: 'fr' });
+    await writeFile(file, saved);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let answer: (text: string) => void = () => undefined;
+    vi.mocked(readFile).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    let store: SettingsStore | undefined;
+    void createSettingsStore(file).then((made) => {
+      store = made;
+    });
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(store).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store?.get()).toEqual(defaultSettings);
+    expect(logged).toHaveBeenCalled();
+    answer(saved);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await store?.set({ appearance: 'light' })).toEqual({ appearance: 'light', language: 'en' });
+    expect(await readFile(file, 'utf8')).toBe(saved);
   });
 
   it('stops waiting for a write that never settles once the flush limit passes', async () => {

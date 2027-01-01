@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -45,6 +45,15 @@ test('starts in English when the page cannot read the settings', async () => {
   await page.reload();
   await expect(page.getByRole('tab', { name: 'Themes' })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+});
+
+// Such a session saves nothing, so nothing is left to wait for when the app quits.
+test('opens and quits when the settings file cannot be read', async () => {
+  const userData = await realpath(await mkdtemp(join(tmpdir(), 'framequilt-e2e-')));
+  await mkdir(join(userData, 'settings.json'));
+  const unsaved = await launch([], userData);
+  await expect(unsaved.page.getByRole('tab', { name: 'Themes' })).toBeVisible();
+  await close(unsaved);
 });
 
 test('keeps an element whose save is still being written when the app quits', async () => {

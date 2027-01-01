@@ -58,6 +58,8 @@
   "action.help.shortcuts": "Keyboard Shortcuts",
   "error.invalidPayload": "The app sent a request it could not understand. Please try again.",
   "error.internal": "Something went wrong. Please try again.",
+  "error.start.title": "Framequilt could not start",
+  "error.start.body": "Open the app again. If this message comes back, restart your computer.",
   "app.name": "Framequilt",
   "app.version": "Version {{version}}",
   "shell.sections": "Sections",
