@@ -1,5 +1,5 @@
 import { writeFile } from 'node:fs/promises';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 /** Resolves after two animation frames, once the page has laid out and painted the last change. */
 export const settle = (page: Page) =>
@@ -12,6 +12,41 @@ export const settle = (page: Page) =>
           });
         });
       }),
+  );
+
+/** The interface fonts that the fit tests run with. The wide one stands in for the widest system fonts, as their widths differ between systems. */
+export const interfaceFonts = [
+  { font: undefined, suffix: '' },
+  { font: "'Arial Black', monospace", suffix: ', in a wide font' },
+] as const;
+
+export const setInterfaceFont = (page: Page, font: string | undefined): Promise<void> =>
+  page.evaluate((family) => {
+    if (family !== undefined) document.documentElement.style.setProperty('--font-ui', family);
+  }, font);
+
+/** The width of the shown text, or of the placeholder, of each number field against its box, and the place of each part. In a `wide`
+ * font a label may be cut where it does not fit beside the shown value; only then may a field also move. */
+export const fieldParts = (fields: Locator, wide: boolean) =>
+  fields.evaluateAll((boxes, wide) =>
+    boxes.map((box) => {
+      const [label, input] = [box.querySelector('label'), box.querySelector('input')];
+      if (!label || !input) throw new Error('no field');
+      const text = document.createElement('span');
+      text.textContent = input.value || input.placeholder;
+      const { font, fontVariantNumeric } = getComputedStyle(input, input.value ? null : '::placeholder');
+      Object.assign(text.style, { position: 'absolute', whiteSpace: 'pre', font, fontVariantNumeric });
+      box.append(text);
+      const needed = text.getBoundingClientRect().width;
+      text.remove();
+      const unit = box.querySelector('.number-unit')?.getBoundingClientRect().width ?? 0;
+      const tight = wide && label.scrollWidth + needed + unit > box.clientWidth;
+      // An input that is as wide as its text has a fraction of a pixel that clientWidth rounds away.
+      const room = wide ? input.getBoundingClientRect().width + 0.1 : input.clientWidth;
+      const places = [...box.children].map((part) => [part.getBoundingClientRect().left, part.getBoundingClientRect().width]);
+      return { name: label.textContent, cut: [...(!tight && label.scrollWidth > label.clientWidth ? ['label'] : []), ...(needed > room ? [input.value || input.placeholder] : [])], places: tight ? null : places };
+    }),
+    wide,
   );
 
 /** Waits until the current slide's picture is drawn for the zoom shown; until then it is a scaled copy whose box still changes by a fraction of a pixel. */

@@ -5,7 +5,7 @@ import { pauseClock } from './clock';
 import { addPictures } from './images';
 import { holdKey } from './keys';
 import { close, editorStore, launch, type Launched } from './launch';
-import { settle } from './settle';
+import { interfaceFonts, setInterfaceFont, settle } from './settle';
 
 let launched: Launched | undefined;
 
@@ -1009,6 +1009,12 @@ const overflowing = (page: Page) =>
       .map((node) => `${node.tagName.toLowerCase()}.${node.className} ${node.textContent}`.slice(0, 80));
   });
 
+// The values of number fields that are wider than the room their field gives them.
+const cutValues = (page: Page) =>
+  panel(page)
+    .locator('.number-input')
+    .evaluateAll((inputs) => inputs.filter((input) => input.scrollWidth > input.clientWidth).map((input) => `${input.ariaLabel ?? ''} ${(input as HTMLInputElement).value}`));
+
 const everyStyle = async (page: Page, label: string): Promise<void> => {
   for (const theme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme: theme });
@@ -1016,6 +1022,7 @@ const everyStyle = async (page: Page, label: string): Promise<void> => {
       await panel(page).getByRole('radio', { name: style, exact: true }).check();
       await settle(page);
       expect(await overflowing(page), `${label}, ${theme}, ${style}`).toEqual([]);
+      expect(await cutValues(page), `${label}, ${theme}, ${style}`).toEqual([]);
     }
   }
 };
@@ -1050,22 +1057,43 @@ for (const { name, area } of windows) {
   });
 }
 
-test('fits every style with text tokens at 110 % and a page 640 px high', async () => {
-  launched = await launch();
-  const { app, page } = launched;
-  await app.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0]?.setSize(1100, 640);
-  });
-  await page.evaluate(() => {
-    const root = document.documentElement;
-    for (const token of ['--text-xs', '--text-sm', '--text-md', '--text-lg']) {
-      const size = parseFloat(getComputedStyle(root).getPropertyValue(token));
-      root.style.setProperty(token, `${String(size * 1.1)}px`);
+for (const { font, suffix } of interfaceFonts) {
+  test(`fits every style with text tokens at 110 % and a page 640 px high${suffix}`, async () => {
+    launched = await launch();
+    const { app, page } = launched;
+    await setInterfaceFont(page, font);
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.setSize(1100, 640);
+    });
+    await page.evaluate(() => {
+      const root = document.documentElement;
+      for (const token of ['--text-xs', '--text-sm', '--text-md', '--text-lg']) {
+        const size = parseFloat(getComputedStyle(root).getPropertyValue(token));
+        root.style.setProperty(token, `${String(size * 1.1)}px`);
+      }
+    });
+    await open(page);
+    await everyStyle(page, '110 %');
+    const filled: string[] = [];
+    for (const style of ['Solid', 'Gradient', 'Radial', 'Mesh', 'Image', 'Pattern']) {
+      await panel(page).getByRole('radio', { name: style, exact: true }).check();
+      if (style === 'Image') {
+        await panel(page).getByTestId('background-image-file').setInputFiles({ name: 'p.png', mimeType: 'image/png', buffer: Buffer.from(tinyPng, 'base64') });
+        await expect(panel(page).getByRole('spinbutton')).not.toHaveCount(1);
+      }
+      for (const field of await panel(page).getByRole('spinbutton').all()) {
+        const [least, greatest] = [await field.getAttribute('aria-valuemin'), await field.getAttribute('aria-valuemax')];
+        const longest = [least ?? '', greatest ?? ''].sort((a, b) => b.length - a.length)[0] ?? '';
+        await field.fill(longest);
+        await field.press('Enter');
+        await expect(field).toHaveValue(longest);
+        filled.push(`${style}: ${(await field.getAttribute('aria-label')) ?? ''} ${longest}`);
+      }
+      expect.soft(await cutValues(page), `longest values, ${style}`).toEqual([]);
     }
+    expect(filled).toEqual(expect.arrayContaining(['Gradient: Stop 1 position 100', 'Radial: Centre X 100', 'Mesh: Glow X 100', 'Image: Position X 100', 'Pattern: Pattern scale 1000']));
   });
-  await open(page);
-  await everyStyle(page, '110 %');
-});
+}
 
 // Each action of the section is one step: one undo gives back the project from before it, one redo the project after it.
 test('undoes and redoes each target change in one step, also from inside a panorama', async () => {

@@ -1437,9 +1437,9 @@ select {
   border-color: var(--focus-ring);
 }
 
-/* The label is the drag handle: dragging it sideways changes the value. A long one is cut before the value is, as the field gives the value its least width. */
+/* The label is the drag handle: dragging it sideways changes the value. When the two do not fit together, the label gives way first; only a draft too long for the whole field scrolls in the input. */
 .number-label {
-  flex: 0 1 auto;
+  flex: 0 10000 auto;
   min-width: 24px;
   overflow: hidden;
   padding-inline: var(--space-1) 6px;
@@ -1453,7 +1453,9 @@ select {
 }
 
 .number-input {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  field-sizing: content;
   height: 100%;
   padding: 0;
   border: 0;
@@ -1750,7 +1752,7 @@ select {
 
 .colour-channels .number-field {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr);
+  grid-template-columns: 98px minmax(0, 1fr);
   align-items: center;
   gap: var(--space-1);
 }

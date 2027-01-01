@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { i18n } from 'i18next';
 import en from '../../src/shared/locales/en.json' with { type: 'json' };
 import { type Bridge, close, launch, type Launched } from './launch';
-import { settle } from './settle';
+import { fieldParts, interfaceFonts, setInterfaceFont, settle } from './settle';
 
 let launched: Launched | undefined;
 
@@ -163,58 +163,68 @@ test('starts a right-to-left page in the saved language and fits it in the small
 });
 
 for (const [width, height] of [[1100, 700], [1440, 900]] as const) {
-  test(`shows every label and value of the inspector whole at ${String(width)} x ${String(height)}, and moves nothing while a value is typed`, async () => {
-    launched = await launch();
-    const { app, page } = launched;
-    await app.evaluate(({ BrowserWindow }, size) => {
-      BrowserWindow.getAllWindows()[0]?.setSize(...size);
-    }, [width, height] as [number, number]);
-    await expect.poll(() => page.evaluate(() => window.outerWidth)).toBe(width);
-    await page.getByRole('tab', { name: 'Elements' }).click();
-    await page.getByRole('button', { name: 'Rectangle' }).click();
-    const inspector = page.getByRole('complementary', { name: 'Inspector' });
-    const field = (name: string) => inspector.getByRole('spinbutton', { name, exact: true });
-    // The width of the shown text, or of the placeholder, against its box, and the place of each part.
-    const parts = () =>
-      inspector.locator('.number-box').evaluateAll((boxes) =>
-        boxes.map((box) => {
-          const [label, input] = [box.querySelector('label'), box.querySelector('input')];
-          if (!label || !input) throw new Error('no field');
-          const text = document.createElement('span');
-          text.textContent = input.value || input.placeholder;
-          const { font, fontVariantNumeric } = getComputedStyle(input, input.value ? null : '::placeholder');
-          Object.assign(text.style, { position: 'absolute', whiteSpace: 'pre', font, fontVariantNumeric });
-          box.append(text);
-          const needed = text.getBoundingClientRect().width;
-          text.remove();
-          const places = [...box.children].map((part) => [part.getBoundingClientRect().left, part.getBoundingClientRect().width]);
-          return { name: label.textContent, cut: [...(label.scrollWidth > label.clientWidth ? ['label'] : []), ...(needed > input.clientWidth ? [input.value || input.placeholder] : [])], places };
-        }),
-      );
-    const check = async (state: string) => {
-      const found = await parts();
-      expect(found.length, state).toBeGreaterThanOrEqual(6);
-      expect(found.filter(({ cut }) => cut.length > 0), state).toEqual([]);
-      return found.map(({ places }) => places);
-    };
-    const plain = await check('plain values');
-    const longest = { 'X position': '-100000', 'Y position': '-100000', Width: '100000', Height: '100000', Rotation: '-179.9', Opacity: '100' };
-    for (const [name, value] of Object.entries(longest)) {
-      await field(name).fill(value);
-      expect(await check(`${name} typed`)).toEqual(plain);
-      await field(name).press('Enter');
-      await expect(field(name)).toHaveValue(value);
-    }
-    expect(await check('longest values')).toEqual(plain);
+  for (const { font, suffix } of interfaceFonts) {
+    test(`shows every label and value of the inspector whole at ${String(width)} x ${String(height)}, and moves nothing while a value is typed${suffix}`, async () => {
+      launched = await launch();
+      const { app, page } = launched;
+      await setInterfaceFont(page, font);
+      await app.evaluate(({ BrowserWindow }, size) => {
+        BrowserWindow.getAllWindows()[0]?.setSize(...size);
+      }, [width, height] as [number, number]);
+      await expect.poll(() => page.evaluate(() => window.outerWidth)).toBe(width);
+      await page.getByRole('tab', { name: 'Elements' }).click();
+      await page.getByRole('button', { name: 'Rectangle' }).click();
+      const inspector = page.getByRole('complementary', { name: 'Inspector' });
+      const field = (name: string) => inspector.getByRole('spinbutton', { name, exact: true });
+      const parts = () => fieldParts(inspector.locator('.number-box'), font !== undefined);
+      const still = (places: unknown[], now: unknown[]) => places.map((place, at) => now[at] && place);
+      const check = async (state: string) => {
+        const found = await parts();
+        expect(found.length, state).toBeGreaterThanOrEqual(6);
+        expect(found.filter(({ cut }) => cut.length > 0), state).toEqual([]);
+        return found.map(({ places }) => places);
+      };
+      const plain = await check('plain values');
+      expect(plain, 'ordinary values fit beside their labels').not.toContain(null);
+      const drafts = [['X position', '1234.56789'], ['X position', '100000 px'], ['Y position', '-100000.123456789012'], ['Rotation', '-179.91234']] as const;
+      // A draft scrolls in its input only once the label has given all its room but the least width of 24 px.
+      const draftFit = (name: string) =>
+        field(name).evaluate((input) => {
+          const box = input.closest('.number-box');
+          const label = box?.querySelector('label')?.getBoundingClientRect().width ?? 0;
+          return {
+            outside: box && box.scrollWidth - box.clientWidth,
+            unitAt: box?.querySelector('.number-unit')?.getBoundingClientRect().left,
+            cutBeforeLabel: input.scrollWidth > input.clientWidth && label > 25,
+          };
+        });
+      for (const [name, draft] of drafts) {
+        const before = await draftFit(name);
+        await field(name).fill(draft);
+        expect.soft(await draftFit(name), `${name}, draft ${draft}`).toEqual({ ...before, outside: 0, cutBeforeLabel: false });
+        await field(name).press('Escape');
+      }
+      const longest = { 'X position': '-100000', 'Y position': '-100000', Width: '100000', Height: '100000', Rotation: '-179.9', Opacity: '100' };
+      for (const [name, value] of Object.entries(longest)) {
+        await field(name).fill(value);
+        const typed = await check(`${name} typed`);
+        expect(typed).toEqual(still(plain, typed));
+        await field(name).press('Enter');
+        await expect(field(name)).toHaveValue(value);
+      }
+      const filled = await check('longest values');
+      expect(filled).toEqual(still(plain, filled));
 
-    await page.getByRole('button', { name: 'Ellipse' }).click();
-    await field('Opacity').fill('40');
-    await field('Opacity').press('Enter');
-    await field('Opacity').blur();
-    await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+a`);
-    for (const name of Object.keys(longest)) await expect(field(name)).toHaveAttribute('placeholder', 'Mixed');
-    expect(await check('mixed values')).toEqual(plain);
-  });
+      await page.getByRole('button', { name: 'Ellipse' }).click();
+      await field('Opacity').fill('40');
+      await field('Opacity').press('Enter');
+      await field('Opacity').blur();
+      await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+a`);
+      for (const name of Object.keys(longest)) await expect(field(name)).toHaveAttribute('placeholder', 'Mixed');
+      const mixed = await check('mixed values');
+      expect(mixed).toEqual(still(plain, mixed));
+    });
+  }
 }
 
 test('numbers the slides and the rulers in the digits of the saved language', async () => {

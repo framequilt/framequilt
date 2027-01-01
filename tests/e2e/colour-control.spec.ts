@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { pauseClock } from './clock';
 import { canvasCorner, strayMove } from './pointer';
 import { type Bridge, close, editorStore, launch, type Launched } from './launch';
+import { fieldParts } from './settle';
 
 let launched: Launched | undefined;
 
@@ -415,6 +416,40 @@ test('keeps the drag labels beside the colour sliders at least 24 px wide', asyn
   const widths = await popover(page, 'Fill').locator('.number-label').evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().width));
   expect(widths.length).toBe(4);
   for (const width of widths) expect(width).toBeGreaterThanOrEqual(24);
+});
+
+test('keeps the word Mixed and the unit inside each channel field with text tokens at 110 %', async () => {
+  launched = await launch();
+  const { page } = launched;
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    for (const token of ['--text-xs', '--text-sm']) root.style.setProperty(token, `${String(parseFloat(getComputedStyle(root).getPropertyValue(token)) * 1.1)}px`);
+  });
+  await addShapes(page, 'Rectangle', 'Ellipse');
+  await page.keyboard.press(`${mod}+a`);
+  await openByKeyboard(page, 'Fill');
+  await expect(popover(page, 'Fill').getByRole('spinbutton', { name: 'Alpha' })).toHaveAttribute('placeholder', 'Mixed');
+  const fields = await popover(page, 'Fill').locator('.number-box').evaluateAll((boxes) =>
+    boxes.map((box) => {
+      const input = box.querySelector('input');
+      return { outside: box.scrollWidth - box.clientWidth, cut: input ? input.scrollWidth - input.clientWidth : null };
+    }),
+  );
+  expect(fields).toEqual(Array.from({ length: 4 }, () => ({ outside: 0, cut: 0 })));
+  // scrollWidth does not count a placeholder, so the shown text is measured too. A label may give way to it here, as in a wide font.
+  const shown = await fieldParts(popover(page, 'Fill').locator('.number-box'), true);
+  expect(shown.filter(({ cut }) => cut.length > 0)).toEqual([]);
+  const alpha = popover(page, 'Fill').getByRole('spinbutton', { name: 'Alpha' });
+  const unit = () =>
+    alpha.evaluate((input) => {
+      const box = input.closest('.number-box');
+      return { outside: box && box.scrollWidth - box.clientWidth, left: box?.querySelector('.number-unit')?.getBoundingClientRect().left };
+    });
+  const before = await unit();
+  for (const draft of ['99.9999', '99.999999']) {
+    await alpha.fill(draft);
+    expect.soft(await unit(), `draft ${draft}`).toEqual({ ...before, outside: 0 });
+  }
 });
 
 test('offers the brand colours once each, by name and keyboard, and a pick is one undo step', async () => {

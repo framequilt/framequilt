@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { normaliseRotation } from '../../../src/renderer/state/tree';
-import { clampTo, dragTo, wheelStep, formatNumber, parseNumber, sharedValue, sliderValueAt, stepBy, valueWidth, type NumberRange } from '../../../src/renderer/number-field';
+import { clampTo, dragTo, wheelStep, formatNumber, parseNumber, sharedValue, sliderValueAt, stepBy, type NumberRange } from '../../../src/renderer/number-field';
 
 const range: NumberRange = { min: -100, max: 100, step: 1, precision: 0 };
 const fine: NumberRange = { min: 0, max: 1, step: 0.01, precision: 2 };
@@ -64,17 +64,6 @@ describe('number field logic', () => {
     [308, 0],
   ])('reads x %s on a right-to-left slider from 0 to 100 as %s', (x, expected) => {
     expect(sliderValueAt(x, { left: 100, width: 216 }, 16, { min: 0, max: 100, step: 1 }, true)).toBe(expected);
-  });
-
-  it.each([
-    ['-180.0', turn, false, 5.25],
-    ['-100', range, false, 3.75],
-    ['-100000', { ...range, min: -100_000, max: 100_000 }, false, 6.75],
-    ['100', { ...range, min: 0 }, false, 3],
-    ['the word for mixed values', { ...range, min: 0 }, true, 4.5],
-    ['-100000 typed over the word for mixed values', { ...range, min: -100_000, max: 100_000 }, true, 6.75],
-  ])('keeps room for %s', (_longest, given, mixed, width) => {
-    expect(valueWidth(given, mixed)).toBe(width);
   });
 
   it('steps a fractional range by its own step without float noise', () => {
