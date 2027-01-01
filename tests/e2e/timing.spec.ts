@@ -290,17 +290,50 @@ test('keeps the editor answering and its memory low while any file is added, wha
   }
 });
 
-// Every thumbnail the store decodes goes through this function of the page.
-const countDecodes = async (page: Page): Promise<() => Promise<number>> => {
-  await page.evaluate(() => {
+type WorkLog = { decodes: { at: number; ms: number }[]; tasks: number[] };
+
+// Every thumbnail the store decodes goes through `createImageBitmap` of the page. During a scroll this only adds to two lists; all sums come after it.
+const logWork = async (page: Page): Promise<() => Promise<WorkLog>> => {
+  const log = await page.evaluateHandle(() => {
+    const work: WorkLog = { decodes: [], tasks: [] };
     const decode = window.createImageBitmap.bind(window) as (...args: unknown[]) => Promise<ImageBitmap>;
-    const counted = (...args: unknown[]) => {
-      performance.mark('decode');
-      return decode(...args);
+    const logged = (...args: unknown[]) => {
+      const entry = { at: performance.now(), ms: NaN };
+      work.decodes.push(entry);
+      const bitmap = decode(...args);
+      const settled = (): void => { entry.ms = performance.now() - entry.at; };
+      bitmap.then(settled, settled);
+      return bitmap;
     };
-    Object.assign(window, { createImageBitmap: counted });
+    Object.assign(window, { createImageBitmap: logged });
+    new PerformanceObserver((list) => { for (const { duration } of list.getEntries()) work.tasks.push(duration); }).observe({ type: 'longtask' });
+    return work;
   });
-  return () => page.evaluate(() => performance.getEntriesByName('decode').length);
+  // Gives what was logged since the last call. The wait lets the last decodes settle and the observer report the last tasks.
+  return () =>
+    log.evaluate(async (work) => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return { decodes: work.decodes.splice(0), tasks: work.tasks.splice(0) };
+    });
+};
+
+const gaps = (times: number[]): number[] => times.slice(1).map((at, index) => at - (times[index] ?? at));
+
+// `times` are the starts of the frames. A decode counts for the frame in which it was asked for, and its time runs until the picture is there.
+const workLine = (times: number[], { decodes, tasks }: WorkLog): string => {
+  const during = decodes.filter(({ at }) => at >= (times[0] ?? 0) && at < (times.at(-1) ?? 0));
+  const waits = during.map(({ ms }) => ms).filter((ms) => !Number.isNaN(ms));
+  const withDecode: number[] = [];
+  const without: number[] = [];
+  for (const [index, frame] of gaps(times).entries()) {
+    const start = times[index] ?? 0;
+    (during.some(({ at }) => at >= start && at < start + frame) ? withDecode : without).push(frame);
+  }
+  const group = (frames: number[]): string => (frames.length === 0 ? '0' : `${String(frames.length)} (median ${percentile(frames, 0.5).toFixed(1)} ms)`);
+  return (
+    `decodes ${String(during.length)}, ms in decodes ${waits.reduce((sum, ms) => sum + ms, 0).toFixed(0)}, longest ${Math.max(0, ...waits).toFixed(1)}; ` +
+    `long tasks ${String(tasks.length)}, longest ${Math.max(0, ...tasks).toFixed(0)} ms; frames with a decode ${group(withDecode)}, without ${group(without)}`
+  );
 };
 
 // Moves the library to where a second scroll meets tiles that are not decoded, as the first did, and waits for 5 s without work: no task over
@@ -362,26 +395,26 @@ test('scrolls a library of 1000 images within the frame budget', async () => {
           times.push(time);
           body.scrollTop += 90;
           if (time - (times[0] ?? time) < 2500) requestAnimationFrame(step);
-          else resolve(times.slice(1).map((at, index) => at - (times[index] ?? at)));
+          else resolve(times);
         };
         requestAnimationFrame(step);
       }),
   );
-  const decodes = await countDecodes(page);
+  const work = await logWork(page);
   await printBusiest('before the scroll of the library');
-  const decodesBefore = await decodes();
-  const frames = await scroll();
-  const decodesFirst = (await decodes()) - decodesBefore;
+  const times = await scroll();
+  const frames = gaps(times);
+  const firstWork = workLine(times, await work());
   const sorted = [...frames].sort((a, b) => a - b);
   const share = (part: number) => sorted[Math.min(sorted.length - 1, Math.floor(part * sorted.length))] ?? 0;
-  console.log(`library of 1000 images, scroll frame ms over ${String(frames.length)} frames: median ${share(0.5).toFixed(1)}, 95th percentile ${share(0.95).toFixed(1)}, worst ${share(1).toFixed(1)}; decodes ${String(decodesFirst)}; load average ${loadavg().map((value) => value.toFixed(2)).join(' ')}`);
+  console.log(`library of 1000 images, scroll frame ms over ${String(frames.length)} frames: median ${share(0.5).toFixed(1)}, 95th percentile ${share(0.95).toFixed(1)}, worst ${share(1).toFixed(1)}; ${firstWork}; load average ${loadavg().map((value) => value.toFixed(2)).join(' ')}`);
   await printBusiest('after the scroll of the library');
   // Taken before the assertions, so a failed run has it too. Only printed: as many decodes for each frame, but long after the import. A faster
   // second scroll points to work left from the import, but is no proof: the first one also warms up the graphics process.
   const rest = await restLibrary(page);
-  const decodesRested = await decodes();
+  await work();
   const again = await scroll();
-  console.log(`${frameLine('library of 1000 images, second scroll', again)}; decodes ${String((await decodes()) - decodesRested)}; ${rest}`);
+  console.log(`${frameLine('library of 1000 images, second scroll', gaps(again))}; ${workLine(again, await work())}; ${rest}`);
   expect(frames.length).toBeGreaterThan(perfLimit(60, 'frames'));
   expect(share(0.95)).toBeLessThan(perfLimit(16.7, 'time'));
 });
