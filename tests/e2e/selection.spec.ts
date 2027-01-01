@@ -796,11 +796,12 @@ test('holds 60 frames per second while dragging a layer on ten slides with image
   const picture = await canvas.evaluate((node: HTMLCanvasElement) => `${String(node.width)} x ${String(node.height)}`);
   const rendersBefore = Number(await canvas.getAttribute('data-renders'));
 
-  // Frame intervals, and for each preview frame the time from the frame callback to the copy onto the visible canvas.
+  // Frame intervals, for each preview frame the time from the frame callback to the copy onto the visible canvas, and the pictures decoded.
   await page.evaluate(() => {
-    const record = window as unknown as { frameTimes: number[]; drawTimes: number[]; recording: boolean };
+    const record = window as unknown as { frameTimes: number[]; drawTimes: number[]; decodes: number; recording: boolean };
     record.frameTimes = [];
     record.drawTimes = [];
+    record.decodes = 0;
     record.recording = true;
     let frameStart = 0;
     const request = window.requestAnimationFrame.bind(window);
@@ -815,6 +816,12 @@ test('holds 60 frames per second while dragging a layer on ten slides with image
       copy.apply(this, args);
       if (record.recording) record.drawTimes.push(performance.now() - frameStart);
     } as typeof copy;
+    const decode = window.createImageBitmap.bind(window) as (...args: unknown[]) => Promise<ImageBitmap>;
+    const counted = (...args: unknown[]) => {
+      if (record.recording) record.decodes += 1;
+      return decode(...args);
+    };
+    Object.assign(window, { createImageBitmap: counted });
     const loop = (time: number): void => {
       record.frameTimes.push(time);
       if (record.recording) request(loop);
@@ -834,18 +841,19 @@ test('holds 60 frames per second while dragging a layer on ten slides with image
     await nextFrame(page);
   }
   await page.mouse.up();
-  const { frames, draws } = await page.evaluate(() => {
-    const record = window as unknown as { frameTimes: number[]; drawTimes: number[]; recording: boolean };
+  const { frames, draws, decodes } = await page.evaluate(() => {
+    const record = window as unknown as { frameTimes: number[]; drawTimes: number[]; decodes: number; recording: boolean };
     record.recording = false;
-    return { frames: record.frameTimes.slice(1).map((time, index) => time - (record.frameTimes[index] ?? time)), draws: record.drawTimes };
+    return { frames: record.frameTimes.slice(1).map((time, index) => time - (record.frameTimes[index] ?? time)), draws: record.drawTimes, decodes: record.decodes };
   });
   const percentile = (values: number[], share: number) => {
     const sorted = [...values].sort((a, b) => a - b);
     return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? 0;
   };
   const stats = (values: number[]) => `median ${percentile(values, 0.5).toFixed(1)}, 95th percentile ${percentile(values, 0.95).toFixed(1)}, worst ${percentile(values, 1).toFixed(1)}`;
+  const longest = [...frames].sort((a, b) => b - a).slice(0, 6).map((gap) => gap.toFixed(0)).join(', ');
   const renders = Number(await canvas.getAttribute('data-renders')) - rendersBefore;
-  console.log(`heavy drag, picture ${picture} px: frame ms over ${String(frames.length)} frames: ${stats(frames)}; renderSlide and copy ms over ${String(draws.length)} draws: ${stats(draws)}; pointer moves ${String(moves)}, slide renders ${String(renders)}`);
+  console.log(`heavy drag, picture ${picture} px: frame ms over ${String(frames.length)} frames: ${stats(frames)}; renderSlide and copy ms over ${String(draws.length)} draws: ${stats(draws)}; pointer moves ${String(moves)}, slide renders ${String(renders)}, pictures decoded ${String(decodes)}; longest frames ${longest} ms`);
   // Frame times step by 0.1 ms, so one sixtieth of a second reads 16.6 to 16.8; a missed frame reads 25 or more.
   const frameLimit = perfLimit(16.9, 'time');
   expect(percentile(frames, 0.5)).toBeLessThan(frameLimit);
