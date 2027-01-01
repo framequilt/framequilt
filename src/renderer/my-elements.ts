@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next';
 import { useEffect, useSyncExternalStore } from 'react';
 import type { SavedElement, SavedElements } from '../shared/ipc';
-import type { Layer } from '../shared/model/types';
+import type { Id, Layer } from '../shared/model/types';
 import { announce, notify } from './announce';
 import type { MenuItem } from './canvas/ContextMenu';
 import { clipOf } from './clipboard';
@@ -11,8 +11,10 @@ import type { EditorStore } from './state/store';
 // The list main last gave, null until its first answer. Here and not in the tab, because a layer is also saved from other places.
 let current: SavedElements | null = null;
 const listeners = new Set<() => void>();
+// Removals main has not answered yet. An answer to an earlier call still lists these elements; shown, they would take the focus and then drop it.
+const removing = new Set<Id>();
 const show = (next: SavedElements): void => {
-  current = next;
+  current = 'elements' in next ? { ...next, elements: next.elements.filter(({ id }) => !removing.has(id)) } : next;
   for (const listener of listeners) listener();
 };
 const subscribe = (listener: () => void): (() => void) => {
@@ -69,8 +71,10 @@ export const saveMenuItem = (state: EditorState, t: TFunction): MenuItem => {
 
 /** Takes the element off the list at once; when main cannot remove it, the list is read again. */
 export const removeElement = ({ id, name }: SavedElement, t: TFunction): void => {
-  if (current && 'elements' in current) show({ ...current, elements: current.elements.filter((element) => element.id !== id) });
+  removing.add(id);
+  if (current) show(current);
   void window.framequilt.removeElement({ id }).then((result) => {
+    removing.delete(id);
     if (result.ok && 'elements' in result.value) {
       show(result.value);
       announce(t('announce.elementRemoved', { name }));

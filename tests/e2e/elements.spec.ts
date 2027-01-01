@@ -5,7 +5,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import type { BadgeLayer, ElementLayer, Layer, Project, ShapeLayer } from '../../src/shared/model/types';
 import { pauseClock } from './clock';
 import { holdKey } from './keys';
-import { close, editorStore, launch, type Launched } from './launch';
+import { close, editorStore, launch, type Launched, type LaunchOptions } from './launch';
 import { expectPicture, settle, zoomSettled } from './settle';
 
 let launched: Launched | undefined;
@@ -951,13 +951,13 @@ const save = async (page: Page, name: string): Promise<void> => {
   await expect(announcement(page)).toHaveText(`${name} saved to Stickers.`);
 };
 /** Starts the app on a new profile whose file of saved elements holds `content`. */
-const launchWith = async (content: string, args: string[] = []): Promise<{ page: Page; file: string }> => {
+const launchWith = async (content: string, args: string[] = [], options?: LaunchOptions): Promise<{ app: ElectronApplication; page: Page; file: string }> => {
   const userData = await realpath(await mkdtemp(join(tmpdir(), 'framequilt-e2e-')));
   await mkdir(join(userData, 'elements'));
   const file = join(userData, 'elements', 'mine.json');
   await writeFile(file, content);
-  launched = await launch(args, userData);
-  return { page: launched.page, file };
+  launched = await launch(args, userData, options);
+  return { app: launched.app, page: launched.page, file };
 };
 const savedStar = { id: '00000000-0000-4000-8000-000000000001', name: 'Star', type: 'shape', kind: 'star', fill: '#E8590C', x: 0, y: 0, w: 528, h: 502, rotation: 0, opacity: 1, locked: false, hidden: false };
 const savedObject = { ...savedStar, id: '00000000-0000-4000-8000-000000000002', name: 'Old cup', type: 'element', packId: 'gone.pack', elementId: 'cup', kind: undefined, fill: undefined };
@@ -1154,6 +1154,57 @@ test('removes one element for one confirmed step, whatever is held or pressed tw
   await page.keyboard.press('Delete');
   expect(await project(page)).toEqual(kept);
   await expect.poll(async () => JSON.parse(await readFile(file, 'utf8')) as unknown).toEqual({ version: 1, elements: [] });
+});
+
+test('keeps removed elements off the list and the focus in place when the answers to the removals arrive late', async () => {
+  const elements = ['One', 'Two', 'Three'].map((name, index) => ({ ...savedStar, name, id: `00000000-0000-4000-8000-00000000001${String(index)}` }));
+  const { app, page } = await launchWith(JSON.stringify({ version: 1, elements }), [], { preload: join(import.meta.dirname, 'answer-holder.js') });
+  type HolderWindow = { answerHolder: Record<'hold' | 'releaseFirst', (channel: string) => void> & { waiting: (channel: string) => number } };
+  const holder = (call: 'hold' | 'releaseFirst') =>
+    app.evaluate((_electron, name) => {
+      (globalThis as unknown as HolderWindow).answerHolder[name]('elements:remove');
+    }, call);
+  const answer = async (name: string) => {
+    await expect.poll(() => app.evaluate(() => (globalThis as unknown as HolderWindow).answerHolder.waiting('elements:remove'))).toBeGreaterThan(0);
+    await holder('releaseFirst');
+    // Said only after the list of the answer is taken in.
+    await expect(announcement(page)).toHaveText(`${name} removed from Stickers.`);
+  };
+  const remove = async () => {
+    await page.keyboard.press('Delete');
+    await page.getByRole('dialog', { name: /^Remove “/ }).getByRole('button', { name: 'Remove element' }).press('Enter');
+  };
+  await open(page, 'Stickers');
+  await holder('hold');
+  await sticker(page, 'One').focus();
+  await remove();
+  await expect(sticker(page, 'Two')).toBeFocused();
+  await remove();
+  await expect(sticker(page, 'Three')).toBeFocused();
+
+  // This answer still lists Two.
+  await answer('One');
+  expect(await stickerNames(page).allTextContents()).toEqual(['Three']);
+  await remove();
+  await expect(button(page, 'Save as my element')).toBeFocused();
+  for (const name of ['Two', 'Three']) {
+    await answer(name);
+    expect(await stickerNames(page).count()).toBe(0);
+    await expect(button(page, 'Save as my element')).toBeFocused();
+  }
+});
+
+test('shows an element again when it could not be removed', async () => {
+  const { app, page } = await launchWith(JSON.stringify({ version: 1, elements: [savedStar] }));
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('elements:remove');
+    ipcMain.handle('elements:remove', () => ({ ok: false, error: { code: 'internal', message: 'The disk is full' } }));
+  });
+  await open(page, 'Stickers');
+  await sticker(page, 'Star').press('Delete');
+  await page.getByRole('dialog', { name: /^Remove “/ }).getByRole('button', { name: 'Remove element' }).press('Enter');
+  await expect(page.getByTestId('notice')).toHaveText('“Star” could not be removed. Please try again.');
+  await expect(stickerNames(page)).toHaveText(['Star']);
 });
 
 test('shows an element whose object is gone as missing, places none of it, and can remove it', async () => {
