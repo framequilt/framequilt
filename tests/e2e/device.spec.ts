@@ -534,10 +534,17 @@ test('refuses a key in the middle of a full time field, which keeps its text and
 
 test('keeps text composed with an input method in the time field, cut to eight characters only once it is chosen', async () => {
   launched = await launch();
-  const { page } = launched;
+  const { app, page } = launched;
   await openWithDevice(page);
   await button(page, 'Status bar').click();
   const time = panel(page).getByRole('textbox', { name: 'Time', exact: true });
+  // A window that loses the system focus ends its composition, and the app of another test may take that focus at any moment; a hidden window has none to lose.
+  await app.evaluate(({ BrowserWindow }) => {
+    const [window] = BrowserWindow.getAllWindows();
+    window?.webContents.setBackgroundThrottling(false);
+    window?.hide();
+  });
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isFocused())).toBe(false);
   const cdp = await page.context().newCDPSession(page);
   const spell = async (letters: string) => {
     for (let k = 1; k <= letters.length; k += 1) await cdp.send('Input.imeSetComposition', { text: letters.slice(0, k), selectionStart: k, selectionEnd: k });
@@ -553,9 +560,11 @@ test('keeps text composed with an input method in the time field, cut to eight c
     await time.fill(before);
     await spell('xiawu');
     await expect(time).toHaveValue(`${before}xiawu`);
+    const saved = (await device(page)).statusBar?.time;
     // While composing, this key belongs to the input method.
     await time.press('Enter');
     await expect(time).toHaveValue(`${before}xiawu`);
+    expect((await device(page)).statusBar?.time).toBe(saved);
     await cdp.send('Input.insertText', { text: chosen });
     await expect(time).toHaveValue(after);
     await time.press('Enter');
