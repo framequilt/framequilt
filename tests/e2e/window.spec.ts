@@ -43,12 +43,16 @@ test('restores the saved window bounds after a relaunch', async () => {
 
 const startBreaker = join(import.meta.dirname, 'start-breaker.js');
 
-for (const fault of ['start throws', 'page process ends']) {
+for (const [fault, failure] of [
+  ['start throws', /closed|crashed/],
+  // The launcher lets the app end by itself before it reports; an app that it had to stop reads as alive.
+  ['page process ends', /(closed|crashed)[\s\S]*main process \d+: exited with code 1, signal null/],
+] as const) {
   test(`says that it could not start, and ends, when the ${fault} before the window is shown`, async () => {
     const userData = await realpath(await mkdtemp(join(tmpdir(), 'framequilt-e2e-')));
     const box = join(userData, 'error-box.txt');
     try {
-      await expect(launch([], userData, { preload: startBreaker, env: { START_FAULT: fault, START_BOX: box } })).rejects.toThrow(/closed|crashed/);
+      await expect(launch([], userData, { preload: startBreaker, env: { START_FAULT: fault, START_BOX: box } })).rejects.toThrow(failure);
       await expect.poll(() => readFile(box, 'utf8').catch(() => '')).toBe(`${en['error.start.title']}\n${en['error.start.body']}`);
     } finally {
       await rm(userData, { recursive: true, force: true, maxRetries: 5 });
