@@ -26,6 +26,8 @@ const boxClosed = new Promise((resolve) => {
   closeBox = resolve;
 });
 dialog.showErrorBox = (title, content) => {
+  // The launch fails as soon as the page process ends; a late box shows on every system whether the app gets the time to end by itself.
+  if (fault === 'page process ends') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
   // A real box can stay open for long, so all that could still show a window behind it happens now.
   for (const run of waiting.values()) run();
   for (const window of BrowserWindow.getAllWindows()) window.emit('ready-to-show');

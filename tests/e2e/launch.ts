@@ -321,13 +321,18 @@ export const inspect = async (app: { process: () => Pick<ChildProcess, 'pid' | '
   return { report, stop, summary: `main process ${exited ? 'exited' : 'alive'}, ${String(own.length)} app processes, last quit step: ${last}` };
 };
 
+// An app whose page process ended still shows its error box and then ends by itself; a stop at once could come before the box.
+const ownEndLimitMs = 5000;
+
 const stopFailed = async (app: ElectronApplication, userData: string): Promise<string> => {
   const child = app.process();
   const exited = new Promise((resolve) => child.once('exit', resolve));
+  const running = (): boolean => child.exitCode === null && child.signalCode === null;
+  if (running()) await within(exited, ownEndLimitMs);
   const { report, stop } = await inspect(app, userData, 'The app did not start');
   await stop();
   // The profile can go only once the app has ended.
-  if (child.exitCode === null && child.signalCode === null) await within(exited, 10_000);
+  if (running()) await within(exited, 10_000);
   return report;
 };
 
