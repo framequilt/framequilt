@@ -27,7 +27,8 @@ const boxClosed = new Promise((resolve) => {
 });
 dialog.showErrorBox = (title, content) => {
   // The launch fails as soon as the page process ends; a late box shows on every system whether the app gets the time to end by itself.
-  if (fault === 'page process ends') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+  // It also outlasts the app's 500 ms wait before it saves the window state, so that save is due when the box closes.
+  if (fault?.endsWith('page process ends')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700);
   // A real box can stay open for long, so all that could still show a window behind it happens now.
   for (const run of waiting.values()) run();
   for (const window of BrowserWindow.getAllWindows()) window.emit('ready-to-show');
@@ -69,6 +70,8 @@ app.on('browser-window-created', (_event, window) => {
   windows += 1;
   if (fault === 'page process ends' || (fault === 'reopened page process ends' && windows > 1)) {
     window.webContents.once('did-navigate', () => {
+      // Some systems resize a new window by themselves, and the app then plans to save its state.
+      window.emit('resize');
       process.kill(window.webContents.getOSProcessId(), 'SIGKILL');
     });
   }

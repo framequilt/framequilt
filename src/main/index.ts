@@ -109,6 +109,8 @@ const createWindow = (store: SettingsStore, onFailure: (error: unknown) => void)
   });
   window.on('closed', () => {
     clearTimeout(showTimer);
+    // `app.exit` destroys a window without `close`, which would leave a planned save to run on it.
+    clearTimeout(saveTimer);
     mainWindow = null;
   });
   void window.loadURL(appUrl);
