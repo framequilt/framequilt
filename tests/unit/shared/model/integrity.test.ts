@@ -141,6 +141,23 @@ describe('checkIntegrity', () => {
     expect(reads).toBeLessThanOrEqual(budget());
   });
 
+  it('stops at the number of problems that the caller wants', () => {
+    const project = full();
+    const group = layerOf(project, 3, 'group');
+    let reads = 0;
+    const children = new Proxy(Array.from({ length: 500 }, () => 'nobody'), {
+      get: (target, key, receiver) => {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    must(project.slides[3]).layers = Array.from({ length: 500 }, (_, index) => ({ ...group, id: `group-${String(index)}`, children }));
+    const first = checkIntegrity(project, 20);
+    expect(reads).toBeLessThanOrEqual(1000);
+    expect(first).toEqual(checkIntegrity(project).slice(0, 20));
+    expect(first).toHaveLength(20);
+  });
+
   it('does not throw on a cyclic group in a project with other faults', () => {
     const project = full();
     project.locales = [];

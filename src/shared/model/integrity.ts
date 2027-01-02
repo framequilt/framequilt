@@ -46,8 +46,9 @@ const groupCycles = (slide: Slide, slidePath: string): IntegrityProblem[] => {
   );
 };
 
-// Never throws: callers run it on projects that passed the schema but may still be inconsistent.
-export const checkIntegrity = (project: Project): IntegrityProblem[] => {
+/** Never throws: callers run it on projects that passed the schema but may still be inconsistent. Gives the first `limit` problems, and
+ * stops soon after it has them. */
+export const checkIntegrity = (project: Project, limit = Infinity): IntegrityProblem[] => {
   const problems: IntegrityProblem[] = [];
   const report = (kind: IntegrityProblemKind, path: string): void => {
     problems.push({ kind, path });
@@ -82,12 +83,14 @@ export const checkIntegrity = (project: Project): IntegrityProblem[] => {
   project.panoramas.forEach((panorama, index) => { checkBackground(panorama.background, `/panoramas/${String(index)}/background`); });
 
   project.slides.forEach((slide, slideIndex) => {
+    if (problems.length >= limit) return;
     const slidePath = `/slides/${String(slideIndex)}`;
     unique(slide.id, `${slidePath}/id`);
     if (!groupIds.has(slide.groupId)) report('missing-group', `${slidePath}/groupId`);
     checkBackground(slide.background, `${slidePath}/background`);
     const layerIds = new Set(slide.layers.map((layer) => layer.id));
     slide.layers.forEach((layer, layerIndex) => {
+      if (problems.length >= limit) return;
       const path = `${slidePath}/layers/${String(layerIndex)}`;
       unique(layer.id, `${path}/id`);
       if (layer.type === 'device') checkAsset(layer.screenshotAsset, `${path}/screenshotAsset`);
@@ -102,7 +105,7 @@ export const checkIntegrity = (project: Project): IntegrityProblem[] => {
         });
       }
     });
-    problems.push(...groupCycles(slide, slidePath));
+    if (problems.length < limit) problems.push(...groupCycles(slide, slidePath));
   });
-  return problems;
+  return problems.slice(0, limit);
 };
