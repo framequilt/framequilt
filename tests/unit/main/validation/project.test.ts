@@ -9,7 +9,7 @@ const fixtures = join(import.meta.dirname, '../../../fixtures/projects');
 const load = (path: string): unknown => JSON.parse(readFileSync(join(fixtures, path), 'utf8'));
 
 describe('v1 fixtures', () => {
-  const files = readdirSync(join(fixtures, 'v1')).map((file) => `v1/${file}`);
+  const files = readdirSync(join(fixtures, 'v1')).filter((file) => file.endsWith('.json')).map((file) => `v1/${file}`);
 
   it.each(files)('%s validates', (file) => {
     expect(validateProject(load(file))).toEqual({ ok: true, value: load(file) });
