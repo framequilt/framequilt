@@ -1,4 +1,7 @@
+import { sniffFont, type FontFormat } from '../shared/font-bytes';
 import type { Asset, AssetHash } from '../shared/model/types';
+
+export { sniffFont };
 
 /** A font file larger than this is refused before it is read; it leaves room for a full CJK family. */
 export const fontFileLimit = 20 * 1024 * 1024;
@@ -6,7 +9,6 @@ export const fontFileLimit = 20 * 1024 * 1024;
 export const fontErrors = ['file-too-large', 'not-a-font', 'unreadable'] as const;
 /** Each has a catalog message under `font-error.<error>`. */
 export type FontError = (typeof fontErrors)[number];
-export type FontFormat = 'ttf' | 'otf' | 'woff' | 'woff2';
 export type AddedFont = { ok: true; asset: Asset } | { ok: false; error: FontError };
 
 /** Registers `bytes` as a face of the CSS family `family`; rejects when the platform cannot use them. */
@@ -20,18 +22,6 @@ export type FontStore = {
   /** The file's bytes, for saving the font with the project. */
   bytes: (hash: AssetHash) => Uint8Array<ArrayBuffer> | null;
 };
-
-const signatures: [number[], FontFormat][] = [
-  [[0x00, 0x01, 0x00, 0x00], 'ttf'],
-  [[0x74, 0x72, 0x75, 0x65], 'ttf'],
-  [[0x4f, 0x54, 0x54, 0x4f], 'otf'],
-  [[0x77, 0x4f, 0x46, 0x46], 'woff'],
-  [[0x77, 0x4f, 0x46, 0x32], 'woff2'],
-];
-
-/** The format by the file's first four bytes, never its name; a collection (ttcf) is not taken. */
-export const sniffFont = (bytes: Uint8Array): FontFormat | null =>
-  signatures.find(([tag]) => tag.every((byte, index) => bytes[index] === byte))?.[1] ?? null;
 
 const prefix = 'user-';
 /** The family name a project font draws under, which the text layer stores as its font id. */
