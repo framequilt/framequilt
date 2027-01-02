@@ -24,6 +24,7 @@ export const migrateProject = (raw: unknown, steps: readonly MigrationStep[] = m
     return { ok: false, error: { code: 'invalid-version' } };
   }
   if (fileVersion > appVersion) return { ok: false, error: { code: 'newer-version', fileVersion, appVersion } };
+  if (fileVersion === appVersion) return { ok: true, value: raw };
   // Steps get a copy so a step that throws halfway cannot leave the caller's object half migrated.
   let project = structuredClone(raw);
   for (let version = fileVersion; version < appVersion; version++) {

@@ -15,6 +15,12 @@ describe('migrateProject', () => {
     expect(migrateProject({ schemaVersion: 1, trail: [] }, steps)).toEqual({ ok: true, value: { schemaVersion: 3, trail: ['one', 'two'] } });
   });
 
+  it('gives a project of the current version back without a copy', () => {
+    const raw = { schemaVersion: 3, trail: [] };
+    const result = migrateProject(raw, steps);
+    expect(result.ok && result.value).toBe(raw);
+  });
+
   it('runs only the steps after the file version', () => {
     expect(migrateProject({ schemaVersion: 2, trail: [] }, steps)).toEqual({ ok: true, value: { schemaVersion: 3, trail: ['two'] } });
   });
